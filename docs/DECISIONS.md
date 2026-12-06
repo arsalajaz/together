@@ -1,0 +1,213 @@
+# Decisions
+
+Each entry records a decision, why it was made, and what it costs. Newest decisions are added at the end.
+
+---
+
+### D1. Monorepo with shared TypeScript source packages
+
+**Decision:** pnpm workspaces and Turborepo. The shared packages (`shared`, `socket-client`, `webrtc`, `ui`) are consumed as TypeScript source, not prebuilt: Next.js uses `transpilePackages`, WXT/Vite bundles them, and tsup bundles the server.
+
+**Why:** a single source of truth for schemas and the sync engine, no build ordering between packages, and instant type feedback across them.
+
+**Cost:** every consumer needs a TypeScript-aware bundler (all of them have one).
+
+### D2. TypeScript pinned to `~6.0`
+
+**Decision:** `typescript` is pinned to `~6.0.3`.
+
+**Why:** `typescript-eslint` 8.x declares support for `typescript >=4.8.4 <6.1.0`. Newer compilers would run lint against an unsupported parser version.
+
+**Revisit:** when `typescript-eslint` widens its peer range.
+
+### D3. One Zod schema per payload, shared by every side
+
+**Decision:** every socket event, acknowledgement, extension message and `postMessage` payload has a Zod schema in `@together/shared` or `apps/extension/lib/messages.ts`. Types are inferred from the schemas.
+
+**Why:** the server must not trust clients, and the extension must not trust web pages or other contexts. One definition prevents client and server drifting apart.
+
+### D4. The server is authoritative for playback, with revisions and command ids
+
+**Decision:**
+
+- Clients send commands carrying `baseRevision` and a random `commandId`.
+- The server rejects stale commands, ignores duplicates, bumps the revision and broadcasts the new state with its origin.
+- Clients apply only newer revisions.
+
+**Why:** concurrent commands (two people pressing play or seek at once) converge deterministically, and clients can recognise their own echoes without guessing.
+
+**Alternative rejected:** peer-to-peer playback messages with last-writer-wins. That approach diverges under concurrent commands and has no recovery after reconnecting.
+
+### D5. Feedback prevention by state comparison plus expectations, and an initialization settle window
+
+**Decision:**
+
+- The `SyncController` turns a player event into a command only if the player now differs from the authoritative (or optimistic) state.
+- Events caused by its own actions are matched against recorded expectations.
+- For 2 s after a player (re)loads, events are not treated as user actions.
+
+**Why:** players fire many events while loading: Netflix's auto-resume and autoplay, `seeked` after setting the position. Without the settle window, a participant joining could broadcast their resume position to everyone.
+
+**Cost:** a real user action in the first 2 s after a load is not broadcast; the next reconcile pulls the player back to the room state. The end-to-end tests wait 2.5 s for this reason.
+
+### D6. Drift correction by rate where possible, seeks otherwise
+
+**Decision:**
+
+- Under 250 ms: no correction.
+- 250 ms to 1 s: ±5 % playback rate with hysteresis, on players that handle rate changes well (Netflix and the HTML5 harness); players that don't get a controlled seek after the drift persists.
+- Above 1 s: seek.
+- A seek limiter with exponential back-off.
+
+**Why:** seeking interrupts playback (rebuffering, audio glitches). Rate changes are almost imperceptible. The limiter prevents seek oscillation on players that report positions inaccurately.
+
+### D7. Mesh WebRTC, no SFU
+
+**Decision:** the presenter keeps one peer connection per viewer.
+
+**Why:** the specification forbids the server from proxying media. Rooms are small (2–16), and a mesh needs no media server.
+
+**Cost:** presenter upload grows linearly with viewers. This is documented in [WEBRTC.md](WEBRTC.md#bandwidth) and shown as an estimate in the quality picker.
+
+### D8. Connection ids for every peer pair
+
+**Decision:** the presenter assigns each peer connection a random `connectionId`. Signaling for any other id is ignored, and a viewer that loses its connection asks for a fresh one instead of renegotiating.
+
+**Why:** without them, reloads and reconnections can mix candidates and answers from dead connections into new ones. The result is a connection stuck in "Connecting" that is hard to reproduce.
+
+### D9. Participants can have one web client and one extension client
+
+**Decision:** a participant identity can be connected through the web app and the extension at the same time. Signaling and presenting address a specific client (`{ participantId, client }`).
+
+**Why:** Netflix sync needs the extension, but people use the room UI in the web app. Treating them as two participants would double-count people, show two entries, and make host-only and ownership confusing.
+
+**How:** the web app hands its session token to the extension through the bridge content script (`session:handoff`), and the extension resumes as the same participant with client kind `extension`.
+
+### D10. An offscreen document is the extension's session host
+
+**Decision:** the extension's room socket, tab capture, peer connections and local audio playback live in an offscreen document. The MV3 service worker only routes messages and manages the offscreen document's lifecycle.
+
+**Why:**
+
+- MV3 service workers are suspended after about 30 s idle and cannot hold WebRTC or media streams.
+- Popups close as soon as focus leaves.
+- The offscreen document (reasons `USER_MEDIA` and `WEB_RTC`) survives both.
+
+**Cost:** an extra context and message hop. Chrome may still close offscreen documents in some situations, so the background re-creates the document and resumes the session from `chrome.storage.session`.
+
+### D11. `chrome.storage.session` for extension session metadata
+
+**Decision:** room id, session token, Netflix tab id and sharing tab id are stored in `chrome.storage.session`.
+
+**Why:** it is memory-only (cleared when the browser closes), not readable by content scripts by default, and survives service-worker restarts. `chrome.storage.local` would persist tokens on disk for no benefit.
+
+### D12. The bridge content script only runs on the configured web origin
+
+**Decision:** the content script that connects the web app and the extension is registered only for `WXT_PUBLIC_WEB_URL`'s origin. Its match pattern is rewritten at build time by a WXT `build:manifestGenerated` hook. The background also checks the sender's origin.
+
+**Why:** no other website should be able to talk to the extension or obtain session tokens.
+
+**Cost:** the extension must be built for each deployment (documented in [DEPLOYMENT.md](DEPLOYMENT.md#6-browser-extension)).
+
+### D13. Netflix seeks go through the page's player object
+
+**Decision:** seeks are performed by a MAIN-world content script that calls Netflix's own player API (`window.netflix…videoPlayer…seek`). That API is feature-detected and every failure is reported. Play, pause and rate use the `<video>` element.
+
+**Why:** setting `currentTime` directly on Netflix's video element is known to break its player. The player object is only reachable from the page world.
+
+**Cost:** it depends on an undocumented interface that may change. It is isolated in one file, and the sync status reports when it disappears. **Not yet verified on real Netflix.**
+
+### D14. Web app: runtime configuration and per-request rendering
+
+**Decision:**
+
+- Pages call `connection()` and are rendered per request.
+- The socket URL and the CSP are read from environment variables at runtime, not inlined at build time.
+
+**Why:** one Docker image works for every deployment, and a fresh CSP nonce is required per request anyway.
+
+**Cost:** no static prerendering. The pages are small, so this is negligible.
+
+### D15. CSP allows inline styles
+
+**Decision:** `style-src 'self' 'unsafe-inline'`; scripts use nonces with `'strict-dynamic'`.
+
+**Why:** Radix/shadcn primitives set positioning through `style` attributes, which nonces cannot cover. Inline styles are a far smaller risk than inline scripts, which remain blocked.
+
+### D16. In-memory rooms, single server instance
+
+**Decision:** rooms live in a `Map` behind the synchronous `RoomRepository` interface. The server must run as exactly one instance.
+
+**Why:**
+
+- The product is for small private groups, and rooms are short-lived.
+- No database means nothing to secure, back up or migrate.
+- Playback authority needs per-room serialization, which a single process gives for free.
+
+**Cost:** a restart ends all rooms, and no horizontal scaling. Moving to several instances would need:
+
+- persisted rooms (a write-through Redis implementation of `RoomRepository`);
+- the Socket.IO Redis adapter;
+- per-room ownership through sticky sessions or a distributed lock.
+
+### D17. Server bundled into a single file
+
+**Decision:** tsup bundles the server and all its dependencies (`noExternal: [/.*/]`) into `dist/index.js`. A `createRequire` banner covers CommonJS dependencies. Optional native addons (`bufferutil`, `utf-8-validate`) and `pino-pretty` are left out.
+
+**Why:** the runtime image needs no `node_modules` and no workspace links, so it is smaller and starts faster. This was verified by running the bundle in production mode with no `node_modules` present.
+
+### D18. Web app served from Next.js standalone output
+
+**Decision:** `output: "standalone"`. `scripts/serve-standalone.mjs` copies `.next/static` and `public` next to the standalone server and starts it. `pnpm start`, the end-to-end tests and the Docker image all use the same path.
+
+**Why:** `next start` does not support standalone output. Using one serving path everywhere means the tests exercise what is deployed.
+
+### D19. STUN derived from TURN; no third-party default
+
+**Decision:** when `STUN_URLS` is empty, the server derives `stun:` URLs from the configured `turn:` URLs. No public STUN server (for example Google's) is configured by default.
+
+**Why:** a self-hosted, privacy-focused app shouldn't silently send participants' addresses to a third party. coturn answers STUN on the same port, so configuring TURN gives STUN for free.
+
+**Cost:** without any TURN or STUN configuration, only same-network connections work. This is documented in `.env.example` and [DEPLOYMENT.md](DEPLOYMENT.md).
+
+### D20. No forced TURN relay
+
+**Decision:** `iceTransportPolicy` stays `"all"`.
+
+**Why:** forcing relays would hide IP addresses from peers, but it adds latency, doubles bandwidth through your server, and makes the app unusable without TURN. Address exposure is documented instead ([SECURITY.md](SECURITY.md#network-address-exposure-important)).
+
+**Revisit:** a per-room "relay only" option would be easy to add.
+
+### D21. Per-IP rate-limit scale for tests
+
+**Decision:** `IP_RATE_LIMIT_SCALE` (1–1000, default 1) multiplies the per-IP limits.
+
+**Why:** the end-to-end suite runs many browsers from one IP and would otherwise hit the room-creation limit. Production keeps the default.
+
+### D22. `participantLimit` in room state
+
+**Decision:** the public room state includes the server's highest allowed capacity (`ROOM_PARTICIPANT_LIMIT`).
+
+**Why:** the settings dialog offers only capacities the server will accept, instead of hard-coding a maximum that could differ from the deployment.
+
+### D23. Web app shares "Browser tab / Window / Entire screen"; the extension shares "this tab"
+
+**Decision:** the web app uses `getDisplayMedia` with a surface hint and the browser's picker. The extension shares the current tab directly through `chrome.tabCapture`.
+
+**Why:**
+
+- `getDisplayMedia` works without the extension and covers windows and screens.
+- `tabCapture` gives the one-click "share this tab" flow from the popup, and keeps working with the popup closed.
+- Capturing the Together tab itself is excluded (`selfBrowserSurface: "exclude"`) to avoid a feedback loop.
+
+### D24. Client IP from the right-most `X-Forwarded-For` entry
+
+**Decision:** with `TRUST_PROXY=true`, the client IP used for per-IP limits is the last `X-Forwarded-For` entry.
+
+**Why:** reverse proxies such as nginx (`$proxy_add_x_forwarded_for`) append to whatever header the client sent, so the left-most entry can be forged to bypass rate limits. The right-most entry was written by the trusted proxy.
+
+**Cost:** this assumes exactly one proxy hop. Behind a CDN plus a proxy, the limits apply per CDN edge address. This is documented in [DEPLOYMENT.md](DEPLOYMENT.md#2-configuration).
+
+### D25. Out of scope, deliberately
+
+Chat, voice, webcams, accounts, public rooms, analytics, recording, downloads, other streaming services and native apps are excluded by the specification. The code requests no microphone or camera access, and the web app's `Permissions-Policy` disables both.

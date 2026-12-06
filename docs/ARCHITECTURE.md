@@ -1,0 +1,122 @@
+# Architecture
+
+Together has four parts: the **web app**, the **browser extension**, the **signaling server**, and an optional **TURN relay**. Media never touches the server. It flows peer to peer (or through TURN), or, for Netflix, straight from Netflix to each participant.
+
+```text
+            ┌────────────────────── Browser A ───────────────────────┐
+            │  Web app (Next.js)          Extension (Chrome MV3)     │
+            │  room UI, screen share,  ←→ bridge content script      │
+            │  viewer, settings           background worker          │
+            │                             offscreen session host     │
+            │                             Netflix content scripts    │
+            └───────┬──────────────────────────────┬─────────────────┘
+       Socket.IO    │                              │  Socket.IO (client kind "extension")
+       (web)        ▼                              ▼
+            ┌──────────────────────────────────────────────┐
+            │ Signaling server (Fastify + Socket.IO)       │
+            │ rooms · sessions · playback authority ·      │
+            │ signaling relay · TURN credentials           │
+            └──────────────────────────────────────────────┘
+                    ▲                              ▲
+            ┌───────┴──── Browser B ───────────────┴──────┐
+            │ (same structure; the extension is optional  │
+            │  for screen-share viewers)                  │
+            └─────────────────────────────────────────────┘
+
+   WebRTC media:   presenter ══════════════► each viewer   (direct, or relayed by coturn)
+   Netflix video:  netflix.com ────────────► each participant's own browser
+```
+
+## Packages
+
+| Package                   | Responsibility                                                                                                                                                                                                          | Used by              |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `@together/shared`        | Zod schemas for every payload, socket event typings, error codes, quality presets, the extension↔web protocol, and the platform-independent **sync engine** (`SyncController`, clock sync, drift policy, HTML5 adapter) | everything           |
+| `@together/socket-client` | Typed Socket.IO client: requests with acknowledgements and timeouts, session resume, token refresh, clock pings, playback transport                                                                                     | web, extension       |
+| `@together/webrtc`        | Display capture, `PeerSession` (perfect negotiation), `PresenterSession` / `ViewerSession`, quality and codec control, `getStats` parsing                                                                               | web, extension       |
+| `@together/ui`            | shadcn/ui components and design tokens (Tailwind CSS v4, oklch colors, dark-first)                                                                                                                                      | web, extension popup |
+| `apps/server`             | Room service, authorization, playback authority, signaling relay, rate limits                                                                                                                                           | —                    |
+| `apps/web`                | Landing page, room page, screen sharing and viewing, Netflix mode panel, settings, `/harness`                                                                                                                           | —                    |
+| `apps/extension`          | Popup, background worker, offscreen session host, Netflix and bridge content scripts                                                                                                                                    | —                    |
+
+Workspace packages are consumed as TypeScript source. Next.js uses `transpilePackages` for them, WXT/Vite bundles them, and the server is bundled into one file by tsup.
+
+## Rooms, participants and sessions
+
+- **Room id:** 128 random bits, base64url (22 characters). The id is the invitation; there is no listing or discovery.
+- **Participant:** a person in a room. It has a display name, a join time and per-participant playback status. It can have **one web client and one extension client** connected at the same time. Both are the same participant, which lets the extension sync Netflix on behalf of the person using the web app.
+- **Session token:** `v1.<claims>.<HMAC-SHA256>`. The claims are room, participant, a per-participant nonce and expiry. Tokens are short-lived (default 4 h) and refreshed by the client at about one third of their remaining lifetime. Removing a participant rotates their nonce, so their tokens are revoked immediately.
+- **Joining:** `room:join` (with a name) creates a participant. `room:resume` (with a token) reconnects as an existing participant. The web app resumes in this order:
+  1. this tab's token (`sessionStorage`, replacing any old connection of that tab);
+  2. the browser's token (`localStorage`, _exclusive_: it fails if another tab is already this participant, and the new tab then joins as someone new);
+  3. a token held by the extension.
+     Only if all of these fail does it ask for a name.
+- **Disconnects** are temporary. A disconnected participant keeps their place for `PARTICIPANT_RECONNECT_GRACE_SECONDS` (default 300 s), but only while someone else is still connected. An empty room is deleted after `ROOM_EXPIRATION_MINUTES` (default 30).
+- **Ownership:** the creator owns the room. The owner can transfer ownership; it passes automatically to the longest-present participant when the owner leaves for good. Only the owner changes room settings, locks the room or removes people. With _host-only controls_ on, only the owner controls playback and the viewing mode.
+
+Room state is authoritative on the server. Each change bumps the room `revision` and broadcasts `room:state`. Fine-grained events (`netflix:state`, `screen:state`, `participant:*`) let clients react without diffing.
+
+Storage sits behind the `RoomRepository` interface. The current implementation is in memory: **rooms are lost when the server restarts**, and **the server must run as a single instance** (see [DECISIONS.md](DECISIONS.md)).
+
+## Socket protocol
+
+Every client-to-server event carries a payload validated by Zod and returns an acknowledgement `{ ok: true, data } | { ok: false, error: { code, message } }`. The full list is in `packages/shared/src/events.ts`:
+
+- `room:create/join/resume/leave`, `room:mode:change`, `room:settings:update`, `room:owner:transfer`, `room:lock`, `session:refresh`, `clock:ping`
+- `participant:update/remove`
+- `netflix:media:change/play/pause/seek/rate:change/buffering:start/buffering:end/ready/sync:request`
+- `screen:start/stop/presenter:change/quality:update`
+- `webrtc:ice-servers/offer/answer/ice-candidate/restart/disconnect`
+
+The server applies per-socket token buckets (general, signaling, clock and status categories) and per-IP limits (connections, joins, room creation). It also caps payload size and checks the `Origin` header during the handshake.
+
+## Playback synchronization
+
+```text
+ player events ──► SyncController ──commands──► server (authority) ──netflix:state──► every SyncController ──► player
+                    ▲   │                         revision + commandId                │
+                    │   └── status (ready, drift, buffering) ─────────────────────────┘
+                    └── clock offset (NTP-style ping/pong)
+```
+
+- **Authoritative state** (`PlaybackState`): media id and URL, title, position, playing, rate, `updatedAt` (server clock), `revision`, `updatedBy`, `commandId`, and a buffering hold.
+- **Commands** carry `baseRevision`. The server rejects stale ones (`STALE_REVISION`), drops duplicate `commandId`s, bumps the revision and broadcasts the new state with its origin.
+- **Expected position** = `position + (serverNow − updatedAt) × rate` while playing. `serverNow` comes from a clock-offset estimate: the median offset of the lowest-RTT samples.
+- **Feedback prevention:** the controller compares player events with the authoritative state. It also records an "expectation" for every action it performs itself (seek, play, pause, rate), so the events those actions cause are never sent back as commands. A short settle window after a player loads ignores spurious initialization events.
+- **Drift policy** (configurable thresholds): under 250 ms do nothing. From 250 ms to 1 s, correct gradually with playback rate 0.95 or 1.05, with hysteresis; on players without reliable rate control, use a controlled seek after the drift persists. Above 1 s, seek. When the media id differs, navigate to the room's title. A seek limiter with exponential back-off prevents oscillation.
+- **Buffering:** a participant buffering for more than 1.5 s reports it. With _wait for buffering_ on, the server pauses everyone (`hold`) and resumes when nobody is buffering, or after 30 s at most.
+
+The same `SyncController` runs in the Netflix content script and in the web app's `/harness` page, which uses a local HTML5 media element. That is how the engine is tested end to end without Netflix.
+
+## Screen sharing
+
+A one-to-many mesh: the presenter keeps one `RTCPeerConnection` per viewer, and the server only relays signaling. Details are in [WEBRTC.md](WEBRTC.md).
+
+- The web app captures with `getDisplayMedia` (tab, window or screen). The extension captures the current tab with `chrome.tabCapture`, inside the offscreen document.
+- A screen session (`sessionId`) belongs to one presenter client. Signaling is accepted only between that presenter and the room's other participants. Each peer pair also has a `connectionId`, so a reloaded viewer gets a fresh connection.
+- If the presenter disconnects, the session survives for `PRESENTER_RECONNECT_GRACE_SECONDS` (default 20 s).
+
+## Extension
+
+```text
+ popup (UI only) ──┐                                  ┌── offscreen document = session host
+ bridge content ───┼──► background service worker ────┤   TogetherClient (socket, kind "extension")
+ script (web app)  │    router · offscreen lifecycle  │   tab capture + PresenterSession
+ Netflix content ──┘    tabCapture stream ids         │   local audio playback (AudioContext)
+ script (isolated)      storage.session metadata      └──
+        │
+        └── page-world script (seek through Netflix's player, feature-detected)
+```
+
+- The **offscreen document** owns the long-lived state: the room socket, tab capture and peer connections. Closing the popup changes nothing, and service-worker suspension does not drop the room.
+- The **background worker** only routes validated messages, creates the offscreen document on demand, obtains tab-capture stream ids, and keeps the minimum metadata needed to recover (room id, session token, Netflix tab id, sharing tab id) in `chrome.storage.session`. That storage is memory-only and not readable by content scripts.
+- The **bridge content script** runs only on the configured web-app origin. It carries `window.postMessage` traffic between the page and the extension (`ping`, `session:handoff`, `session:get`, `session:clear`, `netflix:open`) and pushes extension status to the page.
+- The **Netflix content script** runs the `SyncController` with the `NetflixAdapter`, but only while the room is in Netflix mode and the tab is the room's Netflix tab. A small **page-world script** performs seeks through Netflix's own player object, because setting `currentTime` directly breaks Netflix's player.
+
+Every message crossing a context boundary is validated with Zod (`apps/extension/lib/messages.ts`, `packages/shared/src/extension-protocol.ts`).
+
+## Web app
+
+- Next.js App Router. Pages are server-rendered per request (`connection()`) so that runtime configuration and per-request CSP nonces work with one Docker image across environments.
+- Client state is split into Zustand stores: connection, room metadata, participants, playback, screen, peers, diagnostics, extension status, and preferences. Only preferences are persisted (`localStorage`). Media streams and peer connections live only in memory.
+- Transport and synchronization logic lives in `services/` and the shared packages. Components only render and call services.

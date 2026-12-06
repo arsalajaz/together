@@ -1,0 +1,191 @@
+import { DEFAULT_QUALITY_SETTINGS } from "@together/shared";
+import { describe, expect, it } from "vitest";
+import {
+  classifyConnection,
+  enableOpusStereo,
+  orderCodecs,
+  planVideoEncoding,
+  presenterUploadKbps,
+  StatsParser,
+  supportedVideoCodecs,
+} from "../src";
+
+const SDP = [
+  "v=0",
+  "m=audio 9 UDP/TLS/RTP/SAVPF 111 63",
+  "a=rtpmap:111 opus/48000/2",
+  "a=fmtp:111 minptime=10;useinbandfec=1",
+  "a=rtpmap:63 red/48000/2",
+  "",
+].join("\r\n");
+
+describe("enableOpusStereo", () => {
+  it("adds stereo parameters to the existing opus fmtp line", () => {
+    const out = enableOpusStereo(SDP);
+    expect(out).toContain(
+      "a=fmtp:111 minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=256000",
+    );
+  });
+
+  it("is idempotent", () => {
+    expect(enableOpusStereo(enableOpusStereo(SDP))).toBe(enableOpusStereo(SDP));
+  });
+
+  it("adds an fmtp line when missing and leaves SDP without opus untouched", () => {
+    const noFmtp = SDP.replace("a=fmtp:111 minptime=10;useinbandfec=1\r\n", "");
+    expect(enableOpusStereo(noFmtp)).toMatch(
+      /a=rtpmap:111 opus\/48000\/2\r\na=fmtp:111 stereo=1;sprop-stereo=1/,
+    );
+    const video = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n";
+    expect(enableOpusStereo(video)).toBe(video);
+  });
+});
+
+describe("codecs", () => {
+  const caps = [
+    { mimeType: "video/VP8" },
+    { mimeType: "video/rtx" },
+    { mimeType: "video/VP9", sdpFmtpLine: "profile-id=0" },
+    { mimeType: "video/H264", sdpFmtpLine: "profile-level-id=42e01f" },
+    { mimeType: "video/red" },
+    { mimeType: "video/AV1" },
+  ];
+
+  it("lists supported codec families", () => {
+    expect(supportedVideoCodecs(caps)).toEqual(["h264", "vp8", "vp9", "av1"]);
+    expect(supportedVideoCodecs([{ mimeType: "video/VP8" }])).toEqual(["vp8"]);
+  });
+
+  it("orders preferred codecs first but keeps every codec for fallback", () => {
+    const ordered = orderCodecs(caps, ["h264"]).map((c) => c.mimeType);
+    expect(ordered[0]).toBe("video/H264");
+    expect(ordered).toHaveLength(caps.length);
+    expect(ordered.slice(-2)).toEqual(["video/rtx", "video/red"]);
+  });
+});
+
+describe("encoding plan", () => {
+  it("uses preset bitrate and frame rate and downscales larger captures", () => {
+    const plan = planVideoEncoding(
+      { ...DEFAULT_QUALITY_SETTINGS, presetId: "1080p60" },
+      { width: 3840, height: 2160 },
+    );
+    expect(plan).toEqual({
+      maxBitrate: 8_000_000,
+      maxFramerate: 60,
+      scaleResolutionDownBy: 2,
+      degradationPreference: "balanced",
+    });
+  });
+
+  it("never upscales and maps priorities to degradation preferences", () => {
+    expect(
+      planVideoEncoding(
+        { ...DEFAULT_QUALITY_SETTINGS, presetId: "1440p30", priority: "clarity" },
+        { width: 1280, height: 720 },
+      ),
+    ).toMatchObject({
+      scaleResolutionDownBy: 1,
+      degradationPreference: "maintain-resolution",
+    });
+    expect(
+      planVideoEncoding({ ...DEFAULT_QUALITY_SETTINGS, priority: "motion" }, {})
+        .degradationPreference,
+    ).toBe("maintain-framerate");
+  });
+
+  it("applies the user's bitrate cap", () => {
+    expect(
+      planVideoEncoding({ ...DEFAULT_QUALITY_SETTINGS, maxBitrateKbps: 2_000 }, {}).maxBitrate,
+    ).toBe(2_000_000);
+  });
+
+  it("estimates presenter upload for multiple viewers", () => {
+    expect(presenterUploadKbps(DEFAULT_QUALITY_SETTINGS, 3)).toBe((8_000 + 192) * 3);
+  });
+});
+
+describe("connection classification", () => {
+  const base = {
+    connectionState: "connected" as RTCPeerConnectionState,
+    rttMs: 30,
+    packetLossPercent: 0,
+    fps: 60,
+    targetFps: 60,
+  };
+  it("maps network conditions to the simplified indicator", () => {
+    expect(classifyConnection(base)).toBe("excellent");
+    expect(classifyConnection({ ...base, rttMs: 150 })).toBe("good");
+    expect(classifyConnection({ ...base, packetLossPercent: 5 })).toBe("fair");
+    expect(classifyConnection({ ...base, packetLossPercent: 12 })).toBe("poor");
+    expect(classifyConnection({ ...base, fps: 20 })).toBe("good");
+    expect(classifyConnection({ ...base, connectionState: "disconnected" })).toBe("reconnecting");
+    expect(classifyConnection({ ...base, connectionState: "failed" })).toBe("disconnected");
+  });
+});
+
+describe("StatsParser", () => {
+  const report = (t: number, bytes: number, packets: number, lost: number) => [
+    { id: "codec1", type: "codec", timestamp: t, mimeType: "video/VP9" },
+    {
+      id: "in1",
+      type: "inbound-rtp",
+      kind: "video",
+      timestamp: t,
+      bytesReceived: bytes,
+      packetsReceived: packets,
+      packetsLost: lost,
+      frameWidth: 1920,
+      frameHeight: 1080,
+      framesPerSecond: 59,
+      framesDropped: 2,
+      jitter: 0.004,
+      codecId: "codec1",
+    },
+    {
+      id: "lc",
+      type: "local-candidate",
+      timestamp: t,
+      candidateType: "host",
+      protocol: "udp",
+      address: "192.0.2.1",
+    },
+    {
+      id: "rc",
+      type: "remote-candidate",
+      timestamp: t,
+      candidateType: "relay",
+      address: "198.51.100.7",
+    },
+    {
+      id: "cp",
+      type: "candidate-pair",
+      timestamp: t,
+      nominated: true,
+      state: "succeeded",
+      currentRoundTripTime: 0.04,
+      localCandidateId: "lc",
+      remoteCandidateId: "rc",
+    },
+  ];
+
+  it("computes rates from consecutive samples and never exposes addresses", () => {
+    const parser = new StatsParser();
+    parser.parse(report(1_000, 0, 0, 0), "inbound", "connected", 60);
+    const stats = parser.parse(report(2_000, 1_000_000, 990, 10), "inbound", "connected", 60);
+    expect(stats.video).toMatchObject({
+      width: 1920,
+      height: 1080,
+      fps: 59,
+      codec: "VP9",
+      framesDropped: 2,
+    });
+    expect(stats.video?.bitrateKbps).toBeCloseTo(8_000);
+    expect(stats.video?.packetLossPercent).toBeCloseTo(1);
+    expect(stats.video?.jitterMs).toBeCloseTo(4);
+    expect(stats.rttMs).toBeCloseTo(40);
+    expect(stats.connectionType).toBe("relay");
+    expect(JSON.stringify(stats)).not.toContain("192.0.2.1");
+    expect(JSON.stringify(stats)).not.toContain("198.51.100.7");
+  });
+});

@@ -1,0 +1,54 @@
+"use client";
+
+import { TooltipProvider } from "@together/ui/components/tooltip";
+import { ThemeProvider, useTheme } from "next-themes";
+import { createContext, useContext, type ReactNode } from "react";
+import { Toaster } from "sonner";
+import type { RuntimeConfig } from "@/lib/config";
+
+const RuntimeConfigContext = createContext<RuntimeConfig | null>(null);
+
+export function useRuntimeConfig(): RuntimeConfig {
+  const config = useContext(RuntimeConfigContext);
+  if (!config) throw new Error("RuntimeConfigContext is missing");
+  return config;
+}
+
+function ThemedToaster() {
+  const { resolvedTheme } = useTheme();
+  return (
+    <Toaster
+      theme={resolvedTheme === "light" ? "light" : "dark"}
+      position="bottom-right"
+      closeButton
+    />
+  );
+}
+
+export function Providers({
+  config,
+  nonce,
+  children,
+}: {
+  config: RuntimeConfig;
+  nonce?: string;
+  children: ReactNode;
+}) {
+  return (
+    <RuntimeConfigContext.Provider value={config}>
+      <ThemeProvider
+        attribute="class"
+        defaultTheme="dark"
+        themes={["light", "dark"]}
+        enableSystem
+        nonce={nonce}
+        disableTransitionOnChange
+      >
+        <TooltipProvider>
+          {children}
+          <ThemedToaster />
+        </TooltipProvider>
+      </ThemeProvider>
+    </RuntimeConfigContext.Provider>
+  );
+}

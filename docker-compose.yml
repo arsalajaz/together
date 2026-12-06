@@ -1,0 +1,45 @@
+# Together: web app, signaling server and (optional) TURN relay.
+#
+#   cp .env.example .env              # set SESSION_SECRET, URLs, TURN values
+#   docker compose up -d --build      # web + server
+#   docker compose --profile turn up -d   # also start coturn (Linux host networking)
+#
+# Put a TLS-terminating reverse proxy (CapRover, Caddy, nginx, Traefik) in front of `web` and
+# `server` in production: browsers only allow screen capture on secure (https) origins.
+services:
+  server:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/server.Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      SERVER_PORT: "4000"
+    ports:
+      - "${SERVER_PUBLISH_PORT:-4000}:4000"
+
+  web:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/web.Dockerfile
+    restart: unless-stopped
+    environment:
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
+      PUBLIC_SOCKET_URL: ${PUBLIC_SOCKET_URL:-http://localhost:4000}
+    ports:
+      - "${WEB_PUBLISH_PORT:-3000}:3000"
+    depends_on:
+      - server
+
+  coturn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    profiles: ["turn"]
+    # TURN needs a wide UDP port range; host networking avoids publishing dozens of ports.
+    network_mode: host
+    env_file: .env
+    volumes:
+      - ./infrastructure/coturn/turnserver.conf:/etc/coturn/turnserver.base.conf:ro
+      - ./infrastructure/coturn/entrypoint.sh:/usr/local/bin/together-turn.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/together-turn.sh"]

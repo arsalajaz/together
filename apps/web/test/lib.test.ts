@@ -1,0 +1,79 @@
+import { AppError } from "@together/shared";
+import { describe, expect, it } from "vitest";
+import { errorMessage } from "@/lib/errors";
+import { formatBitrate, formatDrift, formatTimecode, initials, parseRoomInput } from "@/lib/format";
+import { createSilentWav } from "@/lib/wav";
+
+const ROOM_ID = "AbCdEfGhIjKlMnOpQrSt_-";
+
+describe("parseRoomInput", () => {
+  it("accepts bare room ids and invitation links", () => {
+    expect(parseRoomInput(ROOM_ID)).toBe(ROOM_ID);
+    expect(parseRoomInput(`  https://together.example.com/room/${ROOM_ID}  `)).toBe(ROOM_ID);
+    expect(parseRoomInput(`http://localhost:3000/room/${ROOM_ID}?ref=x#top`)).toBe(ROOM_ID);
+  });
+
+  it("rejects anything that is not a 22-character room id", () => {
+    expect(parseRoomInput("")).toBeNull();
+    expect(parseRoomInput("short")).toBeNull();
+    expect(parseRoomInput(`${ROOM_ID}x`)).toBeNull();
+    expect(parseRoomInput("https://together.example.com/room/not a room id!!")).toBeNull();
+  });
+});
+
+describe("formatting", () => {
+  it("formats timecodes with optional hours", () => {
+    expect(formatTimecode(0)).toBe("0:00");
+    expect(formatTimecode(65.9)).toBe("1:05");
+    expect(formatTimecode(3_725)).toBe("1:02:05");
+    expect(formatTimecode(-5)).toBe("0:00");
+  });
+
+  it("formats drift with a sign", () => {
+    expect(formatDrift(null)).toBe("—");
+    expect(formatDrift(120.4)).toBe("+120 ms");
+    expect(formatDrift(-80)).toBe("−80 ms");
+    expect(formatDrift(0)).toBe("±0 ms");
+  });
+
+  it("formats bitrates in kbps or Mbps", () => {
+    expect(formatBitrate(undefined)).toBe("—");
+    expect(formatBitrate(640.4)).toBe("640 kbps");
+    expect(formatBitrate(8_000)).toBe("8.0 Mbps");
+  });
+
+  it("derives avatar initials", () => {
+    expect(initials("Ada Lovelace")).toBe("AL");
+    expect(initials("  grace  brewster  hopper ")).toBe("GH");
+    expect(initials("x")).toBe("X");
+    expect(initials("   ")).toBe("?");
+  });
+});
+
+describe("createSilentWav", () => {
+  it("produces a valid 8-bit mono PCM WAV of the requested length", async () => {
+    const blob = createSilentWav(2, 8_000);
+    expect(blob.type).toBe("audio/wav");
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    const text = (offset: number) => String.fromCharCode(...bytes.slice(offset, offset + 4));
+    expect(text(0)).toBe("RIFF");
+    expect(text(8)).toBe("WAVE");
+    expect(text(36)).toBe("data");
+    expect(view.getUint16(22, true)).toBe(1); // mono
+    expect(view.getUint32(24, true)).toBe(8_000); // sample rate
+    expect(view.getUint32(40, true)).toBe(16_000); // 2 s of samples
+    expect(bytes.length).toBe(44 + 16_000);
+    expect(bytes.slice(44).every((b) => b === 128)).toBe(true); // silence
+  });
+});
+
+describe("errorMessage", () => {
+  it("explains capture failures and passes server errors through", () => {
+    expect(errorMessage(new DOMException("x", "NotAllowedError"))).toMatch(/denied|closed/);
+    expect(errorMessage(new AppError("ROOM_FULL", "This room is full."))).toBe(
+      "This room is full.",
+    );
+    expect(errorMessage("weird")).toBe("Something went wrong.");
+  });
+});

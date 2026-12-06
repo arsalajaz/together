@@ -1,0 +1,112 @@
+import { z } from "zod";
+import { LIMITS } from "../constants";
+import { qualitySettingsSchema } from "../quality";
+import {
+  clientKindSchema,
+  displayNameSchema,
+  participantIdSchema,
+  roomIdSchema,
+  sessionIdSchema,
+  timestampSchema,
+  viewingModeSchema,
+} from "./common";
+import { participantPlaybackStatusSchema, playbackStateSchema } from "./playback";
+
+export const PARTICIPANT_STATUSES = ["connected", "disconnected"] as const;
+export type ParticipantStatus = (typeof PARTICIPANT_STATUSES)[number];
+
+/** Public participant information. Never contains network addresses or session secrets. */
+export const participantSchema = z.object({
+  id: participantIdSchema,
+  displayName: displayNameSchema,
+  status: z.enum(PARTICIPANT_STATUSES),
+  /** Client kinds currently connected for this participant (web app, extension). */
+  clients: z.array(clientKindSchema),
+  joinedAt: timestampSchema,
+  disconnectedAt: timestampSchema.nullable(),
+  playback: participantPlaybackStatusSchema,
+});
+
+export type Participant = z.infer<typeof participantSchema>;
+
+export const roomSettingsSchema = z.object({
+  maxParticipants: z.number().int().min(2).max(LIMITS.participantsHardMax),
+  locked: z.boolean(),
+  /** Only the owner may control playback and change the viewing mode. */
+  hostOnlyControls: z.boolean(),
+  /** Pause everyone while a participant is buffering. */
+  syncBuffering: z.boolean(),
+  /** Automatically correct playback drift. */
+  autoSync: z.boolean(),
+});
+
+export type RoomSettings = z.infer<typeof roomSettingsSchema>;
+
+/** Fields a room owner may change through `room:settings:update`. */
+export const roomSettingsPatchSchema = roomSettingsSchema
+  .pick({ maxParticipants: true, hostOnlyControls: true, syncBuffering: true, autoSync: true })
+  .partial()
+  .strict();
+
+export type RoomSettingsPatch = z.infer<typeof roomSettingsPatchSchema>;
+
+export const CAPTURE_SOURCES = ["tab", "window", "screen", "unknown"] as const;
+export const captureSourceSchema = z.enum(CAPTURE_SOURCES);
+export type CaptureSource = z.infer<typeof captureSourceSchema>;
+
+export const screenStateSchema = z.object({
+  status: z.enum(["idle", "live"]),
+  sessionId: sessionIdSchema.nullable(),
+  presenterId: participantIdSchema.nullable(),
+  presenterClient: clientKindSchema.nullable(),
+  source: captureSourceSchema.nullable(),
+  audio: z.boolean(),
+  quality: qualitySettingsSchema.nullable(),
+  startedAt: timestampSchema.nullable(),
+  /** Participant the previous presenter handed presenting privileges to. */
+  invitedPresenterId: participantIdSchema.nullable(),
+});
+
+export type ScreenState = z.infer<typeof screenStateSchema>;
+
+export const IDLE_SCREEN_STATE: ScreenState = {
+  status: "idle",
+  sessionId: null,
+  presenterId: null,
+  presenterClient: null,
+  source: null,
+  audio: false,
+  quality: null,
+  startedAt: null,
+  invitedPresenterId: null,
+};
+
+export const roomStateSchema = z.object({
+  id: roomIdSchema,
+  ownerId: participantIdSchema.nullable(),
+  mode: viewingModeSchema,
+  participants: z.array(participantSchema),
+  screen: screenStateSchema,
+  playback: playbackStateSchema,
+  settings: roomSettingsSchema,
+  /** Highest `maxParticipants` this server accepts. */
+  participantLimit: z.number().int().min(2).max(LIMITS.participantsHardMax),
+  createdAt: timestampSchema,
+  /** Set while no participant is connected: the room is deleted at this time. */
+  expiresAt: timestampSchema.nullable(),
+  revision: z.number().int().nonnegative(),
+  /** Server clock at the time the snapshot was produced. */
+  serverTime: timestampSchema,
+});
+
+export type RoomState = z.infer<typeof roomStateSchema>;
+
+export const sessionGrantSchema = z.object({
+  roomId: roomIdSchema,
+  participantId: participantIdSchema,
+  sessionToken: z.string(),
+  sessionExpiresAt: timestampSchema,
+  state: roomStateSchema,
+});
+
+export type SessionGrant = z.infer<typeof sessionGrantSchema>;

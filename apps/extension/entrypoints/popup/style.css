@@ -1,0 +1,7 @@
+@import "@together/ui/globals.css";
+@source "./";
+
+body {
+  width: 360px;
+  min-height: 200px;
+}

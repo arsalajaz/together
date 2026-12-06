@@ -1,0 +1,68 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+function originOf(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Per-request Content Security Policy with a script nonce, plus security headers.
+ * The Socket.IO server origin is read at runtime so one image works in every environment.
+ */
+export function proxy(request: NextRequest) {
+  const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+  const isDev = process.env.NODE_ENV === "development";
+  const socketOrigin = originOf(process.env.PUBLIC_SOCKET_URL) ?? "http://localhost:4000";
+  const socketWs = socketOrigin.replace(/^http/, "ws");
+  // Only force HTTPS subresources when the app itself is served over HTTPS (plain-HTTP LAN
+  // deployments would otherwise break).
+  const servedOverHttps = (process.env.PUBLIC_WEB_URL ?? "").startsWith("https://");
+
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
+    // Inline style attributes are used by UI primitives (positioning, aspect ratios).
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' blob: data:",
+    "font-src 'self'",
+    "media-src 'self' blob:",
+    `connect-src 'self' ${socketOrigin} ${socketWs}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    ...(servedOverHttps ? ["upgrade-insecure-requests"] : []),
+  ].join("; ");
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", csp);
+
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  response.headers.set("Content-Security-Policy", csp);
+  // Room URLs are invitations: never leak them to other sites through the Referer header.
+  response.headers.set("Referrer-Policy", "no-referrer");
+  response.headers.set("X-Content-Type-Options", "nosniff");
+  response.headers.set("X-Frame-Options", "DENY");
+  response.headers.set(
+    "Permissions-Policy",
+    "display-capture=(self), fullscreen=(self), picture-in-picture=(self), autoplay=(self), camera=(), microphone=(), geolocation=(), payment=()",
+  );
+  return response;
+}
+
+export const config = {
+  matcher: [
+    {
+      source: "/((?!api|_next/static|_next/image|favicon.ico|icon.svg).*)",
+      missing: [
+        { type: "header", key: "next-router-prefetch" },
+        { type: "header", key: "purpose", value: "prefetch" },
+      ],
+    },
+  ],
+};

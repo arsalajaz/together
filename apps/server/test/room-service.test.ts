@@ -1,0 +1,646 @@
+import {
+  AppError,
+  DEFAULT_QUALITY_SETTINGS,
+  createCommandId,
+  type ErrorCode,
+} from "@together/shared";
+import { describe, expect, it } from "vitest";
+import { createTestService } from "./helpers";
+
+function expectCode(fn: () => unknown, code: ErrorCode) {
+  try {
+    fn();
+  } catch (error) {
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe(code);
+    return;
+  }
+  throw new Error(`Expected ${code} to be thrown`);
+}
+
+describe("room creation and joining", () => {
+  it("creates a room with the creator as owner and a non-guessable id", () => {
+    const t = createTestService();
+    const { grant } = t.create();
+    expect(grant.roomId).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(grant.state.ownerId).toBe(grant.participantId);
+    expect(grant.state.participants).toHaveLength(1);
+    expect(grant.state.settings.maxParticipants).toBe(2);
+    expect(grant.sessionToken.startsWith("v1.")).toBe(true);
+  });
+
+  it("lets a second participant join and broadcasts it", () => {
+    const t = createTestService();
+    const { grant } = t.create();
+    const bob = t.join(grant.roomId);
+    expect(bob.grant.state.participants.map((p) => p.displayName)).toEqual(["Alice", "Bob"]);
+    expect(t.sink.named("participant:joined")).toHaveLength(1);
+  });
+
+  it("enforces the participant limit", () => {
+    const t = createTestService();
+    const { grant } = t.create();
+    t.join(grant.roomId);
+    expectCode(() => t.join(grant.roomId, "Carol"), "ROOM_FULL");
+  });
+
+  it("honours a configurable participant limit", () => {
+    const t = createTestService({ ROOM_MAX_PARTICIPANTS: "3" });
+    const { grant } = t.create();
+    t.join(grant.roomId);
+    expect(() => t.join(grant.roomId, "Carol")).not.toThrow();
+  });
+
+  it("rejects unknown rooms", () => {
+    const t = createTestService();
+    expectCode(() => t.join("AAAAAAAAAAAAAAAAAAAAAA"), "ROOM_NOT_FOUND");
+  });
+
+  it("blocks new participants when locked, but not resumes", () => {
+    const t = createTestService({ ROOM_MAX_PARTICIPANTS: "3" });
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    t.service.setLocked(ctx, true);
+    expectCode(() => t.join(grant.roomId, "Carol"), "ROOM_LOCKED");
+    t.service.detachSocket(bob.ctx.socketId);
+    expect(() => t.resume(grant.roomId, bob.grant.sessionToken)).not.toThrow();
+  });
+
+  it("prevents one socket from joining twice", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    expectCode(
+      () =>
+        t.service.joinRoom({
+          roomId: grant.roomId,
+          displayName: "x",
+          client: "web",
+          socketId: ctx.socketId,
+        }),
+      "ALREADY_IN_ROOM",
+    );
+  });
+});
+
+describe("authorization", () => {
+  it("restricts owner-only operations", () => {
+    const t = createTestService();
+    const { grant } = t.create();
+    const bob = t.join(grant.roomId);
+    expectCode(() => t.service.setLocked(bob.ctx, true), "FORBIDDEN");
+    expectCode(() => t.service.kickParticipant(bob.ctx, grant.participantId), "FORBIDDEN");
+    expectCode(() => t.service.updateSettings(bob.ctx, { autoSync: false }), "FORBIDDEN");
+    expectCode(() => t.service.transferOwnership(bob.ctx, bob.ctx.participantId), "FORBIDDEN");
+  });
+
+  it("rejects contexts whose connection was replaced or removed", () => {
+    const t = createTestService();
+    const { grant } = t.create();
+    const bob = t.join(grant.roomId);
+    t.resume(grant.roomId, bob.grant.sessionToken); // replaces bob's web connection
+    expectCode(() => t.service.changeMode(bob.ctx, "netflix"), "UNAUTHORIZED");
+  });
+
+  it("enforces host-only controls for playback and mode", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    t.service.updateSettings(ctx, { hostOnlyControls: true });
+    expectCode(() => t.service.changeMode(bob.ctx, "netflix"), "FORBIDDEN");
+    t.service.changeMode(ctx, "netflix");
+    expectCode(
+      () =>
+        t.service.playbackCommand(bob.ctx, {
+          type: "play",
+          commandId: createCommandId(),
+          baseRevision: 0,
+          positionSeconds: 0,
+        }),
+      "FORBIDDEN",
+    );
+  });
+
+  it("rejects tampered and foreign session tokens", () => {
+    const t = createTestService();
+    const a = t.create();
+    const b = t.create("Zed");
+    expectCode(() => t.resume(a.grant.roomId, `${a.grant.sessionToken}x`), "SESSION_INVALID");
+    expectCode(() => t.resume(a.grant.roomId, b.grant.sessionToken), "SESSION_INVALID");
+  });
+
+  it("rejects expired session tokens", () => {
+    const t = createTestService({ SESSION_TTL_MINUTES: "5" });
+    const { grant } = t.create();
+    t.clock.advance(6 * 60_000);
+    expectCode(() => t.resume(grant.roomId, grant.sessionToken), "SESSION_EXPIRED");
+  });
+});
+
+describe("leaving, ownership and session restoration", () => {
+  it("transfers ownership explicitly", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    t.service.transferOwnership(ctx, bob.ctx.participantId);
+    expect(t.service.getPublicState(grant.roomId)?.ownerId).toBe(bob.ctx.participantId);
+  });
+
+  it("transfers ownership automatically when the owner leaves", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    t.service.leave(ctx);
+    const state = t.service.getPublicState(grant.roomId)!;
+    expect(state.ownerId).toBe(bob.ctx.participantId);
+    expect(state.participants).toHaveLength(1);
+    expect(t.sink.named("participant:left").at(-1)?.payload).toMatchObject({ reason: "left" });
+  });
+
+  it("treats a disconnect as temporary and restores identity on resume", () => {
+    const t = createTestService();
+    const { grant } = t.create();
+    const bob = t.join(grant.roomId);
+    t.service.detachSocket(bob.ctx.socketId);
+    let state = t.service.getPublicState(grant.roomId)!;
+    expect(state.participants.find((p) => p.id === bob.ctx.participantId)?.status).toBe(
+      "disconnected",
+    );
+
+    t.clock.advance(60_000);
+    t.service.sweep();
+    const resumed = t.resume(grant.roomId, bob.grant.sessionToken);
+    expect(resumed.grant.participantId).toBe(bob.ctx.participantId);
+    state = t.service.getPublicState(grant.roomId)!;
+    expect(state.participants.find((p) => p.id === bob.ctx.participantId)?.status).toBe(
+      "connected",
+    );
+    expect(t.sink.named("participant:reconnected")).toHaveLength(1);
+  });
+
+  it("removes a participant after the reconnect grace period and reassigns ownership", () => {
+    const t = createTestService({ PARTICIPANT_RECONNECT_GRACE_SECONDS: "60" });
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    t.service.detachSocket(ctx.socketId); // owner drops
+    t.clock.advance(61_000);
+    t.service.sweep();
+    const state = t.service.getPublicState(grant.roomId)!;
+    expect(state.participants.map((p) => p.id)).toEqual([bob.ctx.participantId]);
+    expect(state.ownerId).toBe(bob.ctx.participantId);
+    expectCode(() => t.resume(grant.roomId, grant.sessionToken), "SESSION_INVALID");
+  });
+
+  it("does not hand ownership away on a temporary disconnect", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    t.join(grant.roomId);
+    t.service.detachSocket(ctx.socketId);
+    t.clock.advance(10_000);
+    t.service.sweep();
+    expect(t.service.getPublicState(grant.roomId)?.ownerId).toBe(grant.participantId);
+  });
+
+  it("replaces an existing connection on non-exclusive resume and refuses exclusive resume", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    expectCode(() => t.resume(grant.roomId, grant.sessionToken, "web", true), "SESSION_ACTIVE");
+    t.resume(grant.roomId, grant.sessionToken, "web", false);
+    expect(t.sink.evictions.map((e) => e.socketId)).toEqual([ctx.socketId]);
+    expect(t.sink.evictions[0]?.error.code).toBe("SESSION_ACTIVE");
+  });
+
+  it("supports a web and an extension client for the same participant", () => {
+    const t = createTestService();
+    const { grant } = t.create();
+    t.resume(grant.roomId, grant.sessionToken, "extension");
+    const state = t.service.getPublicState(grant.roomId)!;
+    expect(state.participants[0]?.clients).toEqual(["web", "extension"]);
+  });
+
+  it("kicks a participant, closes their connections and revokes their token", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    t.service.kickParticipant(ctx, bob.ctx.participantId);
+    expect(t.sink.evictions[0]).toMatchObject({
+      socketId: bob.ctx.socketId,
+      error: { code: "REMOVED_FROM_ROOM" },
+    });
+    expectCode(() => t.resume(grant.roomId, bob.grant.sessionToken), "SESSION_INVALID");
+  });
+
+  it("refreshes session tokens", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    t.clock.advance(1_000);
+    const refreshed = t.service.refreshSession(ctx);
+    expect(refreshed.sessionExpiresAt).toBeGreaterThan(grant.sessionExpiresAt);
+    expect(t.tokens.verify(refreshed.sessionToken).participantId).toBe(ctx.participantId);
+  });
+});
+
+describe("room expiration", () => {
+  it("keeps an empty room (and identities) until it expires", () => {
+    const t = createTestService({
+      ROOM_EXPIRATION_MINUTES: "30",
+      PARTICIPANT_RECONNECT_GRACE_SECONDS: "60",
+    });
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    t.service.detachSocket(ctx.socketId);
+    t.service.detachSocket(bob.ctx.socketId);
+    const state = t.service.getPublicState(grant.roomId)!;
+    expect(state.expiresAt).toBe(t.clock.now() + 30 * 60_000);
+
+    t.clock.advance(20 * 60_000);
+    t.service.sweep();
+    expect(() => t.resume(grant.roomId, bob.grant.sessionToken)).not.toThrow();
+    expect(t.service.getPublicState(grant.roomId)?.expiresAt).toBeNull();
+  });
+
+  it("deletes the room after the empty-room expiration", () => {
+    const t = createTestService({ ROOM_EXPIRATION_MINUTES: "30" });
+    const { grant, ctx } = t.create();
+    t.service.detachSocket(ctx.socketId);
+    t.clock.advance(30 * 60_000);
+    t.service.sweep();
+    expect(t.service.getPublicState(grant.roomId)).toBeNull();
+    expect(t.repository.count()).toBe(0);
+  });
+});
+
+describe("viewing modes and screen sharing", () => {
+  it("switches modes and stops screen sharing when leaving screen mode", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    t.join(grant.roomId);
+    t.service.startScreen(ctx, {
+      source: "screen",
+      audio: true,
+      quality: DEFAULT_QUALITY_SETTINGS,
+    });
+    t.service.changeMode(ctx, "netflix");
+    const state = t.service.getPublicState(grant.roomId)!;
+    expect(state.mode).toBe("netflix");
+    expect(state.screen.status).toBe("idle");
+  });
+
+  it("allows a single presenter at a time", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    const screen = t.service.startScreen(ctx, {
+      source: "tab",
+      audio: true,
+      quality: DEFAULT_QUALITY_SETTINGS,
+    });
+    expect(screen.presenterId).toBe(ctx.participantId);
+    expectCode(
+      () =>
+        t.service.startScreen(bob.ctx, {
+          source: "tab",
+          audio: false,
+          quality: DEFAULT_QUALITY_SETTINGS,
+        }),
+      "PRESENTER_ACTIVE",
+    );
+    expectCode(() => t.service.stopScreen(bob.ctx, screen.sessionId!), "FORBIDDEN");
+    expectCode(
+      () =>
+        t.service.startScreen(ctx, {
+          source: "tab",
+          audio: true,
+          quality: DEFAULT_QUALITY_SETTINGS,
+        }) && t.service.stopScreen(ctx, "AAAAAAAAAAAAAAAA"),
+      "NO_ACTIVE_SESSION",
+    );
+  });
+
+  it("transfers presenting privileges", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    t.service.startScreen(ctx, { source: "tab", audio: true, quality: DEFAULT_QUALITY_SETTINGS });
+    t.service.changePresenter(ctx, bob.ctx.participantId);
+    const state = t.service.getPublicState(grant.roomId)!;
+    expect(state.screen.status).toBe("idle");
+    expect(state.screen.invitedPresenterId).toBe(bob.ctx.participantId);
+    expect(t.sink.named("screen:presenter:change")).toHaveLength(1);
+    expect(() =>
+      t.service.startScreen(bob.ctx, {
+        source: "screen",
+        audio: false,
+        quality: DEFAULT_QUALITY_SETTINGS,
+      }),
+    ).not.toThrow();
+  });
+
+  it("keeps the session during the presenter grace period and ends it afterwards", () => {
+    const t = createTestService({ PRESENTER_RECONNECT_GRACE_SECONDS: "20" });
+    const { grant, ctx } = t.create();
+    t.join(grant.roomId);
+    t.service.startScreen(ctx, { source: "tab", audio: true, quality: DEFAULT_QUALITY_SETTINGS });
+    t.service.detachSocket(ctx.socketId);
+    t.clock.advance(10_000);
+    t.service.sweep();
+    expect(t.service.getPublicState(grant.roomId)?.screen.status).toBe("live");
+    t.clock.advance(11_000);
+    t.service.sweep();
+    expect(t.service.getPublicState(grant.roomId)?.screen.status).toBe("idle");
+  });
+
+  it("stops sharing when the presenter leaves", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    t.join(grant.roomId);
+    t.service.startScreen(ctx, { source: "tab", audio: true, quality: DEFAULT_QUALITY_SETTINGS });
+    t.service.leave(ctx);
+    expect(t.service.getPublicState(grant.roomId)?.screen.status).toBe("idle");
+  });
+
+  it("routes signaling only between the presenter and other participants", () => {
+    const t = createTestService({ ROOM_MAX_PARTICIPANTS: "3" });
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    const carol = t.join(grant.roomId, "Carol");
+    expectCode(
+      () =>
+        t.service.routeSignal(ctx, "AAAAAAAAAAAAAAAA", {
+          participantId: bob.ctx.participantId,
+          client: "web",
+        }),
+      "NO_ACTIVE_SESSION",
+    );
+
+    const screen = t.service.startScreen(ctx, {
+      source: "tab",
+      audio: true,
+      quality: DEFAULT_QUALITY_SETTINGS,
+    });
+    const sessionId = screen.sessionId!;
+    const route = t.service.routeSignal(ctx, sessionId, {
+      participantId: bob.ctx.participantId,
+      client: "web",
+    });
+    expect(route.socketId).toBe(bob.ctx.socketId);
+    expect(route.from).toEqual({ participantId: ctx.participantId, client: "web" });
+    // Viewer → presenter allowed.
+    expect(
+      t.service.routeSignal(bob.ctx, sessionId, { participantId: ctx.participantId, client: "web" })
+        .socketId,
+    ).toBe(ctx.socketId);
+    // Viewer → viewer is not.
+    expectCode(
+      () =>
+        t.service.routeSignal(bob.ctx, sessionId, {
+          participantId: carol.ctx.participantId,
+          client: "web",
+        }),
+      "FORBIDDEN",
+    );
+    // Missing client.
+    expectCode(
+      () =>
+        t.service.routeSignal(ctx, sessionId, {
+          participantId: bob.ctx.participantId,
+          client: "extension",
+        }),
+      "INVALID_TARGET",
+    );
+    // Self.
+    expectCode(
+      () =>
+        t.service.routeSignal(ctx, sessionId, {
+          participantId: ctx.participantId,
+          client: "extension",
+        }),
+      "INVALID_TARGET",
+    );
+  });
+});
+
+describe("playback state", () => {
+  function netflixRoom() {
+    const t = createTestService();
+    const owner = t.create();
+    const bob = t.join(owner.grant.roomId);
+    t.service.changeMode(owner.ctx, "netflix");
+    return { t, owner, bob };
+  }
+
+  it("rejects playback commands outside Netflix mode", () => {
+    const t = createTestService();
+    const { ctx } = t.create();
+    expectCode(
+      () =>
+        t.service.playbackCommand(ctx, {
+          type: "play",
+          commandId: createCommandId(),
+          baseRevision: 0,
+          positionSeconds: 0,
+        }),
+      "WRONG_MODE",
+    );
+  });
+
+  it("applies commands with increasing revisions and broadcasts origin", () => {
+    const { t, owner } = netflixRoom();
+    const commandId = createCommandId();
+    const { state } = t.service.playbackCommand(owner.ctx, {
+      type: "media",
+      commandId,
+      baseRevision: 0,
+      mediaId: "netflix:80100172",
+      title: "Example",
+      positionSeconds: 12,
+      playing: true,
+    });
+    expect(state).toMatchObject({
+      revision: 1,
+      playing: true,
+      mediaUrl: "https://www.netflix.com/watch/80100172",
+      commandId,
+    });
+    const broadcast = t.sink.named("netflix:state").at(-1)!.payload as {
+      origin: { commandId: string; action: string };
+    };
+    expect(broadcast.origin).toMatchObject({ commandId, action: "media" });
+  });
+
+  it("rejects stale revisions", () => {
+    const { t, owner, bob } = netflixRoom();
+    t.service.playbackCommand(owner.ctx, {
+      type: "seek",
+      commandId: createCommandId(),
+      baseRevision: 0,
+      positionSeconds: 30,
+    });
+    expectCode(
+      () =>
+        t.service.playbackCommand(bob.ctx, {
+          type: "seek",
+          commandId: createCommandId(),
+          baseRevision: 0,
+          positionSeconds: 90,
+        }),
+      "STALE_REVISION",
+    );
+    expect(t.service.getPublicState(owner.ctx.roomId)?.playback.positionSeconds).toBe(30);
+  });
+
+  it("processes duplicate command ids idempotently", () => {
+    const { t, owner } = netflixRoom();
+    const commandId = createCommandId();
+    t.service.playbackCommand(owner.ctx, {
+      type: "play",
+      commandId,
+      baseRevision: 0,
+      positionSeconds: 5,
+    });
+    const before = t.sink.named("netflix:state").length;
+    const again = t.service.playbackCommand(owner.ctx, {
+      type: "play",
+      commandId,
+      baseRevision: 0,
+      positionSeconds: 5,
+    });
+    expect(again.state.revision).toBe(1);
+    expect(t.sink.named("netflix:state").length).toBe(before);
+  });
+
+  it("extrapolates the position while playing when applying the next command", () => {
+    const { t, owner } = netflixRoom();
+    t.service.playbackCommand(owner.ctx, {
+      type: "play",
+      commandId: createCommandId(),
+      baseRevision: 0,
+      positionSeconds: 10,
+    });
+    t.clock.advance(5_000);
+    const { state } = t.service.playbackCommand(owner.ctx, {
+      type: "rate",
+      commandId: createCommandId(),
+      baseRevision: 1,
+      playbackRate: 1.5,
+    });
+    expect(state.positionSeconds).toBeCloseTo(15);
+    expect(state.playbackRate).toBe(1.5);
+  });
+
+  it("pauses everyone during sustained buffering and resumes when ready", () => {
+    const { t, owner, bob } = netflixRoom();
+    t.service.playbackCommand(owner.ctx, {
+      type: "media",
+      commandId: createCommandId(),
+      baseRevision: 0,
+      mediaId: "netflix:1",
+      title: null,
+      positionSeconds: 0,
+      playing: true,
+    });
+    t.clock.advance(4_000);
+    t.service.bufferingChanged(bob.ctx, true, "netflix:1");
+    let playback = t.service.getPublicState(owner.ctx.roomId)!.playback;
+    expect(playback.playing).toBe(false);
+    expect(playback.hold?.participantIds).toEqual([bob.ctx.participantId]);
+    expect(playback.positionSeconds).toBeCloseTo(4);
+
+    t.clock.advance(3_000);
+    t.service.bufferingChanged(bob.ctx, false, "netflix:1");
+    playback = t.service.getPublicState(owner.ctx.roomId)!.playback;
+    expect(playback.playing).toBe(true);
+    expect(playback.hold).toBeNull();
+    expect(playback.positionSeconds).toBeCloseTo(4);
+    expect(t.sink.named("netflix:buffering:start")).toHaveLength(1);
+  });
+
+  it("waits for every buffering participant before resuming", () => {
+    const t = createTestService({ ROOM_MAX_PARTICIPANTS: "3" });
+    const owner = t.create();
+    const bob = t.join(owner.grant.roomId);
+    const carol = t.join(owner.grant.roomId, "Carol");
+    t.service.changeMode(owner.ctx, "netflix");
+    t.service.playbackCommand(owner.ctx, {
+      type: "media",
+      commandId: createCommandId(),
+      baseRevision: 0,
+      mediaId: "netflix:1",
+      title: null,
+      positionSeconds: 0,
+      playing: true,
+    });
+    t.service.bufferingChanged(bob.ctx, true, "netflix:1");
+    t.service.bufferingChanged(carol.ctx, true, "netflix:1");
+    t.service.bufferingChanged(bob.ctx, false, "netflix:1");
+    expect(t.service.getPublicState(owner.ctx.roomId)!.playback.playing).toBe(false);
+    t.service.bufferingChanged(carol.ctx, false, "netflix:1");
+    expect(t.service.getPublicState(owner.ctx.roomId)!.playback.playing).toBe(true);
+  });
+
+  it("does not hold playback when group buffering is disabled, and times out holds", () => {
+    const { t, owner, bob } = netflixRoom();
+    t.service.playbackCommand(owner.ctx, {
+      type: "media",
+      commandId: createCommandId(),
+      baseRevision: 0,
+      mediaId: "netflix:1",
+      title: null,
+      positionSeconds: 0,
+      playing: true,
+    });
+    t.service.updateSettings(owner.ctx, { syncBuffering: false });
+    t.service.bufferingChanged(bob.ctx, true, "netflix:1");
+    expect(t.service.getPublicState(owner.ctx.roomId)!.playback.playing).toBe(true);
+
+    t.service.bufferingChanged(bob.ctx, false, "netflix:1");
+    t.service.updateSettings(owner.ctx, { syncBuffering: true });
+    t.service.bufferingChanged(bob.ctx, true, "netflix:1");
+    expect(t.service.getPublicState(owner.ctx.roomId)!.playback.playing).toBe(false);
+    t.clock.advance(31_000);
+    t.service.sweep();
+    expect(t.service.getPublicState(owner.ctx.roomId)!.playback.playing).toBe(true);
+  });
+
+  it("releases a hold when the buffering participant's extension disconnects", () => {
+    const { t, owner } = netflixRoom();
+    const ext = t.resume(owner.grant.roomId, owner.grant.sessionToken, "extension");
+    t.service.playbackCommand(owner.ctx, {
+      type: "media",
+      commandId: createCommandId(),
+      baseRevision: 0,
+      mediaId: "netflix:1",
+      title: null,
+      positionSeconds: 0,
+      playing: true,
+    });
+    t.service.bufferingChanged(ext.ctx, true, "netflix:1");
+    expect(t.service.getPublicState(owner.ctx.roomId)!.playback.playing).toBe(false);
+    t.service.detachSocket(ext.ctx.socketId);
+    const state = t.service.getPublicState(owner.ctx.roomId)!;
+    expect(state.playback.playing).toBe(true);
+    expect(state.participants[0]?.playback.available).toBe(false);
+  });
+
+  it("pauses playback when switching away from Netflix mode", () => {
+    const { t, owner } = netflixRoom();
+    t.service.playbackCommand(owner.ctx, {
+      type: "play",
+      commandId: createCommandId(),
+      baseRevision: 0,
+      positionSeconds: 0,
+    });
+    t.service.changeMode(owner.ctx, "screen");
+    expect(t.service.getPublicState(owner.ctx.roomId)!.playback.playing).toBe(false);
+  });
+
+  it("throttles readiness broadcasts", () => {
+    const { t, bob } = netflixRoom();
+    const report = { available: true, ready: true, mediaId: "netflix:1", title: null, driftMs: 10 };
+    t.service.reportPlaybackStatus(bob.ctx, report);
+    t.service.reportPlaybackStatus(bob.ctx, { ...report, driftMs: 20 });
+    t.service.reportPlaybackStatus(bob.ctx, { ...report, driftMs: 30 });
+    expect(t.sink.named("participant:ready")).toHaveLength(1);
+    t.service.reportPlaybackStatus(bob.ctx, { ...report, ready: false });
+    expect(t.sink.named("participant:ready")).toHaveLength(2);
+  });
+});

@@ -1,0 +1,95 @@
+# Together
+
+Self-hosted watch parties for small groups. One private room, two ways to watch:
+
+- **Netflix Party:** everyone plays Netflix in their own browser, on their own account. A Chrome extension keeps play, pause, seek, rate and the current title in sync. No video passes through Together.
+- **Screen Sharing:** one person shares a browser tab, a window or their whole screen, with audio where the browser supports it. It goes to everyone else over peer-to-peer WebRTC. Viewers need only a browser; the extension is optional.
+
+A room can switch between the two modes at any time without anyone rejoining.
+
+> The original product specification is kept in [docs/SPEC.md](docs/SPEC.md).
+
+## Status
+
+| Area                                                                         | State                                                                                                                                                                |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rooms, invitations, participants, reconnection                               | Implemented. Unit, integration and browser end-to-end tests pass.                                                                                                    |
+| Browser screen sharing (WebRTC)                                              | Implemented. End-to-end tests confirm real video frames reach the viewer, using Chrome's synthetic capture.                                                          |
+| Playback sync engine                                                         | Implemented. Tested with unit tests and an HTML5 test harness in two real browsers.                                                                                  |
+| Chrome extension (popup, background, offscreen session, tab capture, bridge) | Implemented. End-to-end tests load the real extension. Tab capture from the popup needs a manual test.                                                               |
+| Netflix integration                                                          | Implemented. Tested only against a **simulated** Netflix page: **not yet verified on real Netflix**. See [docs/NETFLIX_INTEGRATION.md](docs/NETFLIX_INTEGRATION.md). |
+| TURN relay, real desktop capture, system audio, cross-network use            | Configured and documented. These need the manual tests in [docs/TESTING.md](docs/TESTING.md).                                                                        |
+| Docker images and CapRover                                                   | Dockerfiles and compose written. The production bundles were run locally, but the images were not built here (no Docker available).                                  |
+
+Details are in [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## Quick start (development)
+
+Requirements: Node.js ≥ 22.12, pnpm 12 (`corepack enable`), and Chrome or Chromium for the extension.
+
+```bash
+pnpm install
+pnpm dev                 # signaling server on :4000, web app on :3000
+```
+
+Open http://localhost:3000, create a room, and open the invitation link in another browser profile.
+
+To use the extension (needed for Netflix Party; optional for viewers):
+
+```bash
+pnpm dev:extension       # builds into apps/extension/.output/chrome-mv3-dev and rebuilds on change
+```
+
+Then open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select `apps/extension/.output/chrome-mv3-dev`. The setup guide is [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+No configuration is needed locally. Copy `.env.example` to `.env` only to change the defaults.
+
+## Commands
+
+| Command                        | What it does                                                                               |
+| ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `pnpm dev`                     | Server and web app in watch mode                                                           |
+| `pnpm dev:extension`           | Extension in watch mode (WXT)                                                              |
+| `pnpm build`                   | Production builds of every package                                                         |
+| `pnpm lint` / `pnpm typecheck` | ESLint / TypeScript across the monorepo                                                    |
+| `pnpm test`                    | Unit and integration tests (Vitest)                                                        |
+| `pnpm test:e2e`                | Builds the web app, then runs the Playwright browser tests (server, web app and extension) |
+| `pnpm check`                   | Lint, typecheck, test and build                                                            |
+
+## Repository layout
+
+```text
+apps/
+  web/          Next.js app: landing page, room UI, sync test harness (/harness)
+  extension/    WXT Chrome MV3 extension: popup, background, offscreen session host, Netflix integration
+  server/       Fastify + Socket.IO signaling and room server (in-memory rooms)
+packages/
+  shared/       Types, Zod schemas, socket events, sync engine (SyncController, clock, drift)
+  socket-client/ Typed Socket.IO client with session resume, clock sync and acknowledgements
+  webrtc/       Capture, perfect-negotiation peer sessions, quality control, stats
+  ui/           shadcn/ui components and design tokens (Tailwind CSS v4)
+infrastructure/
+  docker/       Dockerfiles for the web app and the server
+  coturn/       TURN server configuration
+  caprover/     captain-definition files
+docs/           Architecture, development, deployment, security, testing, decisions, progress
+```
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md): components, data flow, room and session model
+- [Development](docs/DEVELOPMENT.md): local setup, extension development, conventions
+- [Deployment](docs/DEPLOYMENT.md): Docker Compose, reverse proxies, CapRover, Coturn, extension builds
+- [WebRTC](docs/WEBRTC.md): signaling, quality, TURN, statistics
+- [Netflix integration](docs/NETFLIX_INTEGRATION.md): approach, lifecycle handling, limitations, manual test plan
+- [Security and privacy](docs/SECURITY.md)
+- [Testing](docs/TESTING.md): automated coverage and the manual test checklist
+- [Decisions](docs/DECISIONS.md) and [Progress](docs/PROGRESS.md)
+
+## Privacy in one paragraph
+
+Together never proxies, records or stores media. The server only relays signaling messages and keeps room state in memory. Netflix credentials, cookies and video are never touched. Peer-to-peer connections can reveal each participant's network address to the other peers, and a TURN relay operator can see connection metadata (never content: WebRTC media is encrypted). See [docs/SECURITY.md](docs/SECURITY.md).
+
+## Out of scope
+
+Chat, voice, webcams, accounts, public rooms, analytics, recording, downloads, DRM circumvention, other streaming services and native apps. These are intentionally not part of this MVP.
