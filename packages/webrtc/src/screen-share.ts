@@ -16,7 +16,12 @@ import type { TogetherClient } from "@together/socket-client";
 import { TypedEmitter } from "@together/socket-client";
 import { applyCodecPreferences, rankCodecsForHardware } from "./codecs";
 import { PeerSession, type SignalMessage } from "./peer-session";
-import { applyAudioSenderQuality, applyTrackQuality, applyVideoSenderQuality } from "./quality";
+import {
+  applyAudioSenderQuality,
+  applyTrackQuality,
+  applyVideoSenderQuality,
+  initialVideoEncoding,
+} from "./quality";
 import { StatsCollector, type StreamStats } from "./stats";
 
 type Codec = Exclude<VideoCodecPreference, "auto">;
@@ -273,26 +278,34 @@ export class PresenterSession {
     this.events.clear();
   }
 
-  /** Change quality during an active session (no renegotiation). */
+  /**
+   * Change quality during an active session. Resolution, frame rate and bitrate apply live;
+   * only a change of codec order renegotiates (without an ICE restart).
+   */
   async setQuality(quality: QualitySettings): Promise<void> {
-    const codecChanged =
-      quality.codec !== this.quality.codec || quality.presetId !== this.quality.presetId;
+    // In "auto" mode the codec ranking depends on the preset's resolution and frame rate.
+    const rerank =
+      quality.codec !== this.quality.codec ||
+      (quality.codec === "auto" && quality.presetId !== this.quality.presetId);
     this.quality = quality;
     const video = this.stream.getVideoTracks()[0];
     if (video) await applyTrackQuality(video, quality);
-    if (codecChanged) this.codecOrder = await this.resolveCodecOrder(quality);
+    let codecChanged = false;
+    if (rerank) {
+      const order = await this.resolveCodecOrder(quality);
+      codecChanged = order.join() !== this.codecOrder.join();
+      this.codecOrder = order;
+    }
     await Promise.all(
       [...this.peers.values()].map(async (entry) => {
-        await applyVideoSenderQuality(entry.video.sender, quality).catch(() => undefined);
+        await this.applyVideoQuality(entry);
         if (codecChanged) {
+          // Codec preferences take effect with the next offer.
           applyCodecPreferences(entry.video, this.codecOrder);
+          entry.peer.renegotiate();
         }
       }),
     );
-    if (codecChanged) {
-      // Codec preferences take effect on renegotiation.
-      for (const entry of this.peers.values()) entry.peer.restartIce();
-    }
     if (this.sessionIdValue) {
       await this.client
         .request("screen:quality:update", {
@@ -337,7 +350,7 @@ export class PresenterSession {
         await entry.audio.sender.replaceTrack(audio);
         entry.video.sender.setStreams?.(stream);
         entry.audio.sender.setStreams?.(stream);
-        await applyVideoSenderQuality(entry.video.sender, this.quality).catch(() => undefined);
+        await this.applyVideoQuality(entry);
       }),
     );
     this.watchTracks(stream);
@@ -362,6 +375,17 @@ export class PresenterSession {
   }
 
   // -------------------------------------------------------------------------
+
+  /** Applies the current encoder parameters to one viewer's video sender. Never throws. */
+  private async applyVideoQuality(entry: PresenterPeer): Promise<void> {
+    try {
+      await applyVideoSenderQuality(entry.video.sender, this.quality);
+    } catch (error) {
+      // Not fatal (the stream keeps the browser's defaults), but quality settings then have
+      // no effect on this viewer, so say so.
+      this.logger?.warn("[together] could not apply video quality settings", error);
+    }
+  }
 
   private applyAudioEnabled(): void {
     for (const track of this.stream.getAudioTracks()) track.enabled = this.audioEnabled;
@@ -447,6 +471,7 @@ export class PresenterSession {
     const video = peer.pc.addTransceiver(videoTrack ?? "video", {
       direction: "sendonly",
       streams: [this.stream],
+      sendEncodings: [initialVideoEncoding(this.quality, videoTrack)],
     });
     const audio = peer.pc.addTransceiver(audioTrack ?? "audio", {
       direction: "sendonly",
@@ -481,7 +506,7 @@ export class PresenterSession {
     // Encoder parameters can be applied once the sender has negotiated parameters.
     peer.pc.addEventListener("connectionstatechange", () => {
       if (peer.pc.connectionState === "connected") {
-        void applyVideoSenderQuality(created.video.sender, this.quality).catch(() => undefined);
+        void this.applyVideoQuality(created);
         void applyAudioSenderQuality(created.audio.sender);
       }
     });

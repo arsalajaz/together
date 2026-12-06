@@ -88,14 +88,33 @@ export async function applyTrackQuality(
   }
 }
 
-/** Applies encoder parameters to a video sender (bitrate, frame rate, scaling, degradation). */
-export async function applyVideoSenderQuality(
-  sender: RTCRtpSender,
+function planForTrack(
   settings: QualitySettings,
-): Promise<void> {
-  const track = sender.track;
+  track: MediaStreamTrack | null | undefined,
+): VideoEncodingPlan {
   const captured = track?.getSettings() ?? {};
-  const plan = planVideoEncoding(settings, { width: captured.width, height: captured.height });
+  return planVideoEncoding(settings, { width: captured.width, height: captured.height });
+}
+
+/**
+ * Initial `sendEncodings` for a new video transceiver. Setting the limits before the first
+ * offer lets bandwidth probing aim for the preset bitrate from the start, instead of the
+ * browser's default ceiling (about 2.5 Mbps in Chrome) until the connection is up.
+ */
+export function initialVideoEncoding(
+  settings: QualitySettings,
+  track: MediaStreamTrack | null | undefined,
+): RTCRtpEncodingParameters {
+  const plan = planForTrack(settings, track);
+  return {
+    maxBitrate: plan.maxBitrate,
+    maxFramerate: plan.maxFramerate,
+    scaleResolutionDownBy: plan.scaleResolutionDownBy,
+  };
+}
+
+/** Reads the sender's current parameters and writes the plan into every encoding. */
+function plannedParameters(sender: RTCRtpSender, plan: VideoEncodingPlan): RTCRtpSendParameters {
   const params = sender.getParameters();
   if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
   for (const encoding of params.encodings) {
@@ -103,15 +122,25 @@ export async function applyVideoSenderQuality(
     encoding.maxFramerate = plan.maxFramerate;
     encoding.scaleResolutionDownBy = plan.scaleResolutionDownBy;
   }
-  const withPreference = {
-    ...params,
-    degradationPreference: plan.degradationPreference,
-  } as RTCRtpSendParameters;
+  return params;
+}
+
+/** Applies encoder parameters to a video sender (bitrate, frame rate, scaling, degradation). */
+export async function applyVideoSenderQuality(
+  sender: RTCRtpSender,
+  settings: QualitySettings,
+): Promise<void> {
+  const plan = planForTrack(settings, sender.track);
   try {
-    await sender.setParameters(withPreference);
+    await sender.setParameters({
+      ...plannedParameters(sender, plan),
+      degradationPreference: plan.degradationPreference,
+    } as RTCRtpSendParameters);
   } catch {
-    // degradationPreference is not supported everywhere: retry without it.
-    await sender.setParameters(params);
+    // degradationPreference is not supported everywhere: retry without it. A retry needs
+    // fresh parameters: the browser invalidates the earlier getParameters() result once
+    // setParameters() has been called.
+    await sender.setParameters(plannedParameters(sender, plan));
   }
 }
 

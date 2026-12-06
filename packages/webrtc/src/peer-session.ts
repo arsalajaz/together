@@ -36,6 +36,7 @@ export class PeerSession {
   private makingOffer = false;
   private ignoreOffer = false;
   private isSettingRemoteAnswerPending = false;
+  private renegotiationPending = false;
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private restarts = 0;
   private disconnectedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -56,6 +57,7 @@ export class PeerSession {
     };
     this.pc.ontrack = (event) => this.options.onTrack?.(event);
     this.pc.onconnectionstatechange = () => this.handleConnectionState();
+    this.pc.onsignalingstatechange = () => this.flushRenegotiation();
     this.pc.oniceconnectionstatechange = () => {
       if (this.pc.iceConnectionState === "failed") this.recover();
     };
@@ -101,6 +103,22 @@ export class PeerSession {
     }
   }
 
+  /**
+   * Send a fresh offer without restarting ICE, e.g. after `setCodecPreferences()`, which does
+   * not fire `negotiationneeded` by itself. Unlike an ICE restart, this keeps the transport
+   * and its bandwidth estimate. Waits for an in-flight negotiation to finish first.
+   */
+  renegotiate(): void {
+    if (this.closed) return;
+    if (this.options.polite) {
+      // Only the offering side can renegotiate; ask it to.
+      this.options.signal({ type: "restart" });
+      return;
+    }
+    this.renegotiationPending = true;
+    this.flushRenegotiation();
+  }
+
   /** Update ICE servers (e.g. refreshed TURN credentials) for future gathering. */
   setIceServers(iceServers: RTCIceServer[]): void {
     try {
@@ -118,6 +136,7 @@ export class PeerSession {
     this.pc.onicecandidate = null;
     this.pc.ontrack = null;
     this.pc.onconnectionstatechange = null;
+    this.pc.onsignalingstatechange = null;
     this.pc.oniceconnectionstatechange = null;
     for (const transceiver of this.pc.getTransceivers()) {
       try {
@@ -147,7 +166,15 @@ export class PeerSession {
       this.options.logger?.warn("[together] negotiation failed", error);
     } finally {
       this.makingOffer = false;
+      this.flushRenegotiation();
     }
+  }
+
+  private flushRenegotiation(): void {
+    if (!this.renegotiationPending || this.closed) return;
+    if (this.makingOffer || this.pc.signalingState !== "stable") return;
+    this.renegotiationPending = false;
+    void this.negotiate();
   }
 
   private async handleDescription(description: RTCSessionDescriptionInit): Promise<void> {

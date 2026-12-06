@@ -59,6 +59,7 @@ export async function startSharing(
     source: capture.source,
     quality: prefs.quality,
     audio: prefs.shareAudio,
+    logger: console,
   });
   presenter = session;
   session.events.on("peers", (peers) => usePeerStore.getState().setPeers(peers));

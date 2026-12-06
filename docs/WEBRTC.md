@@ -51,11 +51,12 @@ An SFU (selective forwarding unit) would avoid the presenter's upload growing wi
 3. **Offer and answer.** For each viewer, the presenter:
    - creates a `PeerSession` (impolite side) with a fresh random `connectionId`;
    - adds two `sendonly` transceivers (video and audio);
+   - sets the video encoder limits (`sendEncodings`: bitrate, frame rate, scaling) so bandwidth probing aims for the preset from the start;
    - applies codec preferences and sends the offer.
 
    The viewer (polite side) answers, and both sides trickle ICE candidates.
 
-4. **Streaming.** When a connection reaches `connected`, the presenter applies encoder parameters to the senders (bitrate, frame rate, scaling, degradation preference) and the audio bitrate.
+4. **Streaming.** When a connection reaches `connected`, the presenter applies the full encoder parameters to the senders (bitrate, frame rate, scaling, degradation preference) and the audio bitrate.
 5. **Stop.** The share ends when any of these happens:
    - the presenter clicks _Stop_;
    - the captured track ends (the browser's "Stop sharing" bar, or the shared window closes);
@@ -148,9 +149,14 @@ The presenter can change, even while sharing:
 - **Bitrate cap:** lowers the preset's target (250 kbps to 50 Mbps).
 - **Codec:** _Auto_, H.264, VP8, VP9 or AV1. The list shows only codecs this browser supports.
   - _Auto_ asks `navigator.mediaCapabilities.encodingInfo` which codecs encode the preset smoothly and power-efficiently (usually meaning hardware), and prefers those. It falls back to the browser's default order.
-  - A codec choice is applied with `setCodecPreferences`. Existing connections are renegotiated (an ICE restart from the presenter), which can stall the picture briefly.
+  - A codec choice is applied with `setCodecPreferences`. When the codec order changes, existing connections get a new offer (no ICE restart, so the transport and its bandwidth estimate are kept). The picture can stall briefly while the new codec starts.
 
-Encoder parameters are applied to each sender as `maxBitrate`, `maxFramerate` and `scaleResolutionDownBy`, computed from the actually captured size. Changes take effect live.
+Encoder parameters are applied to each sender as `maxBitrate`, `maxFramerate` and `scaleResolutionDownBy`, computed from the actually captured size. Preset, priority and bitrate changes take effect live, without renegotiation. If the browser rejects them, the presenter logs a console warning.
+
+What viewers actually get is still bounded by:
+
+- **The source:** a tab or window smaller than the preset is never upscaled, so presets above its size look the same.
+- **Bandwidth and CPU:** with _Balanced_ or _Motion_, the encoder lowers the resolution when the bitrate or CPU can't sustain the preset; with _Clarity_ it drops the frame rate instead. The presenter's viewer list shows `limited by bandwidth` or `limited by cpu` when this happens.
 
 **Audio:** Opus, stereo, 192 kbps sender bitrate. `stereo=1`, `sprop-stereo=1` and `maxaveragebitrate` are set in the SDP. The audio sender has high network priority.
 
@@ -197,7 +203,7 @@ Where it appears:
 ## Limitations
 
 - Presenter upload grows linearly with viewers (mesh).
-- Changing the codec or preset while sharing renegotiates every connection, which can cause a short stall.
+- Changing the codec while sharing (or the preset, in _Auto_ codec mode, when it changes the codec ranking) renegotiates every connection, which can cause a short stall.
 - Netflix and other DRM-protected tabs usually capture as black frames. Use Netflix Party mode for Netflix.
 - Safari and Firefox can view streams but capture options and audio are limited. The extension is Chrome-only.
 - On iOS, browsers cannot share their screen. iPhones and iPads can only view.

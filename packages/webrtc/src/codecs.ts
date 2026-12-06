@@ -104,7 +104,16 @@ export function applyCodecPreferences(
   transceiver: RTCRtpTransceiver,
   preferred: ReadonlyArray<Exclude<VideoCodecPreference, "auto">>,
 ): void {
-  if (preferred.length === 0 || typeof transceiver.setCodecPreferences !== "function") return;
+  if (typeof transceiver.setCodecPreferences !== "function") return;
+  if (preferred.length === 0) {
+    // An empty list restores the browser's default order (e.g. switching back to Automatic).
+    try {
+      transceiver.setCodecPreferences([]);
+    } catch {
+      // Ignore: the default order stays in place.
+    }
+    return;
+  }
   const capabilities =
     RTCRtpReceiver.getCapabilities?.("video")?.codecs ??
     RTCRtpSender.getCapabilities?.("video")?.codecs;

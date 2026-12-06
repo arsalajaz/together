@@ -1,8 +1,10 @@
 import { DEFAULT_QUALITY_SETTINGS } from "@together/shared";
 import { describe, expect, it } from "vitest";
 import {
+  applyVideoSenderQuality,
   classifyConnection,
   enableOpusStereo,
+  initialVideoEncoding,
   orderCodecs,
   planVideoEncoding,
   presenterUploadKbps,
@@ -98,6 +100,39 @@ describe("encoding plan", () => {
     expect(
       planVideoEncoding({ ...DEFAULT_QUALITY_SETTINGS, maxBitrateKbps: 2_000 }, {}).maxBitrate,
     ).toBe(2_000_000);
+  });
+
+  it("builds initial send encodings from the captured size", () => {
+    const track = { getSettings: () => ({ width: 2560, height: 1440 }) } as MediaStreamTrack;
+    expect(
+      initialVideoEncoding({ ...DEFAULT_QUALITY_SETTINGS, presetId: "720p30" }, track),
+    ).toEqual({ maxBitrate: 2_500_000, maxFramerate: 30, scaleResolutionDownBy: 2 });
+    expect(initialVideoEncoding(DEFAULT_QUALITY_SETTINGS, null).scaleResolutionDownBy).toBe(1);
+  });
+
+  it("retries setParameters with fresh parameters when degradationPreference is rejected", async () => {
+    // Mimics the browser: parameters from getParameters() are valid for one setParameters().
+    let issued = 0;
+    let valid: number | null = null;
+    const applied: RTCRtpSendParameters[] = [];
+    const sender = {
+      track: { getSettings: () => ({ width: 1920, height: 1080 }) },
+      getParameters: () => {
+        valid = ++issued;
+        return { transactionId: String(issued), encodings: [{}] };
+      },
+      setParameters: async (params: RTCRtpSendParameters) => {
+        const ok = params.transactionId === String(valid);
+        valid = null;
+        if (!ok) throw new DOMException("stale", "InvalidStateError");
+        if ("degradationPreference" in params) throw new DOMException("no", "NotSupportedError");
+        applied.push(params);
+      },
+    } as unknown as RTCRtpSender;
+
+    await applyVideoSenderQuality(sender, DEFAULT_QUALITY_SETTINGS);
+    expect(applied).toHaveLength(1);
+    expect(applied[0]!.encodings[0]).toMatchObject({ maxBitrate: 8_000_000, maxFramerate: 60 });
   });
 
   it("estimates presenter upload for multiple viewers", () => {
