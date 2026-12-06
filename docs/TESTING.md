@@ -73,14 +73,14 @@ Projects:
 
 ### End to end (Playwright)
 
-| File                   | Tests | Covers                                                                                                                                                                                 |
-| ---------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `landing.spec.ts`      | 6     | Landing page, theme toggle, room creation, invalid and missing rooms, malformed room URL (404)                                                                                         |
-| `room.spec.ts`         | 8     | Invitation join, reload resume, reconnecting state and recovery, leave, kick, locked room, full room, mode switch for everyone                                                         |
-| `screen-share.spec.ts` | 6     | **Real WebRTC media** from presenter to viewer: decoded frames, resolution and bitrate in stats; viewer controls; stop; viewer reload; late viewer; live quality change                |
-| `sync.spec.ts`         | 3     | Two browsers on `/harness` (real `SyncController`, real server, HTML5 media): play, pause and seek both ways; either participant controls; late joiner starts at the room position     |
-| `responsive.spec.ts`   | 2     | Mobile sheet for the side panel; no horizontal scrolling on small screens                                                                                                              |
-| `extension.spec.ts`    | 3     | Real extension: the web app detects it and it joins as the same participant; sync between the extension on a **simulated** Netflix page and a second participant; popup shows the room |
+| File                   | Tests | Covers                                                                                                                                                                                                                                                                            |
+| ---------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `landing.spec.ts`      | 6     | Landing page, theme toggle, room creation, invalid and missing rooms, malformed room URL (404)                                                                                                                                                                                    |
+| `room.spec.ts`         | 8     | Invitation join, reload resume, reconnecting state and recovery, leave, kick, locked room, full room, mode switch for everyone                                                                                                                                                    |
+| `screen-share.spec.ts` | 6     | **Real WebRTC media** from presenter to viewer: decoded frames, resolution and bitrate in stats; viewer controls; stop; viewer reload; late viewer; live quality change                                                                                                           |
+| `sync.spec.ts`         | 3     | Two browsers on `/harness` (real `SyncController`, real server, HTML5 media): play, pause and seek both ways; either participant controls; late joiner starts at the room position                                                                                                |
+| `responsive.spec.ts`   | 2     | Mobile sheet for the side panel; no horizontal scrolling on small screens                                                                                                                                                                                                         |
+| `extension.spec.ts`    | 4     | Real extension: the web app detects it and it joins as the same participant; sync between the extension on a **simulated** Netflix page and a second participant; popup shows the room; a room handed over while the extension is already connected reaches "Connected" and syncs |
 
 ### What the automated tests do and do not prove
 

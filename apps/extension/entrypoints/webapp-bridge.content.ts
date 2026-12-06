@@ -12,7 +12,7 @@ import { errorText, listen, request } from "@/lib/runtime";
  * origin (see wxt.config.ts); validates every message in both directions.
  */
 export default defineContentScript({
-  // Replaced with the configured origin at build time.
+  // Replaced with the configured origin by the entrypoints:resolved hook in wxt.config.ts.
   matches: ["http://localhost:3000/*"],
   runAt: "document_start",
   main(ctx) {

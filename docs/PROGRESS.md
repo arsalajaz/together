@@ -141,7 +141,8 @@ Status of each development phase from the specification ([SPEC.md §17](SPEC.md)
 **Tests:**
 
 - extension `status.test.ts` (4) and `netflix.test.ts` (5);
-- end-to-end `extension.spec.ts` (3). These load the real extension into Chromium; the extension joins as the same participant and the popup shows the room.
+- end-to-end `extension.spec.ts` (4). These load the real extension into Chromium; the extension joins as the same participant and the popup shows the room. One hands over a new room while the extension's socket is still connected after a leave, and checks the popup reaches "Connected" and Netflix sync starts (it used to stay on "Connecting…").
+- `wxt dev` mode was checked once with a script that is not part of the suite (2026-12-06). It started WXT's dev server and loaded the dev build into Chromium. The bridge registered, answered on the web origin and ignored another port. WXT's content-script reload step then reloaded the tabs without errors. It used to throw `Hostname cannot include a port` (D12).
 
 **Decisions:** D10, D11, D12.
 

@@ -103,7 +103,9 @@ Each entry records a decision, why it was made, and what it costs. Newest decisi
 
 ### D12. The bridge content script only runs on the configured web origin
 
-**Decision:** the content script that connects the web app and the extension is registered only for `WXT_PUBLIC_WEB_URL`'s origin. Its match pattern is rewritten at build time by a WXT `build:manifestGenerated` hook. The background also checks the sender's origin.
+**Decision:** the content script that connects the web app and the extension is registered only for `WXT_PUBLIC_WEB_URL`'s origin. A WXT `entrypoints:resolved` hook in `wxt.config.ts` sets its match pattern. The script itself returns immediately unless `location.origin` is exactly that origin, and the background also checks the sender's origin.
+
+In `wxt dev` only, the pattern leaves out the port (`http://localhost/*` rather than `http://localhost:3000/*`). WXT's dev reloader parses content-script patterns with a library that rejects ports, and throws `Invalid match pattern … Hostname cannot include a port` on every background start. Chrome applies a pattern without a port to every port, so the script also loads on other ports of the same host in dev, where the runtime origin check stops it. Production builds keep the exact origin, port included.
 
 **Why:** no other website should be able to talk to the extension or obtain session tokens.
 

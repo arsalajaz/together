@@ -180,3 +180,37 @@ test("the popup shows the active room", async () => {
     await context.close();
   }
 });
+
+test("a room handed over while the extension is already connected syncs (no stuck “Connecting…”)", async () => {
+  const context = await launchWithExtension();
+  try {
+    const page = await context.newPage();
+    await createRoom(page, "Alice");
+    await expect(
+      page.locator('[data-participant-name="Alice"]').first().getByLabel("Extension connected"),
+    ).toBeVisible({ timeout: 15_000 });
+
+    const extensionId = new URL(context.serviceWorkers()[0]!.url()).host;
+    const popup = await context.newPage();
+    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await expect(popup.getByText("Connected", { exact: true })).toBeVisible();
+
+    // Leaving ends the session but keeps the offscreen socket connected, as does a session lost
+    // to a server restart. The next room then resumes on that open socket.
+    await popup.getByRole("button", { name: "Leave" }).click();
+    await expect(popup.getByText("Not in a room")).toBeVisible();
+
+    await createRoom(page, "Alice");
+    await page.getByTestId("mode-netflix").click();
+    await expect(popup.getByText("Connected", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+    // Netflix sync only starts while the session is "connected".
+    const netflix = await context.newPage();
+    await netflix.goto("https://www.netflix.com/watch/80000001");
+    await expect(page.getByTestId("step-ready")).toHaveAttribute("data-done", "true", {
+      timeout: 15_000,
+    });
+  } finally {
+    await context.close();
+  }
+});

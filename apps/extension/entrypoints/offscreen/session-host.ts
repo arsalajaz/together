@@ -89,11 +89,15 @@ export class SessionHost {
           return this.state;
         if (client.session && client.session.roomId !== message.roomId)
           await this.disconnectSession();
-        this.update({ connection: "connecting", error: null });
+        // `connection` comes only from the client's status events. Forcing "connecting" here stuck
+        // whenever the socket was already connected (after a leave, or a session lost to a server
+        // restart): the resume then succeeds without a status change, so nothing reset it, and the
+        // Netflix tab stayed inactive because its context requires "connected".
+        this.update({ error: null });
         try {
           await client.resumeRoom(message.roomId, message.sessionToken, false);
         } catch (error) {
-          this.update({ connection: CONNECTION[client.status], error: errorText(error) });
+          this.update({ error: errorText(error) });
           throw error;
         }
         return this.state;

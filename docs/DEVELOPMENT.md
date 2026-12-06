@@ -28,13 +28,15 @@ Screen capture needs a _secure context_. `http://localhost` qualifies; a LAN IP 
 pnpm dev:extension
 ```
 
-WXT builds into `apps/extension/.output/chrome-mv3-dev` and rebuilds on change. By default WXT also opens a new Chrome window with the extension loaded. To use your normal profile instead:
+Run it alongside `pnpm dev`, in a second terminal. WXT builds into `apps/extension/.output/chrome-mv3-dev` and rebuilds on change. Its own dev server (live reload) listens on port **3200**, so it doesn't take the web app's port 3000; WXT's default is also 3000. To use another port, set `WXT_DEV_PORT` in the shell, for example `WXT_DEV_PORT=3300 pnpm dev:extension`. WXT reads its config before loading `apps/extension/.env`, so the variable has no effect in that file.
+
+By default WXT also opens a new Chrome window with the extension loaded. To use your normal profile instead:
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and pick `apps/extension/.output/chrome-mv3-dev`.
 3. After code changes, click the reload icon on the extension card. Content scripts need a page refresh.
 
-The extension talks to the URLs compiled into it. Defaults are `http://localhost:3000` (web) and `http://localhost:4000` (server). To change them, set `WXT_PUBLIC_WEB_URL` and `WXT_PUBLIC_SOCKET_URL` in `apps/extension/.env` (see `apps/extension/.env.example`) or in the environment before building. The bridge content script is injected **only** on the web-app origin.
+The extension talks to the URLs compiled into it. Defaults are `http://localhost:3000` (web) and `http://localhost:4000` (server). To change them, set `WXT_PUBLIC_WEB_URL` and `WXT_PUBLIC_SOCKET_URL` in `apps/extension/.env` (see `apps/extension/.env.example`) or in the environment before building. The bridge content script is injected **only** on the web-app origin. In dev mode it is registered for the web app's host on every port, because WXT's reloader can't parse ports, and it does nothing on any origin other than the web app's (see [DECISIONS.md](DECISIONS.md#d12-the-bridge-content-script-only-runs-on-the-configured-web-origin)).
 
 Debugging:
 

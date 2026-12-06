@@ -2,14 +2,26 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "wxt";
 
 /** Trusted web-app origin: the only site the bridge content script runs on. */
-function webOrigin(): string {
-  const url = process.env.WXT_PUBLIC_WEB_URL ?? "http://localhost:3000";
-  return new URL(url).origin;
+function webOrigin(): URL {
+  return new URL(process.env.WXT_PUBLIC_WEB_URL ?? "http://localhost:3000");
+}
+
+/**
+ * Match pattern for the bridge content script. Builds use the exact origin. In `wxt` dev, WXT
+ * registers content scripts itself and reloads matching tabs with a pattern parser that rejects
+ * ports, so dev uses the port-free form (Chrome applies it to every port of the host). The bridge
+ * still checks `location.origin` at runtime and does nothing on any other origin.
+ */
+function bridgeMatch(dev: boolean): string {
+  const origin = webOrigin();
+  return dev ? `${origin.protocol}//${origin.hostname}/*` : `${origin.origin}/*`;
 }
 
 export default defineConfig({
   // Separate output directories let tests build against other URLs without touching dev builds.
   outDir: process.env.WXT_OUT_DIR ?? ".output",
+  // WXT's dev server defaults to port 3000, which the web app uses.
+  dev: { server: { port: Number(process.env.WXT_DEV_PORT ?? 3200) } },
   modules: ["@wxt-dev/module-react"],
   manifestVersion: 3,
   manifest: () => ({
@@ -25,11 +37,12 @@ export default defineConfig({
     ...(process.env.WXT_EXTENSION_KEY ? { key: process.env.WXT_EXTENSION_KEY } : {}),
   }),
   hooks: {
-    // Content-script matches are static manifest data: point the bridge at the configured origin.
-    "build:manifestGenerated": (_wxt, manifest) => {
-      for (const script of manifest.content_scripts ?? []) {
-        if (script.js?.some((file) => file.includes("webapp-bridge")))
-          script.matches = [`${webOrigin()}/*`];
+    // Point the bridge at the configured origin. Setting it on the entrypoint (not the generated
+    // manifest) also covers dev mode, where WXT registers content scripts from these options.
+    "entrypoints:resolved": (wxt, entrypoints) => {
+      for (const entry of entrypoints) {
+        if (entry.type === "content-script" && entry.name === "webapp-bridge")
+          entry.options.matches = [bridgeMatch(wxt.config.command === "serve")];
       }
     },
   },
