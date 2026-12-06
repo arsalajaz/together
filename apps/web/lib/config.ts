@@ -5,12 +5,17 @@ export interface RuntimeConfig {
   harnessEnabled: boolean;
 }
 
-export function readRuntimeConfig(): RuntimeConfig {
-  const webUrl = process.env.PUBLIC_WEB_URL ?? "http://localhost:3000";
+export function readRuntimeConfig(
+  env: Record<string, string | undefined> = process.env,
+): RuntimeConfig {
+  const webUrl = (env.PUBLIC_WEB_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+  const production = env.NODE_ENV === "production";
   return {
-    socketUrl: process.env.PUBLIC_SOCKET_URL ?? "http://localhost:4000",
-    webUrl: webUrl.replace(/\/+$/, ""),
-    harnessEnabled:
-      process.env.ENABLE_TEST_HARNESS === "true" || process.env.NODE_ENV !== "production",
+    // In production the signaling server is reached through this app's own origin (`/socket.io`
+    // is proxied to it), so the socket URL defaults to the web URL. Development runs the server
+    // separately on port 4000.
+    socketUrl: env.PUBLIC_SOCKET_URL || (production ? webUrl : "http://localhost:4000"),
+    webUrl,
+    harnessEnabled: env.ENABLE_TEST_HARNESS === "true" || !production,
   };
 }

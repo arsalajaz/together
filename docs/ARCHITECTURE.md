@@ -27,6 +27,8 @@ Together has four parts: the **web app**, the **browser extension**, the **signa
    Netflix video:  netflix.com ────────────► each participant's own browser
 ```
 
+In production, the web app and the signaling server run in one container behind one origin: the web app proxies `/socket.io` to the server, which is not exposed on its own ([DEPLOYMENT.md](DEPLOYMENT.md), [DECISIONS.md, D26](DECISIONS.md#d26-one-container-one-origin-for-the-web-app-and-the-signaling-server)). In development they run as two processes on ports 3000 and 4000.
+
 ## Packages
 
 | Package                   | Responsibility                                                                                                                                                                                                          | Used by              |

@@ -1,36 +1,25 @@
-# Together: web app, signaling server and (optional) TURN relay.
+# Together: one container serves the web app and the signaling server on one port, plus an
+# optional TURN relay.
 #
-#   cp .env.example .env              # set SESSION_SECRET, URLs, TURN values
-#   docker compose up -d --build      # web + server
+#   cp .env.example .env              # set PUBLIC_WEB_URL, SESSION_SECRET, TURN values
+#   docker compose up -d --build      # web app + signaling server on :3000
 #   docker compose --profile turn up -d   # also start coturn (Linux host networking)
 #
-# Put a TLS-terminating reverse proxy (CapRover, Caddy, nginx, Traefik) in front of `web` and
-# `server` in production: browsers only allow screen capture on secure (https) origins.
+# Put a TLS-terminating reverse proxy (CapRover, Caddy, nginx, Traefik) with WebSocket support in
+# front of port 3000 in production: browsers only allow screen capture on secure (https) origins.
 services:
-  server:
+  app:
     build:
       context: .
-      dockerfile: infrastructure/docker/server.Dockerfile
+      dockerfile: infrastructure/docker/Dockerfile
     restart: unless-stopped
     env_file: .env
     environment:
       NODE_ENV: production
-      SERVER_PORT: "4000"
+      # The page and the socket share one origin; this overrides the development value in .env.
+      PUBLIC_SOCKET_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
     ports:
-      - "${SERVER_PUBLISH_PORT:-4000}:4000"
-
-  web:
-    build:
-      context: .
-      dockerfile: infrastructure/docker/web.Dockerfile
-    restart: unless-stopped
-    environment:
-      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
-      PUBLIC_SOCKET_URL: ${PUBLIC_SOCKET_URL:-http://localhost:4000}
-    ports:
-      - "${WEB_PUBLISH_PORT:-3000}:3000"
-    depends_on:
-      - server
+      - "${PUBLISH_PORT:-3000}:3000"
 
   coturn:
     image: coturn/coturn:4.6

@@ -59,6 +59,9 @@ export async function buildApp(options: AppOptions): Promise<TogetherApp> {
 
   const io: TogetherServer = new Server(fastify.server, {
     path: SOCKET_PATH,
+    // Match `/socket.io` with or without a trailing slash: current clients omit it so the request
+    // can pass through the web app's rewrite (see packages/socket-client).
+    addTrailingSlash: false,
     serveClient: false,
     maxHttpBufferSize: LIMITS.socketMaxPayloadBytes,
     pingInterval: 20_000,

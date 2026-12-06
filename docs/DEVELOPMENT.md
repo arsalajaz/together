@@ -20,6 +20,8 @@ pnpm dev
 
 No `.env` is required: development defaults allow `localhost` origins, generate an ephemeral session secret, and enable the `/harness` page. To change anything, copy `.env.example` to `.env`. Every variable is documented there.
 
+In development the browser talks to the signaling server on port 4000 directly. Production serves both from one origin: the web app proxies `/socket.io` to the server ([DECISIONS.md, D26](DECISIONS.md#d26-one-container-one-origin-for-the-web-app-and-the-signaling-server)). That rewrite is active in `next dev` too, so setting `PUBLIC_SOCKET_URL=http://localhost:3000` reproduces the production path locally.
+
 Screen capture needs a _secure context_. `http://localhost` qualifies; a LAN IP over plain HTTP does not. To test across devices, use HTTPS (see [DEPLOYMENT.md](DEPLOYMENT.md)) or a tunnel.
 
 ## Working on the extension
@@ -80,7 +82,7 @@ pnpm test:e2e      # Playwright (see TESTING.md)
 | Symptom                                                    | Likely cause                                                                                                                                                        |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | "socket handshake rejected" in server logs                 | The page origin is not in `ALLOWED_ORIGINS` (or `PUBLIC_WEB_URL` is wrong).                                                                                         |
-| Web app shows "Connecting…" forever                        | `PUBLIC_SOCKET_URL` points to the wrong host, or the CSP blocks it: the CSP's `connect-src` comes from `PUBLIC_SOCKET_URL`.                                         |
+| Web app shows "Connecting…" forever                        | `PUBLIC_SOCKET_URL` points to the wrong host, or the CSP blocks it: `connect-src` comes from the socket URL. Behind CapRover: _Websocket Support_ is off.           |
 | Viewer stays on "Connecting to …'s stream" across networks | No TURN server configured. See [DEPLOYMENT.md](DEPLOYMENT.md#5-turn-coturn).                                                                                        |
 | Netflix setup step "Extension connected" never turns green | The extension was built for a different web origin, or the server rejects its origin. In production, list `chrome-extension://<id>` in `ALLOWED_EXTENSION_ORIGINS`. |
 | Shared tab has no audio                                    | In Chrome's picker, choose a _tab_ and keep "Share tab audio" on. Window and screen audio depend on the OS.                                                         |

@@ -220,6 +220,22 @@ describe("socket integration", () => {
     );
   });
 
+  it("serves the socket path with and without a trailing slash", async () => {
+    // Clients behind the web app's rewrite omit the slash; older builds still send it.
+    for (const addTrailingSlash of [false, true]) {
+      const socket = ioClient(url, {
+        transports: ["websocket"],
+        addTrailingSlash,
+        auth: { protocolVersion: PROTOCOL_VERSION + 1 },
+        reconnection: false,
+      });
+      const error = await new Promise<Error>((resolve) => socket.on("connect_error", resolve));
+      // Reaching the protocol check proves the handshake got to the server's middleware.
+      expect(error.message).toBe("PROTOCOL_MISMATCH");
+      socket.close();
+    }
+  });
+
   it("rejects handshakes with the wrong protocol version", async () => {
     const socket = ioClient(url, {
       transports: ["websocket"],

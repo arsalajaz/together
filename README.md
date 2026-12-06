@@ -19,7 +19,7 @@ A room can switch between the two modes at any time without anyone rejoining.
 | Chrome extension (popup, background, offscreen session, tab capture, bridge) | Implemented. End-to-end tests load the real extension. Tab capture from the popup needs a manual test.                                                               |
 | Netflix integration                                                          | Implemented. Tested only against a **simulated** Netflix page: **not yet verified on real Netflix**. See [docs/NETFLIX_INTEGRATION.md](docs/NETFLIX_INTEGRATION.md). |
 | TURN relay, real desktop capture, system audio, cross-network use            | Configured and documented. These need the manual tests in [docs/TESTING.md](docs/TESTING.md).                                                                        |
-| Docker images and CapRover                                                   | Dockerfiles and compose written. The production bundles were run locally, but the images were not built here (no Docker available).                                  |
+| Docker image and CapRover                                                    | One image serves the web app and the signaling server on one port. Built and tested locally (end-to-end suite against the container). CapRover deployment untested.  |
 
 Details are in [docs/PROGRESS.md](docs/PROGRESS.md).
 
@@ -69,9 +69,10 @@ packages/
   webrtc/       Capture, perfect-negotiation peer sessions, quality control, stats
   ui/           shadcn/ui components and design tokens (Tailwind CSS v4)
 infrastructure/
-  docker/       Dockerfiles for the web app and the server
+  docker/       Dockerfile and launcher: web app + signaling server in one container
   coturn/       TURN server configuration
-  caprover/     captain-definition files
+  caprover/     captain-definition file
+.github/workflows/deploy.yml   Build the image, push it to GHCR and deploy it to CapRover
 docs/           Architecture, development, deployment, security, testing, decisions, progress
 ```
 
@@ -79,7 +80,7 @@ docs/           Architecture, development, deployment, security, testing, decisi
 
 - [Architecture](docs/ARCHITECTURE.md): components, data flow, room and session model
 - [Development](docs/DEVELOPMENT.md): local setup, extension development, conventions
-- [Deployment](docs/DEPLOYMENT.md): Docker Compose, reverse proxies, CapRover, Coturn, extension builds
+- [Deployment](docs/DEPLOYMENT.md): the single-container image, Docker Compose, reverse proxies, CapRover and GitHub Actions, Coturn, extension builds
 - [WebRTC](docs/WEBRTC.md): signaling, quality, TURN, statistics
 - [Netflix integration](docs/NETFLIX_INTEGRATION.md): approach, lifecycle handling, limitations, manual test plan
 - [Security and privacy](docs/SECURITY.md)

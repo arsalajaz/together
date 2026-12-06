@@ -160,7 +160,7 @@ In `wxt dev` only, the pattern leaves out the port (`http://localhost/*` rather 
 
 ### D18. Web app served from Next.js standalone output
 
-**Decision:** `output: "standalone"`. `scripts/serve-standalone.mjs` copies `.next/static` and `public` next to the standalone server and starts it. `pnpm start`, the end-to-end tests and the Docker image all use the same path.
+**Decision:** `output: "standalone"`. `scripts/serve-standalone.mjs` copies `.next/static` and `public` next to the standalone server and starts it. `pnpm start`, the end-to-end tests and the Docker image all run the same standalone `server.js`; the image starts it through its launcher (D26).
 
 **Why:** `next start` does not support standalone output. Using one serving path everywhere means the tests exercise what is deployed.
 
@@ -213,3 +213,29 @@ In `wxt dev` only, the pattern leaves out the port (`http://localhost/*` rather 
 ### D25. Out of scope, deliberately
 
 Chat, voice, webcams, accounts, public rooms, analytics, recording, downloads, other streaming services and native apps are excluded by the specification. The code requests no microphone or camera access, and the web app's `Permissions-Policy` disables both.
+
+### D26. One container, one origin for the web app and the signaling server
+
+**Decision:**
+
+- A single Docker image (`infrastructure/docker/Dockerfile`) contains the Next.js standalone server and the server bundle. A small launcher (`infrastructure/docker/start.mjs`) starts both, forwards `SIGTERM`/`SIGINT`, and exits with an error if either process stops, so the platform restarts the container.
+- Only the web app's port is published. The signaling server listens on `127.0.0.1:4000` inside the container.
+- The web app proxies `/socket.io` to it with a Next.js rewrite (`apps/web/next.config.ts`). Next.js forwards WebSocket upgrades on rewrites to external URLs, so no extra proxy process is needed.
+- Clients request `/socket.io?…` without the trailing slash (`addTrailingSlash: false` in `@together/socket-client`). Next.js answers `/socket.io/` with a 308 redirect, which a WebSocket upgrade cannot follow. The server accepts both forms, so tests and older clients that send the slash still connect directly.
+- In production the web app's socket URL defaults to `PUBLIC_WEB_URL`, so a deployment needs no `PUBLIC_SOCKET_URL`.
+
+**Why:**
+
+- One CapRover app, one domain, one certificate and one deployment instead of two. CapRover and most PaaS hosts route a single HTTP port per app, which rules out two ports in one container.
+- Same-origin sockets need no CORS, and the server's default allowed origin (the web origin) already matches.
+- The server's `/health` and `/ready` (room counts) are no longer reachable from the internet.
+- Next.js's proxy does not add an `X-Forwarded-For` entry, so the right-most entry is still the one written by the outer reverse proxy, and D24 holds unchanged. This was verified against the running container.
+
+**Cost:**
+
+- **Every deployment restarts the signaling server and ends all active rooms**, even one that only changes the web app. Before, the web app could be redeployed on its own.
+- A crash of either process restarts both.
+- Running the container without a reverse proxy makes every socket appear to come from `127.0.0.1`, so all users share the per-IP limits.
+- Same-origin `GET` requests carry no `Origin` header, so Socket.IO's HTTP long-polling handshake would be rejected in production. This does not matter today: clients use WebSocket, which always sends `Origin`, and Socket.IO does not fall back to polling unless `tryAllTransports` is set. Enabling polling would need an origin check that accepts `Sec-Fetch-Site: same-origin`.
+
+**Revisit:** if rooms must survive deployments, split the server back out (D16 lists what several instances would need).

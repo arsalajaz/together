@@ -141,7 +141,8 @@ No `tabs`, `scripting`, `webRequest`, `cookies`, `history` or `<all_urls>` permi
 - **Single instance, in memory.** A server restart ends all rooms, which is not a data-loss risk but can disrupt sessions.
 - **Display names are not authenticated.** Anyone can choose any name; the owner can remove impostors.
 - **Self-hosting responsibilities:** you are responsible for TLS, keeping images updated, protecting `SESSION_SECRET` and `TURN_SHARED_SECRET`, and firewalling coturn as described in [DEPLOYMENT.md](DEPLOYMENT.md).
-- **Unverified pieces:** Docker images, coturn configuration and real Netflix pages have not been exercised in this repository's automated tests (see [TESTING.md](TESTING.md)).
+- **Unverified pieces:** coturn configuration and real Netflix pages have not been exercised in this repository's automated tests; the Docker image was tested by hand only (see [TESTING.md](TESTING.md)).
+- **Single container:** the signaling server listens only on `127.0.0.1` inside the container and is reached through the web app's `/socket.io` rewrite; its `/health` and `/ready` endpoints are not public. The web app process does not receive `SESSION_SECRET` or `TURN_SHARED_SECRET`.
 
 ## Reporting a vulnerability
 

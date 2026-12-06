@@ -92,7 +92,7 @@ Projects:
 - ❌ Real desktop capture, system audio, and the Chrome picker UI.
 - ❌ Tab capture from the extension popup. It needs the `activeTab` grant from a real click on the toolbar icon, which Playwright cannot perform.
 - ❌ TURN relaying and connections across different networks.
-- ❌ Docker images, Compose and CapRover deployment.
+- ⚠️ The Docker image was tested by hand, not by CI: the end-to-end suite passed against the running container (see the results log). CapRover deployment and the GitHub Actions workflow are untested.
 - ❌ Browsers other than Chromium.
 
 ## Manual test checklist
@@ -131,17 +131,28 @@ Follow the [manual test plan in NETFLIX_INTEGRATION.md](NETFLIX_INTEGRATION.md#m
 
 ### Deployment
 
-- [ ] `docker compose up -d --build` on Linux; `/health` and `/ready` respond; containers report healthy.
-- [ ] Behind nginx or Caddy with TLS: WebSocket upgrade works (the browser's network tab shows `101 Switching Protocols`).
-- [ ] CapRover: both apps deploy from their captain-definition files (or by image).
+- [x] `docker compose up -d --build`; the container reports healthy; `/socket.io` answers through the web app's port (2026-12-06, Docker Desktop on macOS, not yet on a Linux host).
+- [ ] Behind nginx or Caddy with TLS: WebSocket upgrade works (the browser's network tab shows `101 Switching Protocols` for `/socket.io?…`).
+- [ ] CapRover: the GitHub Actions workflow builds, pushes and deploys the image; rooms connect (Websocket Support on).
 - [ ] coturn: `turnutils_uclient` or the Trickle ICE page produces a `relay` candidate.
 - [ ] A production extension build against the deployed URLs, with its id in `ALLOWED_EXTENSION_ORIGINS`.
 
 ## Results log
 
-| Date       | What                                                                     | Environment                                                    | Result                                                |
-| ---------- | ------------------------------------------------------------------------ | -------------------------------------------------------------- | ----------------------------------------------------- |
-| 2026-12-06 | `pnpm lint`, `typecheck`, `test`, `build`, and the full Playwright suite | macOS (Darwin 25.6), Node 22, Playwright 1.65 bundled Chromium | See [PROGRESS.md](PROGRESS.md) for the latest numbers |
-| —          | Real Netflix manual plan                                                 | —                                                              | **Not run**                                           |
-| —          | TURN across networks                                                     | —                                                              | **Not run**                                           |
-| —          | Docker / CapRover                                                        | —                                                              | **Not run** (no Docker on the development machine)    |
+| Date       | What                                                                                                  | Environment                                                    | Result                                                |
+| ---------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------- |
+| 2026-12-06 | `pnpm lint`, `typecheck`, `test`, `build`, and the full Playwright suite                              | macOS (Darwin 25.6), Node 22, Playwright 1.65 bundled Chromium | See [PROGRESS.md](PROGRESS.md) for the latest numbers |
+| —          | Real Netflix manual plan                                                                              | —                                                              | **Not run**                                           |
+| —          | TURN across networks                                                                                  | —                                                              | **Not run**                                           |
+| 2026-12-06 | Docker image: Playwright suite against the container (see below)                                      | Docker 29.10 on macOS, `linux/arm64`                           | ✅ 25 browser + 4 extension tests passed              |
+| 2026-12-06 | Docker image, `linux/amd64` under emulation: health check, socket handshake and WebSocket connections | Docker 29.10 on macOS                                          | ✅ pass                                               |
+| —          | CapRover deployment, GitHub Actions workflow                                                          | —                                                              | **Not run**                                           |
+
+### Testing the Docker image
+
+The Playwright suite can run against the container instead of local processes, which checks the single-origin path (`/socket.io` through the web app) in real browsers:
+
+1. `docker build -f infrastructure/docker/Dockerfile -t together:test .`
+2. Start it on port 3100 with the end-to-end settings: `PUBLIC_WEB_URL=http://localhost:3100`, a 32+ character `SESSION_SECRET`, `IP_RATE_LIMIT_SCALE=100`, `ROOM_MAX_PARTICIPANTS=4`, `PARTICIPANT_RECONNECT_GRACE_SECONDS=10`, `ENABLE_TEST_HARNESS=true`.
+3. `pnpm --filter @together/web exec playwright test --project=chromium`. Playwright reuses whatever already listens on port 3100. It still starts its own signaling server on port 4100, which the container's pages never use: their CSP only allows the container's origin.
+4. The extension tests also need `E2E_SERVER_PORT=3100` (so the extension is built against the container) with a Playwright config that has no `webServer` entries, and `ALLOWED_EXTENSION_ORIGINS=chrome-extension://<id>` on the container. An unpacked extension's id is the first 32 hex digits of the SHA-256 of its absolute folder path, with `0–9a–f` mapped to `a–p`.

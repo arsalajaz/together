@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { readRuntimeConfig } from "@/lib/config";
 
 function originOf(url: string | undefined): string | null {
   if (!url) return null;
@@ -16,7 +17,7 @@ function originOf(url: string | undefined): string | null {
 export function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDev = process.env.NODE_ENV === "development";
-  const socketOrigin = originOf(process.env.PUBLIC_SOCKET_URL) ?? "http://localhost:4000";
+  const socketOrigin = originOf(readRuntimeConfig().socketUrl) ?? "http://localhost:4000";
   const socketWs = socketOrigin.replace(/^http/, "ws");
   // Only force HTTPS subresources when the app itself is served over HTTPS (plain-HTTP LAN
   // deployments would otherwise break).
@@ -58,7 +59,8 @@ export function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     {
-      source: "/((?!api|_next/static|_next/image|favicon.ico|icon.svg).*)",
+      // socket.io: proxied to the signaling server by a rewrite (next.config.ts); not a page.
+      source: "/((?!api|socket.io|_next/static|_next/image|favicon.ico|icon.svg).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

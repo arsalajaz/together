@@ -1,0 +1,110 @@
+name: Deploy (CapRover)
+
+# Builds the single Together image (web app + signaling server), pushes it to GHCR and deploys it
+# to one CapRover app. A deployment restarts the container, which ends every active room.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: CPU architecture of the CapRover server
+        type: choice
+        options:
+          - linux/arm64
+          - linux/amd64
+        default: linux/arm64
+
+permissions:
+  contents: read
+  packages: write
+
+# Never run two deployments at once, and never cancel one halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Lint, typecheck and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Installs the pnpm version from package.json's "packageManager" field.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+  build-and-deploy:
+    name: Build image and deploy
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Emulates arm64 when the CapRover server's architecture differs from the runner's.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set image names
+        id: vars
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/together"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "image-url=${IMAGE}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Deploying ${IMAGE}:${GITHUB_SHA} (${{ inputs.platform }})"
+
+      # Configuration (PUBLIC_WEB_URL, SESSION_SECRET, ...) is read at runtime from the CapRover
+      # app's environment, so the image needs no build arguments.
+      - name: Build & push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infrastructure/docker/Dockerfile
+          platforms: ${{ inputs.platform }}
+          push: true
+          tags: |
+            ${{ steps.vars.outputs.image-url }}
+            ${{ steps.vars.outputs.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Deploys the commit's own tag rather than :latest, so CapRover always pulls exactly the
+      # image built above and older tags stay available for rollbacks.
+      - name: Deploy to CapRover
+        uses: caprover/deploy-from-github@v1.1.2
+        with:
+          server: ${{ secrets.CAPROVER_SERVER }}
+          app: ${{ secrets.CAPROVER_APP_NAME }}
+          token: ${{ secrets.CAPROVER_APP_TOKEN }}
+          image: ${{ steps.vars.outputs.image-url }}

@@ -10,15 +10,16 @@ Status of each development phase from the specification ([SPEC.md §17](SPEC.md)
 
 ## Latest verification run (2026-12-06)
 
-| Check                                                                               | Result                                                                               |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `pnpm lint` (ESLint, 7 packages)                                                    | ✅ pass                                                                              |
-| `pnpm typecheck` (strict TypeScript, 7 packages)                                    | ✅ pass                                                                              |
-| `pnpm test` (Vitest)                                                                | ✅ 152 passed: server 75, shared 42, extension 16, webrtc 11, web 8                  |
-| `pnpm build` (server bundle, Next.js standalone, extension)                         | ✅ pass                                                                              |
-| `pnpm format:check` (Prettier)                                                      | ✅ pass                                                                              |
-| Playwright end-to-end (production web build, real server, Chromium)                 | ✅ 28 passed: landing 6, room 8, screen sharing 6, sync 3, responsive 2, extension 3 |
-| Real Netflix, TURN across networks, real desktop capture and audio, Docker/CapRover | ⛔ **not run**; see the [manual checklist](TESTING.md#manual-test-checklist)         |
+| Check                                                                        | Result                                                                                                                                  |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm lint` (ESLint, 7 packages)                                             | ✅ pass                                                                                                                                 |
+| `pnpm typecheck` (strict TypeScript, 7 packages)                             | ✅ pass                                                                                                                                 |
+| `pnpm test` (Vitest)                                                         | ✅ 155 passed: server 76, shared 42, extension 16, webrtc 11, web 10                                                                    |
+| `pnpm build` (server bundle, Next.js standalone, extension)                  | ✅ pass                                                                                                                                 |
+| `pnpm format:check` (Prettier)                                               | ✅ pass                                                                                                                                 |
+| Playwright end-to-end (production web build, real server, Chromium)          | ✅ 29 passed: landing 6, room 8, screen sharing 6, sync 3, responsive 2, extension 4                                                    |
+| Docker image, `linux/arm64`: the same Playwright suite against the container | ✅ 29 passed (browsers reach the server only through the web origin); `linux/amd64` (emulated): health check and socket smoke test pass |
+| Real Netflix, TURN across networks, real desktop capture and audio, CapRover | ⛔ **not run**; see the [manual checklist](TESTING.md#manual-test-checklist)                                                            |
 
 ---
 
@@ -218,11 +219,12 @@ Status of each development phase from the specification ([SPEC.md §17](SPEC.md)
   - STUN derived from TURN instead of left empty;
   - anchored room-id parsing in the join box.
 - **Docker:**
-  - multi-stage images for the server (single-file bundle, D17) and the web app (standalone output, D18);
-  - both run as a non-root user and have health checks;
+  - one multi-stage image with the server's single-file bundle (D17) and the web app's standalone output (D18), served on one port and one origin (D26);
+  - it runs as a non-root user and its health check covers both processes;
   - `docker-compose.yml` with an optional coturn profile.
+- **GitHub Actions:** `.github/workflows/deploy.yml` checks the code, builds the image (`arm64` or `amd64`), pushes it to GHCR and deploys it to CapRover.
 - **Coturn:** a hardened `turnserver.conf` and an entrypoint that keeps secrets out of command lines.
-- **CapRover:** captain-definition files plus documentation of both deployment methods.
+- **CapRover:** one app; a captain-definition file plus documentation of the workflow and manual deployment.
 - **Extension installation:** build per deployment, stable ids, updating, and Chrome Web Store preparation.
 - **Production builds:** the server bundle was verified running without `node_modules`; the web app is a standalone build.
 - **Documentation:** README plus all documents in `docs/`.
@@ -231,8 +233,8 @@ Status of each development phase from the specification ([SPEC.md §17](SPEC.md)
 
 **Limitations:**
 
-- **Docker images were never built** (no Docker on the development machine).
-- CapRover and coturn are unverified.
+- The Docker image was built and tested locally (end-to-end suite against the container), but not yet on a Linux host or behind a TLS proxy.
+- The GitHub Actions workflow, CapRover and coturn are unverified.
 - Manual integration testing (the [TESTING.md checklist](TESTING.md#manual-test-checklist)) has **not** been done.
 
 ---
@@ -257,7 +259,7 @@ Status of each development phase from the specification ([SPEC.md §17](SPEC.md)
 | 14  | Network interruptions need no new room                          | ✅ end-to-end reconnect and reload tests                                                            |
 | 15  | Switch between Netflix and Screen Sharing without leaving       | ✅ end-to-end                                                                                       |
 | 16  | Unauthorized users cannot manipulate room state                 | ✅ server authorization, integration and security tests                                             |
-| 17  | Build and deploy with the provided instructions                 | Builds: ✅. Deployment: documented; **Docker, CapRover and coturn unverified**                      |
+| 17  | Build and deploy with the provided instructions                 | Builds and Docker image: ✅. Deployment: documented; **CapRover and coturn unverified**             |
 
 Performance targets:
 
@@ -267,7 +269,7 @@ Performance targets:
 ## Remaining work
 
 1. Run the [Netflix manual test plan](NETFLIX_INTEGRATION.md#manual-test-plan) and fix selector or player-API differences.
-2. Build and run the Docker images; deploy to CapRover; set up coturn and verify a relayed connection across networks.
+2. Deploy to CapRover with the GitHub Actions workflow; set up coturn and verify a relayed connection across networks.
 3. Work through the [manual checklist](TESTING.md#manual-test-checklist): real capture and audio, popup tab capture, mobile viewers, Firefox and Safari viewers.
 4. Measure screen-share latency and Netflix sync accuracy, and record the numbers here.
 5. Optional: an automated accessibility audit, a per-room "relay only" privacy option, and a persistent `RoomRepository` for restarts.

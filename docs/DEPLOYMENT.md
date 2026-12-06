@@ -1,31 +1,35 @@
 # Deployment
 
-A production deployment has four pieces:
+A production deployment has three pieces:
 
-| Piece             | How it runs                                                                              | Public endpoint                                             |
-| ----------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Web app           | Docker image (`infrastructure/docker/web.Dockerfile`), Next.js standalone                | `https://together.example.com`                              |
-| Signaling server  | Docker image (`infrastructure/docker/server.Dockerfile`), one self-contained Node bundle | `https://api.together.example.com` (HTTP + WebSocket)       |
-| TURN relay        | coturn on a host with a public IP                                                        | `turn:turn.example.com:3478`, `turns:turn.example.com:5349` |
-| Browser extension | Built per deployment, then installed unpacked or published                               | —                                                           |
+| Piece                                 | How it runs                                                                    | Public endpoint                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| App: web app **and** signaling server | One Docker image (`infrastructure/docker/Dockerfile`), one container, one port | `https://together.example.com` (pages, plus WebSocket on `/socket.io`) |
+| TURN relay                            | coturn on a host with a public IP                                              | `turn:turn.example.com:3478`, `turns:turn.example.com:5349`            |
+| Browser extension                     | Built per deployment, then installed unpacked or published                     | —                                                                      |
 
-> **Verification status:** the production builds (the server bundle and the Next.js standalone server) were built and run locally, and the end-to-end suite runs against them. The Docker images, the Compose file, CapRover and coturn were **not** exercised here because Docker was not available. Treat the first deployment as a test run.
+Inside the container, `infrastructure/docker/start.mjs` starts two processes:
+
+- the **web app** (Next.js standalone) on `PORT` (default 3000), the only port that is published;
+- the **signaling server** (one self-contained Node bundle) on `127.0.0.1:4000`, which nothing outside the container can reach.
+
+The web app proxies `/socket.io` to the signaling server through a rewrite in `apps/web/next.config.ts`, WebSocket upgrades included. Browsers and the extension therefore talk to a single origin. The server's `/health` and `/ready` endpoints stay inside the container. See [DECISIONS.md, D26](DECISIONS.md#d26-one-container-one-origin-for-the-web-app-and-the-signaling-server).
+
+> **Verification status:** the image was built and run locally. Against the `linux/arm64` container, the full end-to-end suite passed: 25 browser tests and 4 extension tests, with the browsers reaching the signaling server only through the web app's origin. Docker Compose, health checks, shutdown and crash handling were exercised too. The `linux/amd64` image, built and run under emulation, passed its health check and a socket smoke test. The GitHub Actions workflow, a real CapRover deployment and coturn were **not** exercised. Treat the first deployment as a test run.
 
 ## 1. Requirements
 
-- **HTTPS for the web app and the server.** Browsers only allow screen capture on secure origins, and a page served over HTTPS can only open secure WebSockets (`wss://`).
-- A reverse proxy that supports **WebSocket upgrades** for the server (CapRover, nginx, Caddy and Traefik all do).
-- For participants on different networks: a **TURN server** reachable over UDP. TURN traffic cannot go through an HTTP reverse proxy.
-- One server instance. Rooms live in memory: a restart ends all rooms, and several instances would not share rooms. See [DECISIONS.md](DECISIONS.md).
+- **HTTPS.** Browsers only allow screen capture on secure origins, and a page served over HTTPS can only open secure WebSockets (`wss://`).
+- A reverse proxy in front of the container that supports **WebSocket upgrades** (CapRover, nginx, Caddy and Traefik all do; in CapRover, turn on _Websocket Support_).
+- For participants on different networks: a **TURN server** reachable over UDP. TURN traffic cannot go through an HTTP reverse proxy, so it runs outside this container.
+- **One container.** Rooms live in the signaling server's memory: a restart ends all rooms, and several containers would not share rooms. Because the web app and the server share the container, **every deployment ends all active rooms**, including deployments that only change the web app. See [DECISIONS.md](DECISIONS.md).
 
 ## 2. Configuration
 
-Copy `.env.example` to `.env`. In production, set at least:
+Set these environment variables on the container (in CapRover: _App Configs_ → _Environment Variables_; with Compose: `.env`):
 
 ```env
-NODE_ENV=production
 PUBLIC_WEB_URL=https://together.example.com
-PUBLIC_SOCKET_URL=https://api.together.example.com
 SESSION_SECRET=<openssl rand -base64 48>
 TRUST_PROXY=true
 ALLOWED_EXTENSION_ORIGINS=chrome-extension://<your-extension-id>
@@ -35,38 +39,45 @@ TURN_SHARED_SECRET=<openssl rand -hex 32>
 TURN_REALM=turn.example.com
 ```
 
-- The server refuses to start in production without a `SESSION_SECRET` of at least 32 characters.
+- The image already sets `NODE_ENV=production`.
+- **Leave `PUBLIC_SOCKET_URL` unset.** In production it defaults to `PUBLIC_WEB_URL`, because the socket is served from the same origin. Set it only if you run the signaling server somewhere else.
+- `PORT` is the public port inside the container (default 3000). Port 4000 is reserved for the internal signaling server.
+- The server refuses to start in production without a `SESSION_SECRET` of at least 32 characters. The container then exits, and the logs say why.
 - `ALLOWED_ORIGINS` defaults to the origin of `PUBLIC_WEB_URL`.
 - In production, extension origins must be listed explicitly; in development any extension origin is accepted.
-- The web app reads `PUBLIC_WEB_URL` and `PUBLIC_SOCKET_URL` **at runtime**. The same image works anywhere, and its CSP is generated from them.
-- `TURN_SHARED_SECRET` never leaves the server. Browsers receive time-limited credentials (default validity: 1 hour).
-- `TRUST_PROXY=true` assumes **exactly one** reverse proxy in front of the server. The client IP for rate limits is then the right-most `X-Forwarded-For` entry, the one that proxy added; entries to its left can be forged by clients. If a CDN sits in front of your proxy (for example Cloudflare in front of CapRover), per-IP limits apply per CDN edge address instead. Leave `TRUST_PROXY=false` when the server is reached directly.
+- Everything is read **at runtime**. The same image works anywhere, and the web app's CSP is generated from these values.
+- `SESSION_SECRET` and `TURN_SHARED_SECRET` are passed only to the signaling server process, not to the web app. Browsers receive time-limited TURN credentials (default validity: 1 hour).
+- `TRUST_PROXY=true` assumes **exactly one** reverse proxy in front of the container. The client IP for rate limits is then the right-most `X-Forwarded-For` entry, the one that proxy added; entries to its left can be forged by clients. The web app's internal hop to the signaling server passes `X-Forwarded-For` through unchanged, so it does not count as a second proxy. If a CDN sits in front of your proxy (for example Cloudflare in front of CapRover), per-IP limits apply per CDN edge address instead.
+- Without a reverse proxy (`TRUST_PROXY=false`, container port reached directly), the signaling server sees every connection coming from the web app on `127.0.0.1`, so all users share one set of per-IP limits. That is fine for a quick local try, not for production.
 
 ## 3. Docker Compose
 
 ```bash
-cp .env.example .env            # edit as above
-docker compose up -d --build    # web on :3000, server on :4000
+cp .env.example .env            # edit as above; also set SESSION_SECRET and PUBLIC_WEB_URL
+docker compose up -d --build    # the app on :3000 (PUBLISH_PORT changes the host port)
 docker compose --profile turn up -d coturn   # optional: coturn on this host (Linux, host networking)
 ```
 
-Put a TLS reverse proxy in front of ports 3000 and 4000. Both containers run as the unprivileged `node` user, restart automatically, and expose health checks:
+The Compose file sets `PUBLIC_SOCKET_URL` to `PUBLIC_WEB_URL`, which overrides the development value from `.env.example`. Put a TLS reverse proxy in front of port 3000.
 
-- server: `GET /health` (liveness) and `GET /ready` (readiness, with room and connection counts)
-- web: `GET /robots.txt`
+The container runs as the unprivileged `node` user and restarts automatically. Its health check covers both processes (the server's `/health` and the web app's `/robots.txt`). To see the server's readiness and room counts, ask from inside the container:
 
-On `SIGTERM` the server stops accepting connections, closes sockets and exits within 10 seconds.
+```bash
+docker compose exec app wget -qO- http://127.0.0.1:4000/ready
+```
+
+On `SIGTERM`, both processes receive the signal; the server closes its sockets and exits within 10 seconds. If either process exits on its own, the other is stopped and the container exits with an error, so Docker (or CapRover) restarts it.
 
 ### nginx example
 
 ```nginx
 server {
-  server_name api.together.example.com;
+  server_name together.example.com;
   listen 443 ssl http2;
   # ssl_certificate ...; ssl_certificate_key ...;
 
   location / {
-    proxy_pass http://127.0.0.1:4000;
+    proxy_pass http://127.0.0.1:3000;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
@@ -76,54 +87,62 @@ server {
     proxy_read_timeout 120s;   # longer than the Socket.IO ping interval (20 s)
   }
 }
-
-server {
-  server_name together.example.com;
-  listen 443 ssl http2;
-  location / {
-    proxy_pass http://127.0.0.1:3000;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-  }
-}
 ```
 
 ### Caddy example
 
 ```caddy
 together.example.com {
-  reverse_proxy 127.0.0.1:3000
-}
-api.together.example.com {
-  reverse_proxy 127.0.0.1:4000   # WebSocket upgrades work automatically
+  reverse_proxy 127.0.0.1:3000   # WebSocket upgrades work automatically
 }
 ```
 
 ## 4. CapRover
 
-Create two apps, for example `together-server` and `together-web`.
+Create **one** app, for example `together`.
 
-**Server app**
-
-1. _HTTP Settings_: enable HTTPS, set **Container HTTP Port** to `4000`, and turn on **Websocket Support**.
+1. _HTTP Settings_: enable HTTPS, set **Container HTTP Port** to `3000`, and turn on **Websocket Support**. Without it, rooms stay on "Connecting…".
 2. _App Configs_: add the environment variables from section 2 (`TRUST_PROXY=true` is required behind CapRover's nginx). Keep **Instance Count = 1**.
-3. _Deployment_: deploy from the repository with the captain-definition path `infrastructure/caprover/server/captain-definition`. It points at `infrastructure/docker/server.Dockerfile`, which expects the **repository root** as the build context.
+3. _Deployment_: use the GitHub Actions workflow below, or deploy by hand.
 
-**Web app**
+### Deploying with GitHub Actions
 
-1. _HTTP Settings_: enable HTTPS and set **Container HTTP Port** to `3000`.
-2. _App Configs_: `PUBLIC_WEB_URL` and `PUBLIC_SOCKET_URL`.
-3. _Deployment_: captain-definition path `infrastructure/caprover/web/captain-definition`.
+`.github/workflows/deploy.yml` runs when you start it by hand (_Actions_ → _Deploy (CapRover)_ → _Run workflow_). It:
 
-If your CapRover version resolves `dockerfilePath` relative to the captain-definition file rather than the repository root, use the image method instead. Build and push the images yourself, then deploy by image name:
+1. runs lint, typecheck and the unit tests;
+2. builds the image for the chosen platform (`linux/arm64` by default, emulated with QEMU on GitHub's x86 runners; `linux/amd64` is the other choice);
+3. pushes `ghcr.io/<owner>/<repo>/together:<commit sha>` and `:latest` to the GitHub Container Registry;
+4. deploys the commit's tag to the CapRover app.
+
+One-time setup:
+
+- In the repository, create the **`production` environment** (_Settings_ → _Environments_) with these secrets:
+
+  | Secret               | Value                                                                            |
+  | -------------------- | -------------------------------------------------------------------------------- |
+  | `CAPROVER_SERVER`    | Your CapRover dashboard URL, e.g. `https://captain.example.com`                  |
+  | `CAPROVER_APP_NAME`  | The app's name, e.g. `together`                                                  |
+  | `CAPROVER_APP_TOKEN` | The app token (_Deployment_ tab → _Method 1: Official CLI_ → _Enable App Token_) |
+
+- **Let CapRover pull from GHCR.** Packages pushed by a workflow are private by default. Either add `ghcr.io` under _Cluster_ → _Docker Registry Configuration_ with your GitHub username and a personal access token (classic) that has `read:packages`, or make the package public on GitHub.
+
+Notes:
+
+- Configuration lives in CapRover, not in the image, so the workflow needs no build arguments.
+- Emulated `arm64` builds are slow (the Next.js build runs under QEMU). The Docker layer cache (`type=gha`) makes later runs much faster when dependencies have not changed.
+- **Rollback:** every deployment keeps its own tag. Deploy an older one with `caprover deploy -a together -i ghcr.io/<owner>/<repo>/together:<older sha>`.
+- Only one deployment runs at a time (`concurrency`), and a running one is never cancelled.
+
+### Deploying by hand
+
+From the repository, use the captain-definition path `infrastructure/caprover/captain-definition`. It points at `infrastructure/docker/Dockerfile`, which expects the **repository root** as the build context.
+
+If your CapRover version resolves `dockerfilePath` relative to the captain-definition file rather than the repository root, build and push the image yourself, then deploy it by name:
 
 ```bash
-docker build -f infrastructure/docker/server.Dockerfile -t registry.example.com/together-server:1 .
-docker build -f infrastructure/docker/web.Dockerfile    -t registry.example.com/together-web:1 .
-docker push registry.example.com/together-server:1 && docker push registry.example.com/together-web:1
-caprover deploy -a together-server -i registry.example.com/together-server:1
-caprover deploy -a together-web    -i registry.example.com/together-web:1
+docker build -f infrastructure/docker/Dockerfile -t registry.example.com/together:1 .
+docker push registry.example.com/together:1
+caprover deploy -a together -i registry.example.com/together:1
 ```
 
 Do **not** run coturn as a CapRover app: it needs a large UDP port range and host networking, which Docker Swarm services handle poorly. Run it on the CapRover host outside Swarm (`docker run --network host …`) or on a small separate VM.
@@ -149,7 +168,7 @@ Without TURN, viewers behind symmetric NATs, carrier-grade NAT or strict firewal
 1. Run coturn on a host with a public IP. With Compose: `docker compose --profile turn up -d coturn` (Linux, host networking). The entrypoint (`infrastructure/coturn/entrypoint.sh`) appends `static-auth-secret`, `realm` and `external-ip` from `.env` to a private copy of the config, so the secret never appears on a command line.
 2. If the host is behind 1:1 NAT (most cloud VMs), set `TURN_EXTERNAL_IP` to the public IP.
 3. For `turns:`, mount a certificate and uncomment `cert`/`pkey` in `turnserver.conf`.
-4. Set `TURN_URLS`, `TURN_SHARED_SECRET` and `TURN_REALM` for the Together server and restart it. When `STUN_URLS` is empty, the server also hands out `stun:` URLs for the same host.
+4. Set `TURN_URLS`, `TURN_SHARED_SECRET` and `TURN_REALM` on the Together app and restart it. When `STUN_URLS` is empty, the server also hands out `stun:` URLs for the same host.
 
 ### Checking TURN
 
@@ -163,14 +182,16 @@ Enter the URL, username and password in the WebRTC "Trickle ICE" sample page and
 
 ## 6. Browser extension
 
-The extension compiles in the web-app and server URLs, and its bridge content script only runs on that web origin. **Build it once per deployment:**
+The extension compiles in the web-app and socket URLs, and its bridge content script only runs on that web origin. With the single-origin deployment, **both URLs are the same**. Build it once per deployment:
 
 ```bash
 WXT_PUBLIC_WEB_URL=https://together.example.com \
-WXT_PUBLIC_SOCKET_URL=https://api.together.example.com \
+WXT_PUBLIC_SOCKET_URL=https://together.example.com \
 pnpm --filter @together/extension build      # → apps/extension/.output/chrome-mv3
 pnpm --filter @together/extension zip        # → apps/extension/.output/together-<version>-chrome.zip
 ```
+
+Extension builds made before the single-origin change request `/socket.io/` with a trailing slash, which the web app answers with a redirect that WebSockets cannot follow. Rebuild and reinstall them.
 
 ### Distributing
 
@@ -194,7 +215,7 @@ pnpm --filter @together/extension zip        # → apps/extension/.output/togeth
 
 ## 7. Operations
 
-- **Logs** are structured JSON (pino) on stdout. Tokens, credentials, SDP and ICE candidates are redacted, and room and participant ids are shortened. `LOG_LEVEL=info` is a good default.
-- **Restarts** end all active rooms; clients show the room as unavailable. Deploy during quiet times.
-- **Scaling:** one instance easily serves many small rooms, because media does not pass through it. Moving beyond one instance requires a shared `RoomRepository` (for example Redis) plus a Socket.IO adapter.
+- **Logs** from both processes go to the container's stdout: the signaling server writes structured JSON (pino), the web app writes Next.js's plain-text lines, and the launcher prefixes its own messages with `together:`. Tokens, credentials, SDP and ICE candidates are redacted, and room and participant ids are shortened. `LOG_LEVEL=info` is a good default.
+- **Restarts** end all active rooms; clients show the room as unavailable. Every deployment is a restart, so deploy during quiet times.
+- **Scaling:** one container easily serves many small rooms, because media does not pass through it. Moving beyond one instance requires a shared `RoomRepository` (for example Redis) plus a Socket.IO adapter, and splitting the signaling server back out of this image.
 - **Abuse limits:** see `apps/server/src/middleware/rate-limiter.ts`. Leave `IP_RATE_LIMIT_SCALE` at 1 in production.

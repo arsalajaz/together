@@ -92,6 +92,10 @@ export class TogetherClient {
     const auth: HandshakeAuth = { protocolVersion: PROTOCOL_VERSION };
     this.socket = io(options.url, {
       path: SOCKET_PATH,
+      // Request `/socket.io?…`, not `/socket.io/?…`: the web app proxies this path to the server
+      // on its own origin, and Next.js would answer the trailing slash with a redirect, which a
+      // WebSocket upgrade cannot follow.
+      addTrailingSlash: false,
       autoConnect: false,
       transports: options.transports ?? ["websocket", "polling"],
       withCredentials: false,

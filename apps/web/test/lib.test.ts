@@ -1,10 +1,28 @@
 import { AppError } from "@together/shared";
 import { describe, expect, it } from "vitest";
+import { readRuntimeConfig } from "@/lib/config";
 import { errorMessage } from "@/lib/errors";
 import { formatBitrate, formatDrift, formatTimecode, initials, parseRoomInput } from "@/lib/format";
 import { createSilentWav } from "@/lib/wav";
 
 const ROOM_ID = "AbCdEfGhIjKlMnOpQrSt_-";
+
+describe("readRuntimeConfig", () => {
+  it("reaches the socket through the web origin in production unless told otherwise", () => {
+    const production = { NODE_ENV: "production", PUBLIC_WEB_URL: "https://watch.example.com/" };
+    expect(readRuntimeConfig(production).socketUrl).toBe("https://watch.example.com");
+    expect(readRuntimeConfig({ ...production, PUBLIC_SOCKET_URL: "" }).socketUrl).toBe(
+      "https://watch.example.com",
+    );
+    expect(
+      readRuntimeConfig({ ...production, PUBLIC_SOCKET_URL: "https://api.example.com" }).socketUrl,
+    ).toBe("https://api.example.com");
+  });
+
+  it("uses the separate development server by default", () => {
+    expect(readRuntimeConfig({ NODE_ENV: "development" }).socketUrl).toBe("http://localhost:4000");
+  });
+});
 
 describe("parseRoomInput", () => {
   it("accepts bare room ids and invitation links", () => {
