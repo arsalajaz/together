@@ -44,10 +44,19 @@ export async function captureDisplay(options: DisplayCaptureOptions): Promise<Di
   if (!isDisplayCaptureSupported())
     throw new Error("Screen capture is not supported in this browser.");
   const preset = getQualityPreset(options.quality.presetId);
-  // Keep playing the captured tab's audio locally (not yet in the DOM typings).
-  const audio: MediaTrackConstraints & { suppressLocalAudioPlayback?: boolean } = {
+  // Neither option is in the DOM typings yet.
+  const audio: MediaTrackConstraints & {
+    suppressLocalAudioPlayback?: boolean;
+    restrictOwnAudio?: boolean;
+  } = {
     ...SHARED_AUDIO_CONSTRAINTS,
+    // Keep playing the captured tab's audio locally.
     suppressLocalAudioPlayback: false,
+    // Window/screen shares on Windows capture all system audio, including the call audio this
+    // page plays, which sent viewers their own voices back. This strips this page's audio from
+    // the capture (Chrome 140+, Windows/Mac). It is a preference, not `exact`, so browsers
+    // without it share as before. Tab shares are unaffected: the picker hides this tab.
+    restrictOwnAudio: true,
   };
   // Chrome-specific picker options are not yet in the DOM typings.
   const constraints: DisplayMediaStreamOptions & Record<string, unknown> = {
