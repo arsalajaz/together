@@ -110,7 +110,7 @@ Create **one** app, for example `together`.
 `.github/workflows/deploy.yml` runs on every push to `main`. You can also start it by hand (_Actions_ → _Deploy (CapRover)_ → _Run workflow_) to pick the platform. It:
 
 1. runs lint, typecheck and the unit tests;
-2. builds the image for the chosen platform (`linux/arm64` by default and on every push, emulated with QEMU on GitHub's x86 runners; `linux/amd64` is the other choice);
+2. builds the image for the chosen platform (`linux/arm64` by default and on every push; `linux/amd64` is the other choice) on a GitHub runner of that architecture, so nothing is emulated;
 3. pushes `ghcr.io/<owner>/<repo>/together:<commit sha>` and `:latest` to the GitHub Container Registry;
 4. deploys the commit's tag to the CapRover app.
 
@@ -129,7 +129,8 @@ One-time setup:
 Notes:
 
 - Configuration lives in CapRover, not in the image, so the workflow needs no build arguments.
-- Emulated `arm64` builds are slow (the Next.js build runs under QEMU). The Docker layer cache (`type=gha`) makes later runs much faster when dependencies have not changed.
+- `arm64` images build on GitHub's `ubuntu-24.04-arm` runners, which are free for public repositories. If the repository becomes private, check that your plan includes them, or switch the job back to `ubuntu-latest` with `docker/setup-qemu-action` (much slower, because the build is then emulated).
+- The Docker layer cache (`type=gha`) skips `pnpm install` when the lockfile and package manifests have not changed.
 - **Rollback:** every deployment keeps its own tag. Deploy an older one with `caprover deploy -a together -i ghcr.io/<owner>/<repo>/together:<older sha>`.
 - Only one deployment runs at a time (`concurrency`), and a running one is never cancelled. If several pushes land while one is running, only the newest waits; the ones in between are skipped.
 - Every deployment restarts the container and ends every active room, including pushes that only change docs.
