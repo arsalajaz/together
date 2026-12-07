@@ -2,7 +2,11 @@ name: Deploy (CapRover)
 
 # Builds the single Together image (web app + signaling server), pushes it to GHCR and deploys it
 # to one CapRover app. A deployment restarts the container, which ends every active room.
+# Runs on every push to main, and can also be started by hand to pick the platform.
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       platform:
@@ -57,6 +61,9 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     environment: production
+    env:
+      # Pushes have no inputs, so they build for the default platform.
+      PLATFORM: ${{ inputs.platform || 'linux/arm64' }}
 
     steps:
       - name: Checkout
@@ -82,7 +89,7 @@ jobs:
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/together"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
           echo "image-url=${IMAGE}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-          echo "Deploying ${IMAGE}:${GITHUB_SHA} (${{ inputs.platform }})"
+          echo "Deploying ${IMAGE}:${GITHUB_SHA} (${PLATFORM})"
 
       # Configuration (PUBLIC_WEB_URL, SESSION_SECRET, ...) is read at runtime from the CapRover
       # app's environment, so the image needs no build arguments.
@@ -91,7 +98,7 @@ jobs:
         with:
           context: .
           file: infrastructure/docker/Dockerfile
-          platforms: ${{ inputs.platform }}
+          platforms: ${{ env.PLATFORM }}
           push: true
           tags: |
             ${{ steps.vars.outputs.image-url }}
