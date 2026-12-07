@@ -51,7 +51,7 @@ export function proxy(request: NextRequest) {
   response.headers.set("X-Frame-Options", "DENY");
   response.headers.set(
     "Permissions-Policy",
-    "display-capture=(self), fullscreen=(self), picture-in-picture=(self), autoplay=(self), camera=(), microphone=(), geolocation=(), payment=()",
+    "display-capture=(self), fullscreen=(self), picture-in-picture=(self), autoplay=(self), camera=(self), microphone=(self), geolocation=(), payment=()",
   );
   return response;
 }

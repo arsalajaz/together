@@ -1,6 +1,6 @@
 # Screen sharing (WebRTC)
 
-Screen Sharing mode sends one presenter's tab, window or screen, with audio where possible, to everyone else in the room over native WebRTC. The Together server only relays signaling messages and hands out ICE configuration. **It never receives, proxies or records media.**
+Screen Sharing mode sends one presenter's tab, window or screen, with audio where possible, to everyone else in the room over native WebRTC. Calls (voice and camera) use the same signaling and recovery on their own connections; see [CALLS.md](CALLS.md). The Together server only relays signaling messages and hands out ICE configuration. **It never receives, proxies or records media.**
 
 > **Verification status:**
 >
@@ -31,7 +31,8 @@ An SFU (selective forwarding unit) would avoid the presenter's upload growing wi
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
 | `packages/webrtc/src/capture.ts`                       | `captureDisplay()` (`getDisplayMedia` with Chrome picker hints), `sourceFromTrack()` |
 | `packages/webrtc/src/peer-session.ts`                  | `PeerSession`: perfect negotiation, ICE restart, candidate queueing                  |
-| `packages/webrtc/src/screen-share.ts`                  | `PresenterSession`, `ViewerSession`, signaling transport, ICE server cache           |
+| `packages/webrtc/src/screen-share.ts`                  | `PresenterSession`, `ViewerSession`                                                  |
+| `packages/webrtc/src/signaling.ts`                     | Signaling transport (shared with calls), ICE server cache                            |
 | `packages/webrtc/src/quality.ts`                       | Capture constraints, encoder parameters, upload estimate                             |
 | `packages/webrtc/src/codecs.ts`                        | Codec detection, hardware-aware ranking, `setCodecPreferences`                       |
 | `packages/webrtc/src/sdp.ts`                           | Opus stereo and bitrate parameters                                                   |
@@ -198,7 +199,7 @@ Where it appears:
 
 - Autoplay: first tries unmuted playback, then muted playback with an _Unmute_ prompt, then a _Click to play_ prompt. A user gesture is always required before sound plays where the browser demands one.
 - Controls: volume and mute, picture-in-picture, theater mode, fullscreen. Keyboard shortcuts: `f` fullscreen, `m` mute, `t` theater. The controls hide while idle.
-- Viewers can't send anything back: there is no audio or video from viewers, consistent with the no-microphone, no-webcam scope.
+- Viewers send nothing back on the share's connection. To talk, people join the room's call ([CALLS.md](CALLS.md)), which runs on separate connections.
 
 ## Limitations
 

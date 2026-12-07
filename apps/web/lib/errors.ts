@@ -16,3 +16,15 @@ export function errorCode(error: unknown): ErrorCode | null {
 }
 
 export { defaultErrorMessage };
+
+/** Why a microphone or camera could not be used, for a sentence after "Joined without …". */
+export function deviceErrorMessage(error: unknown): string {
+  if (error instanceof DOMException) {
+    if (error.name === "NotAllowedError")
+      return "Permission was denied. Allow it from the address bar and try again.";
+    if (error.name === "NotFoundError") return "No device was found.";
+    if (error.name === "NotReadableError") return "It may be in use by another app.";
+    if (error.name === "OverconstrainedError") return "The selected device is not available.";
+  }
+  return errorMessage(error);
+}

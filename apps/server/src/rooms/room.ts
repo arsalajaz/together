@@ -1,5 +1,6 @@
 import {
   CLIENT_KINDS,
+  type CallState,
   type ClientKind,
   type Participant,
   type ParticipantPlaybackStatus,
@@ -36,6 +37,9 @@ export interface RoomRecord {
   screen: ScreenState;
   /** When the presenter's capturing client disconnected (grace period running). */
   presenterDisconnectedAt: number | null;
+  call: CallState;
+  /** Call members whose web client disconnected, and when (grace period running). */
+  callDisconnectedAt: Map<string, number>;
   playback: PlaybackState;
   settings: RoomSettings;
   createdAt: number;
@@ -54,6 +58,10 @@ export function isConnected(participant: ParticipantRecord): boolean {
 
 export function connectedClients(participant: ParticipantRecord): ClientKind[] {
   return CLIENT_KINDS.filter((kind) => participant.connections[kind] !== undefined);
+}
+
+export function isCallMember(room: RoomRecord, participantId: string): boolean {
+  return room.call.members.some((member) => member.participantId === participantId);
 }
 
 export function hasConnectedParticipants(room: RoomRecord): boolean {
@@ -88,6 +96,7 @@ export function toPublicState(
       .sort((a, b) => a.joinedAt - b.joinedAt)
       .map(toPublicParticipant),
     screen: room.screen,
+    call: room.call,
     playback: room.playback,
     settings: room.settings,
     participantLimit: limits.participantLimit,

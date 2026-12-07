@@ -11,7 +11,14 @@ import {
 } from "@together/ui/components/dropdown-menu";
 import { Tooltip } from "@together/ui/components/tooltip";
 import { cn } from "@together/ui/lib/utils";
-import { CrownIcon, EllipsisVerticalIcon, MonitorUpIcon, PuzzleIcon } from "lucide-react";
+import {
+  CrownIcon,
+  EllipsisVerticalIcon,
+  MicIcon,
+  MicOffIcon,
+  MonitorUpIcon,
+  PuzzleIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useIsOwner, useRoomClient } from "@/hooks/use-room";
 import { errorMessage } from "@/lib/errors";
@@ -57,6 +64,7 @@ function ParticipantRow({ participant }: { participant: Participant }) {
     room.screen.invitedPresenterId === participant.id && room.screen.status !== "live";
   const connected = participant.status === "connected";
   const hasExtension = participant.clients.includes("extension");
+  const inCall = room.call.members.find((m) => m.participantId === participant.id);
   const playback = participant.playback;
   const canInvite =
     room.mode === "screen" &&
@@ -79,6 +87,7 @@ function ParticipantRow({ participant }: { participant: Participant }) {
       data-testid="participant"
       data-participant-name={participant.displayName}
       data-status={participant.status}
+      data-in-call={!!inCall}
     >
       <span
         className={cn(
@@ -110,6 +119,18 @@ function ParticipantRow({ participant }: { participant: Participant }) {
                 className="size-3.5 shrink-0 text-muted-foreground"
                 aria-label="Extension connected"
               />
+            </Tooltip>
+          )}
+          {inCall && (
+            <Tooltip content={inCall.audio ? "In the call" : "In the call, muted"}>
+              {inCall.audio ? (
+                <MicIcon className="size-3.5 shrink-0 text-success" aria-label="In the call" />
+              ) : (
+                <MicOffIcon
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-label="In the call, muted"
+                />
+              )}
             </Tooltip>
           )}
         </span>

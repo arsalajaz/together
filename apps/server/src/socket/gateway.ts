@@ -3,6 +3,7 @@ import {
   PROTOCOL_VERSION,
   answerRequestSchema,
   bufferingRequestSchema,
+  callMediaRequestSchema,
   clockPingRequestSchema,
   createRoomRequestSchema,
   disconnectRequestSchema,
@@ -303,7 +304,16 @@ export function attachGateway({
       service.updateScreenQuality(must(ctx), p),
     );
 
-    // --- WebRTC signaling (scoped to presenter ↔ viewer) -------------------
+    // --- Calls ------------------------------------------------------------
+    on("call:join", callMediaRequestSchema, "general", room, (ctx, p) =>
+      service.joinCall(must(ctx), p),
+    );
+    on("call:leave", emptyRequestSchema, "general", room, (ctx) => service.leaveCall(must(ctx)));
+    on("call:media:update", callMediaRequestSchema, "general", room, (ctx, p) =>
+      service.updateCallMedia(must(ctx), p),
+    );
+
+    // --- WebRTC signaling (presenter ↔ viewer, or call member ↔ call member) --
     on("webrtc:ice-servers", emptyRequestSchema, "general", room, (ctx) =>
       service.iceServers(must(ctx)),
     );

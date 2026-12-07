@@ -14,6 +14,11 @@ export const LIMITS = {
   playbackPositionMaxSeconds: 60 * 60 * 24,
   playbackRateMin: 0.25,
   playbackRateMax: 4,
+  /**
+   * Most people in one call. Calls are a peer-to-peer mesh: everyone sends their camera and
+   * microphone to everyone else, so upload and encoder work grow with each member.
+   */
+  callMembersMax: 8,
 } as const;
 
 export const DEFAULTS = {
@@ -21,6 +26,7 @@ export const DEFAULTS = {
   roomExpirationMinutes: 30,
   participantReconnectGraceSeconds: 300,
   presenterReconnectGraceSeconds: 20,
+  callReconnectGraceSeconds: 20,
   sessionTtlMinutes: 240,
   bufferingHoldTimeoutSeconds: 30,
 } as const;

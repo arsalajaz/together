@@ -58,12 +58,12 @@ Projects:
 
 | Package   | File                           | Tests | Highlights                                                                                                                                                                                                                                                                     |
 | --------- | ------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| shared    | `test/schemas.test.ts`         | 11    | Ids, display names, media ids and canonical Netflix URLs, settings keys, signaling size limits, bridge envelopes, quality presets                                                                                                                                              |
+| shared    | `test/schemas.test.ts`         | 12    | Ids, display names, media ids and canonical Netflix URLs, settings keys, signaling size limits, bridge envelopes, quality presets, call payloads and call size                                                                                                                 |
 | shared    | `test/sync.test.ts`            | 19    | Expected position, clock-offset estimation, drift decisions, seek limiter back-off                                                                                                                                                                                             |
 | shared    | `test/controller.test.ts`      | 12    | `SyncController` with a fake player: no echo of remote changes, idempotence, stale revisions and concurrent commands, rate and seek drift correction, host-only reverts, sustained-buffering reports, media proposals and navigation (including offering already-loaded media) |
-| webrtc    | `test/webrtc.test.ts`          | 11    | Opus SDP munging, codec ordering, encoding plans, upload estimate, connection classification, stats parsing without addresses                                                                                                                                                  |
-| server    | `test/room-service.test.ts`    | 40    | Room lifecycle, ownership transfer, limits, locking, kicks, grace periods, playback authority, buffering holds, presenter rules                                                                                                                                                |
-| server    | `test/integration.test.ts`     | 16    | Real Socket.IO clients against the app (listed under [Layers](#layers))                                                                                                                                                                                                        |
+| webrtc    | `test/webrtc.test.ts`          | 17    | Opus SDP munging, codec ordering, encoding plans, upload estimate, connection classification, stats parsing without addresses, call camera tiers and offerer choice                                                                                                            |
+| server    | `test/room-service.test.ts`    | 48    | Room lifecycle, ownership transfer, limits, locking, kicks, grace periods, playback authority, buffering holds, presenter rules, calls (start/end, flags, size cap, web only, seat grace, removal, signaling rules)                                                            |
+| server    | `test/integration.test.ts`     | 19    | Real Socket.IO clients against the app (listed under [Layers](#layers)), including call signaling relayed only between members                                                                                                                                                 |
 | server    | `test/security.test.ts`        | 19    | Session tokens (tampering, expiry, revocation), TURN credentials, production config checks, origin allowlist, client-IP resolution behind proxies, STUN derivation, rate limits, log redaction of secrets, SDP and addresses                                                   |
 | extension | `test/netflix.test.ts`         | 5     | Netflix URL parsing, safe navigation, page-world message validation                                                                                                                                                                                                            |
 | extension | `test/netflix-adapter.test.ts` | 7     | Player selection, title reading, watch-page detection, page bridge timeouts (jsdom)                                                                                                                                                                                            |
@@ -79,7 +79,8 @@ Projects:
 | `room.spec.ts`         | 8     | Invitation join, reload resume, reconnecting state and recovery, leave, kick, locked room, full room, mode switch for everyone                                                                                                                                                    |
 | `screen-share.spec.ts` | 6     | **Real WebRTC media** from presenter to viewer: decoded frames, resolution and bitrate in stats; viewer controls; stop; viewer reload; late viewer; live quality change                                                                                                           |
 | `sync.spec.ts`         | 3     | Two browsers on `/harness` (real `SyncController`, real server, HTML5 media): play, pause and seek both ways; either participant controls; late joiner starts at the room position                                                                                                |
-| `responsive.spec.ts`   | 2     | Mobile sheet for the side panel; no horizontal scrolling on small screens                                                                                                                                                                                                         |
+| `call.spec.ts`         | 3     | **Real WebRTC calls** between two browsers with fake devices: decoded camera frames and arriving audio both ways, mute and camera state reach the other side, camera back on without renegotiation, leave; a call next to a live screen share; a reload gives the seat up         |
+| `responsive.spec.ts`   | 3     | Mobile sheet for the side panel; the room header keeps every control on a 360 px screen during a call; no horizontal scrolling on small screens                                                                                                                                   |
 | `extension.spec.ts`    | 4     | Real extension: the web app detects it and it joins as the same participant; sync between the extension on a **simulated** Netflix page and a second participant; popup shows the room; a room handed over while the extension is already connected reaches "Connected" and syncs |
 
 ### What the automated tests do and do not prove
@@ -87,9 +88,11 @@ Projects:
 - ✅ Rooms, sessions, authorization and limits work against the real server.
 - ✅ The sync engine keeps two real browsers in sync through the real server.
 - ✅ WebRTC media from a synthetic capture source is decoded by a real viewer.
+- ✅ Calls: fake camera and microphone media flows both ways between two real browsers, alongside a screen share.
 - ✅ The extension builds, loads, hands off sessions, and drives a page that imitates Netflix's structure.
 - ❌ Real Netflix: its player object, selectors, DRM behaviour and timing are **not** tested. The fake page only imitates the structure the adapter expects.
 - ❌ Real desktop capture, system audio, and the Chrome picker UI.
+- ❌ Real cameras and microphones, permission prompts, echo with speakers, and calls with more than two people.
 - ❌ Tab capture from the extension popup. It needs the `activeTab` grant from a real click on the toolbar icon, which Playwright cannot perform.
 - ❌ TURN relaying and connections across different networks.
 - ⚠️ The Docker image was tested by hand, not by CI: the end-to-end suite passed against the running container (see the results log). CapRover deployment and the GitHub Actions workflow are untested.
@@ -110,6 +113,19 @@ Record the browser and OS versions, the date and the results in the log below wh
 - [ ] Choose 4K60 on a weak machine. The statistics show `qualityLimitationReason` `cpu` or `bandwidth`, and nothing breaks.
 - [ ] Three viewers at once. The quality picker's upload estimate is plausible; all viewers play.
 - [ ] Viewer on iPhone Safari and on Firefox. Playback, unmute prompt and fullscreen work.
+
+### Calls
+
+- [ ] Two people join with real cameras and microphones (Chrome, headphones). Both see and hear each other; the speaking ring follows whoever talks.
+- [ ] Without headphones, with a Netflix tab or a shared tab playing: note how much of the show echoes to the others.
+- [ ] Deny the camera permission, then join. The call starts with the microphone only and a notice explains why; turning the camera on later asks again.
+- [ ] Mute and camera off: the others see the muted icon and initials; the camera light goes off.
+- [ ] Switch microphone and camera from the arrow menu while talking. The others notice only a short glitch.
+- [ ] Unplug the camera during a call. The tile switches to initials and nothing breaks.
+- [ ] Four people (or more) at once: everyone sees everyone; note CPU use and quality.
+- [ ] Turn Wi-Fi off for 5–10 s during a call. The call recovers without anyone rejoining.
+- [ ] A call while screen sharing and in Netflix mode: voices keep playing in theater mode and full screen.
+- [ ] Firefox and iPhone Safari as call members.
 
 ### TURN and networks
 

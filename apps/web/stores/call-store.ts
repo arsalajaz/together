@@ -1,0 +1,42 @@
+import type { CallPeerInfo } from "@together/webrtc";
+import { create } from "zustand";
+
+interface CallStore {
+  /** This tab is in the room's call. */
+  joined: boolean;
+  /** Asking for the microphone/camera or joining. */
+  joining: boolean;
+  /** Microphone captured and unmuted. */
+  microphoneOn: boolean;
+  /** A microphone track exists (muted or not). */
+  hasMicrophone: boolean;
+  cameraOn: boolean;
+  /** Local camera and microphone for the self view (never persisted). */
+  localStream: MediaStream | null;
+  /** One entry per other call member. */
+  peers: CallPeerInfo[];
+  /** Participant ids of members currently speaking. */
+  speaking: string[];
+  set: (patch: Partial<Omit<CallStore, "set">>) => void;
+}
+
+const idle = {
+  joined: false,
+  joining: false,
+  microphoneOn: false,
+  hasMicrophone: false,
+  cameraOn: false,
+  localStream: null,
+  peers: [],
+  speaking: [],
+} satisfies Partial<CallStore>;
+
+/** This tab's side of the room's call. MediaStreams live only in memory. */
+export const useCallStore = create<CallStore>((set) => ({
+  ...idle,
+  set: (patch) => set(patch),
+}));
+
+export function resetCallStore(): void {
+  useCallStore.getState().set(idle);
+}

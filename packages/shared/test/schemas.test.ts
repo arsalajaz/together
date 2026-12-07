@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  IDLE_CALL_STATE,
+  LIMITS,
   QUALITY_PRESETS,
+  callMediaRequestSchema,
+  callStateSchema,
   createCommandId,
   createRoomRequestSchema,
   displayNameSchema,
@@ -152,5 +156,28 @@ describe("quality presets", () => {
         codec: "auto",
       }),
     ).toBe(3_000);
+  });
+});
+
+describe("calls", () => {
+  it("validates media flags and the call state", () => {
+    expect(callMediaRequestSchema.safeParse({ audio: true, video: false }).success).toBe(true);
+    expect(callMediaRequestSchema.safeParse({ audio: "yes", video: false }).success).toBe(false);
+    expect(callStateSchema.parse(IDLE_CALL_STATE)).toEqual(IDLE_CALL_STATE);
+    const member = (i: number) => ({
+      participantId: `participant${String(i).padStart(5, "0")}`,
+      audio: true,
+      video: true,
+      joinedAt: 1,
+    });
+    const full = {
+      sessionId: "AAAAAAAAAAAAAAAA",
+      startedAt: 1,
+      members: Array.from({ length: LIMITS.callMembersMax }, (_, i) => member(i)),
+    };
+    expect(callStateSchema.safeParse(full).success).toBe(true);
+    expect(
+      callStateSchema.safeParse({ ...full, members: [...full.members, member(99)] }).success,
+    ).toBe(false);
   });
 });

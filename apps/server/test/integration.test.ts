@@ -318,6 +318,78 @@ describe("socket integration", () => {
     expect(carolGotOffer).toBe(false);
   });
 
+  it("runs a call and relays its signaling between members only", async () => {
+    await app.close();
+    await startServer({ ROOM_MAX_PARTICIPANTS: "3" });
+    const { alice, bob, roomId, aliceId, bobId } = await twoParticipants();
+    const carol = client();
+    await carol.joinRoom(roomId, "Carol");
+
+    const call = await alice.request("call:join", { audio: true, video: true });
+    // Others learn about it from `call:state`, which the socket client folds into the room.
+    await waitForRoom(carol, (r) => r.call.sessionId === call.sessionId);
+    await bob.request("call:join", { audio: false, video: true });
+    await waitForRoom(alice, (r) => r.call.members.length === 2);
+    const sessionId = call.sessionId!;
+
+    let carolGotSignal = false;
+    carol.onServer("webrtc:offer", () => {
+      carolGotSignal = true;
+    });
+    const bobOffer = nextEvent(bob, "webrtc:offer", (m) => m.sessionId === sessionId);
+    await alice.request("webrtc:offer", {
+      sessionId,
+      connectionId: "call-0001",
+      to: { participantId: bobId, client: "web" },
+      description: { type: "offer", sdp: "v=0\r\n" },
+    });
+    expect((await bobOffer).from).toEqual({ participantId: aliceId, client: "web" });
+    const aliceRestart = nextEvent(alice, "webrtc:restart");
+    await bob.request("webrtc:restart", {
+      sessionId,
+      connectionId: "00000000",
+      to: { participantId: aliceId, client: "web" },
+    });
+    await aliceRestart;
+
+    await expectError(
+      carol.request("webrtc:offer", {
+        sessionId,
+        connectionId: "call-0002",
+        to: { participantId: aliceId, client: "web" },
+        description: { type: "offer", sdp: "v=0" },
+      }),
+      "FORBIDDEN",
+    );
+    await expectError(
+      alice.request("webrtc:offer", {
+        sessionId,
+        connectionId: "call-0002",
+        to: { participantId: carol.participantId!, client: "web" },
+        description: { type: "offer", sdp: "v=0" },
+      }),
+      "FORBIDDEN",
+    );
+
+    const muted = nextEvent(alice, "call:state", (p) => p.call.members[1]?.audio === true);
+    await bob.request("call:media:update", { audio: true, video: false });
+    expect((await muted).call.members[1]).toMatchObject({ participantId: bobId, video: false });
+
+    const ended = nextEvent(carol, "call:state", (p) => p.call.sessionId === null);
+    await alice.request("call:leave", {});
+    await bob.request("call:leave", {});
+    await ended;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(carolGotSignal).toBe(false);
+  });
+
+  it("does not let the extension join a call", async () => {
+    const { alice, roomId } = await twoParticipants();
+    const ext = client("extension");
+    await ext.resumeRoom(roomId, alice.session!.sessionToken);
+    await expectError(ext.request("call:join", { audio: true, video: false }), "FORBIDDEN");
+  });
+
   it("enforces a single presenter and notifies everyone when sharing ends", async () => {
     const { alice, bob } = await twoParticipants();
     const screen = await alice.request("screen:start", {

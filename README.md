@@ -5,7 +5,7 @@ Self-hosted watch parties for small groups. One private room, two ways to watch:
 - **Netflix Party:** everyone plays Netflix in their own browser, on their own account. A Chrome extension keeps play, pause, seek, rate and the current title in sync. No video passes through Together.
 - **Screen Sharing:** one person shares a browser tab, a window or their whole screen, with audio where the browser supports it. It goes to everyone else over peer-to-peer WebRTC. Viewers need only a browser; the extension is optional.
 
-A room can switch between the two modes at any time without anyone rejoining.
+A room can switch between the two modes at any time without anyone rejoining. Either way, people can talk and see each other in the room's **call** (voice and camera, peer to peer).
 
 > The original product specification is kept in [docs/SPEC.md](docs/SPEC.md).
 
@@ -15,6 +15,7 @@ A room can switch between the two modes at any time without anyone rejoining.
 | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Rooms, invitations, participants, reconnection                               | Implemented. Unit, integration and browser end-to-end tests pass.                                                                                                    |
 | Browser screen sharing (WebRTC)                                              | Implemented. End-to-end tests confirm real video frames reach the viewer, using Chrome's synthetic capture.                                                          |
+| Audio and video calls (WebRTC mesh)                                          | Implemented. End-to-end tests confirm camera frames and microphone audio flow both ways, using Chrome's fake devices. Real devices and echo need a manual test.      |
 | Playback sync engine                                                         | Implemented. Tested with unit tests and an HTML5 test harness in two real browsers.                                                                                  |
 | Chrome extension (popup, background, offscreen session, tab capture, bridge) | Implemented. End-to-end tests load the real extension. Tab capture from the popup needs a manual test.                                                               |
 | Netflix integration                                                          | Implemented. Tested only against a **simulated** Netflix page: **not yet verified on real Netflix**. See [docs/NETFLIX_INTEGRATION.md](docs/NETFLIX_INTEGRATION.md). |
@@ -82,6 +83,7 @@ docs/           Architecture, development, deployment, security, testing, decisi
 - [Development](docs/DEVELOPMENT.md): local setup, extension development, conventions
 - [Deployment](docs/DEPLOYMENT.md): the single-container image, Docker Compose, reverse proxies, CapRover and GitHub Actions, Coturn, extension builds
 - [WebRTC](docs/WEBRTC.md): signaling, quality, TURN, statistics
+- [Calls](docs/CALLS.md): voice and camera calls, mesh, recovery, privacy
 - [Netflix integration](docs/NETFLIX_INTEGRATION.md): approach, lifecycle handling, limitations, manual test plan
 - [Security and privacy](docs/SECURITY.md)
 - [Testing](docs/TESTING.md): automated coverage and the manual test checklist
@@ -93,4 +95,4 @@ Together never proxies, records or stores media. The server only relays signalin
 
 ## Out of scope
 
-Chat, voice, webcams, accounts, public rooms, analytics, recording, downloads, DRM circumvention, other streaming services and native apps. These are intentionally not part of this MVP.
+Chat, accounts, public rooms, analytics, recording, downloads, DRM circumvention, other streaming services and native apps. These are intentionally not part of this MVP. (Voice and webcams were added later as calls: [docs/CALLS.md](docs/CALLS.md).)

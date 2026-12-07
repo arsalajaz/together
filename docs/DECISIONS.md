@@ -212,7 +212,9 @@ In `wxt dev` only, the pattern leaves out the port (`http://localhost/*` rather 
 
 ### D25. Out of scope, deliberately
 
-Chat, voice, webcams, accounts, public rooms, analytics, recording, downloads, other streaming services and native apps are excluded by the specification. The code requests no microphone or camera access, and the web app's `Permissions-Policy` disables both.
+> **Amended by [D27](#d27-audio-and-video-calls-as-a-peer-to-peer-mesh-beside-screen-sharing):** voice and webcams were added later as calls.
+
+Chat, accounts, public rooms, analytics, recording, downloads, other streaming services and native apps are excluded by the specification. Voice and webcams were excluded too until D27.
 
 ### D26. One container, one origin for the web app and the signaling server
 
@@ -239,3 +241,40 @@ Chat, voice, webcams, accounts, public rooms, analytics, recording, downloads, o
 - Same-origin `GET` requests carry no `Origin` header, so Socket.IO's HTTP long-polling handshake would be rejected in production. This does not matter today: clients use WebSocket, which always sends `Origin`, and Socket.IO does not fall back to polling unless `tryAllTransports` is set. Enabling polling would need an origin check that accepts `Sec-Fetch-Site: same-origin`.
 
 **Revisit:** if rooms must survive deployments, split the server back out (D16 lists what several instances would need).
+
+### D27. Audio and video calls as a peer-to-peer mesh beside screen sharing
+
+**Decision:**
+
+- Every room has one call, independent of the viewing mode. Members connect in a full mesh: one peer connection per pair, sending microphone and camera both ways. At most 8 members.
+- Call connections are separate from screen-sharing connections, even between the same two people.
+- Calls reuse the `webrtc:*` signaling events, the connection ids of D8 and `PeerSession`. The call has its own `sessionId`; the server relays call signaling only between the web clients of call members.
+- In each pair, the member with the smaller participant id offers and owns the connection id; the other answers and asks for a fresh connection when needed.
+- Both media lines exist from the start, so mute, camera and device changes only replace tracks.
+- Only the web client joins calls; the extension never does.
+- Details: [CALLS.md](CALLS.md).
+
+**Why:**
+
+- The specification forbids the server from handling media (D7). Calls are wanted for small private groups, where a mesh needs no media server and no new infrastructure. The existing STUN/TURN setup covers calls too.
+- Separate connections keep the two features independent: a share can start, stop, change codec or renegotiate without touching anyone's call, and the reverse. Reusing the share's connections would couple their directions, codecs and lifecycles.
+- Reusing the signaling path keeps one set of validation, size limits, rate limits and log redaction, and an already proven recovery model.
+- A deterministic offerer per pair means a single connection id owner, as with presenter and viewer, so stale messages can never mix into a new connection.
+
+**Cost:**
+
+- Each member's upload and encoder work grows with the call size. The camera bitrate and resolution step down as the call grows, and the call is capped at 8.
+- Two connections between two people in a call while one of them shares.
+- Peers see each other's IP addresses, as with screen sharing.
+- The extension cannot hold a call: a participant using only the extension (no web app tab) cannot join.
+- Supersedes the "no microphone or camera" stance of D25: `Permissions-Policy` now allows both for the app's own origin, and they are requested only after a click.
+
+**Alternatives rejected:** an SFU (needs a media server, conflicts with D7; the LiveKit experiment is kept on a separate branch); sharing connections with screen sharing (see Why).
+
+### D28. Call seats survive short disconnects; reloads give them up
+
+**Decision:** when a call member's web client disconnects, the server keeps their seat for `CALL_RECONNECT_GRACE_SECONDS` (default 20 s). The client reclaims it with `call:join` after reconnecting. A page that goes away sends `call:leave`; a reloaded page that finds its participant still seated without a local call leaves for it.
+
+**Why:** peer connections often survive a short signaling outage. Removing the member at once would make everyone tear down working media and reconnect. A reload, on the other hand, has lost its media and must not rejoin without a click, so it should not hold a seat (others would see a frozen tile until the grace ends).
+
+**Cost:** after a real network loss the others may see a _Reconnecting_ tile for up to the grace period.

@@ -108,7 +108,7 @@ export function SharePicker() {
           <Label htmlFor="share-audio">Share audio</Label>
           <p className="text-xs text-muted-foreground">
             Tab audio works in Chrome and Edge. Window and screen audio depend on your operating
-            system. Your microphone is never captured.
+            system. The share never includes your microphone: join the call to talk.
           </p>
         </div>
         <Switch

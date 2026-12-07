@@ -1,0 +1,195 @@
+import type { TogetherClient } from "@together/socket-client";
+import {
+  CallSession,
+  captureCallMedia,
+  captureCamera,
+  captureMicrophone,
+  type CallEndReason,
+} from "@together/webrtc";
+import { resetCallStore, useCallStore } from "@/stores/call-store";
+import { useConnectionStore } from "@/stores/connection-store";
+import { usePreferencesStore } from "@/stores/preferences-store";
+import { useRoomStore } from "@/stores/room-store";
+
+let session: CallSession | null = null;
+const endListeners = new Set<(reason: CallEndReason) => void>();
+
+/** Notified when this tab leaves the call for any reason (left, removed, error). */
+export function onCallEnded(listener: (reason: CallEndReason) => void): () => void {
+  endListeners.add(listener);
+  return () => endListeners.delete(listener);
+}
+
+export interface JoinCallResult {
+  /** The microphone was wanted but could not be used (the call was joined without it). */
+  microphoneError: unknown;
+  /** The camera was wanted but could not be used (the call was joined without it). */
+  cameraError: unknown;
+}
+
+/**
+ * Joins the room's call with the microphone and camera the user last chose. A device that
+ * cannot be used does not prevent joining: the result says what went wrong.
+ */
+export async function joinCall(client: TogetherClient): Promise<JoinCallResult> {
+  const none: JoinCallResult = { microphoneError: null, cameraError: null };
+  if (session || useCallStore.getState().joining) return none;
+  const prefs = usePreferencesStore.getState();
+  useCallStore.getState().set({ joining: true });
+  const capture = await captureCallMedia({
+    audio: prefs.callMicrophone,
+    video: prefs.callCamera,
+    audioDeviceId: prefs.microphoneId,
+    videoDeviceId: prefs.cameraId,
+  });
+
+  const call = new CallSession({ client, stream: capture.stream, logger: console });
+  session = call;
+  call.events.on("peers", (peers) => useCallStore.getState().set({ peers }));
+  call.events.on("speaking", (speaking) => useCallStore.getState().set({ speaking }));
+  call.events.on("media", (media) =>
+    useCallStore.getState().set({
+      microphoneOn: media.audio,
+      hasMicrophone: media.hasMicrophone,
+      cameraOn: media.video,
+      localStream: media.stream,
+    }),
+  );
+  call.events.on("ended", (reason) => {
+    if (session === call) session = null;
+    resetCallStore();
+    endListeners.forEach((listener) => listener(reason));
+  });
+
+  try {
+    await call.start();
+  } catch (error) {
+    if (session === call) session = null;
+    resetCallStore();
+    throw error;
+  }
+  useCallStore.getState().set({ joined: true, joining: false });
+  return { microphoneError: capture.audioError, cameraError: capture.videoError };
+}
+
+export async function leaveCall(): Promise<void> {
+  await session?.stop("left");
+}
+
+/** Mute or unmute; asks for the microphone first if the call was joined without one. */
+export async function toggleMicrophone(): Promise<void> {
+  const call = session;
+  if (!call) return;
+  const { media } = call;
+  if (media.hasMicrophone) {
+    call.setMicrophoneEnabled(!media.audio);
+    usePreferencesStore.getState().update({ callMicrophone: !media.audio });
+    return;
+  }
+  const track = await captureMicrophone(usePreferencesStore.getState().microphoneId);
+  await call.setMicrophone(track);
+  usePreferencesStore.getState().update({ callMicrophone: true });
+}
+
+/** Turn the camera on (asking for it) or off (releasing it, so its light goes off). */
+export async function toggleCamera(): Promise<void> {
+  const call = session;
+  if (!call) return;
+  if (call.media.video) {
+    await call.setCamera(null);
+    usePreferencesStore.getState().update({ callCamera: false });
+    return;
+  }
+  const track = await captureCamera(usePreferencesStore.getState().cameraId);
+  await call.setCamera(track);
+  usePreferencesStore.getState().update({ callCamera: true });
+}
+
+function currentDeviceId(kind: "audio" | "video"): string | null {
+  const stream = useCallStore.getState().localStream;
+  const track = kind === "audio" ? stream?.getAudioTracks()[0] : stream?.getVideoTracks()[0];
+  return track?.getSettings().deviceId ?? null;
+}
+
+/** Remembers the microphone and switches to it now if one is in use. */
+export async function selectMicrophone(deviceId: string): Promise<void> {
+  usePreferencesStore.getState().update({ microphoneId: deviceId });
+  const call = session;
+  if (!call?.media.hasMicrophone || currentDeviceId("audio") === deviceId) return;
+  const enabled = call.media.audio;
+  const track = await captureMicrophone(deviceId);
+  track.enabled = enabled;
+  await call.setMicrophone(track);
+}
+
+/** Remembers the camera and switches to it now if the camera is on. */
+export async function selectCamera(deviceId: string): Promise<void> {
+  usePreferencesStore.getState().update({ cameraId: deviceId });
+  const call = session;
+  if (!call?.media.video || currentDeviceId("video") === deviceId) return;
+  await call.setCamera(await captureCamera(deviceId));
+}
+
+export interface CallDevices {
+  microphones: MediaDeviceInfo[];
+  cameras: MediaDeviceInfo[];
+  microphoneId: string | null;
+  cameraId: string | null;
+}
+
+/** Microphones and cameras (labels are only available once a permission was granted). */
+export async function listCallDevices(): Promise<CallDevices> {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const prefs = usePreferencesStore.getState();
+  return {
+    microphones: devices.filter((d) => d.kind === "audioinput" && d.deviceId),
+    cameras: devices.filter((d) => d.kind === "videoinput" && d.deviceId),
+    microphoneId: currentDeviceId("audio") ?? prefs.microphoneId,
+    cameraId: currentDeviceId("video") ?? prefs.cameraId,
+  };
+}
+
+export function isInCallHere(): boolean {
+  return session !== null;
+}
+
+/**
+ * Leaves a call seat this participant left behind (e.g. after reloading during a call: the new
+ * page is not in the call), and leaves the call when the page goes away.
+ */
+export function watchCall(client: TogetherClient): () => void {
+  const evaluate = () => {
+    const call = useRoomStore.getState().room?.call;
+    const me = useConnectionStore.getState().participantId;
+    const seated = !!me && !!call?.members.some((m) => m.participantId === me);
+    if (seated && !session && !useCallStore.getState().joining && client.socket.connected) {
+      void client.request("call:leave", {}).catch(() => undefined);
+    }
+  };
+  // Otherwise the others would see a frozen tile until the server's grace period ends.
+  const onPageHide = () => {
+    if (session && client.socket.connected)
+      void client.request("call:leave", {}).catch(() => undefined);
+  };
+
+  const offRoom = useRoomStore.subscribe(evaluate);
+  const offConnection = useConnectionStore.subscribe((state, prev) => {
+    if (state.participantId !== prev.participantId) evaluate();
+  });
+  window.addEventListener("pagehide", onPageHide);
+  evaluate();
+  return () => {
+    offRoom();
+    offConnection();
+    window.removeEventListener("pagehide", onPageHide);
+    void teardownCall();
+  };
+}
+
+/** Leave the call when leaving the room. */
+export async function teardownCall(): Promise<void> {
+  const call = session;
+  session = null;
+  await call?.stop("left");
+  resetCallStore();
+}

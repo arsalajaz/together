@@ -1,4 +1,5 @@
 import type {
+  CallState,
   Participant,
   PlaybackState,
   RoomSettings,
@@ -15,6 +16,7 @@ interface RoomMeta {
   settings: RoomSettings;
   participantLimit: number;
   screen: ScreenState;
+  call: CallState;
   createdAt: number;
   expiresAt: number | null;
   revision: number;
@@ -35,7 +37,7 @@ interface PlaybackStore {
   setPlayback: (playback: PlaybackState | null) => void;
 }
 
-/** Room metadata: owner, mode, settings, screen-sharing session. */
+/** Room metadata: owner, mode, settings, screen-sharing session, call. */
 export const useRoomStore = create<RoomStore>((set) => ({
   room: null,
   setRoom: (room) => set({ room }),
@@ -68,6 +70,7 @@ export function applyRoomSnapshot(state: RoomState | null): void {
     settings: state.settings,
     participantLimit: state.participantLimit,
     screen: state.screen,
+    call: state.call,
     createdAt: state.createdAt,
     expiresAt: state.expiresAt,
     revision: state.revision,

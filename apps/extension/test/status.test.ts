@@ -1,4 +1,9 @@
-import { initialPlaybackState, IDLE_SCREEN_STATE, type RoomState } from "@together/shared";
+import {
+  IDLE_CALL_STATE,
+  IDLE_SCREEN_STATE,
+  initialPlaybackState,
+  type RoomState,
+} from "@together/shared";
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_OFFSCREEN_STATE,
@@ -14,6 +19,7 @@ const room: RoomState = {
   mode: "netflix",
   participants: [],
   screen: IDLE_SCREEN_STATE,
+  call: IDLE_CALL_STATE,
   playback: initialPlaybackState(1),
   settings: {
     maxParticipants: 2,

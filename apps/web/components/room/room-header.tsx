@@ -11,10 +11,12 @@ import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useCanControl, useRoomClient } from "@/hooks/use-room";
 import { errorMessage } from "@/lib/errors";
+import { teardownCall } from "@/services/call-service";
 import { leaveRoom, roomActions } from "@/services/room-service";
 import { teardownScreenSharing } from "@/services/screen-share-service";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
+import { JoinCallButton } from "./call-button";
 import { ConnectionIndicator } from "./connection-indicator";
 import { InviteDialog } from "./invite-dialog";
 import { SettingsDialog } from "./settings-dialog";
@@ -42,7 +44,7 @@ export function RoomHeader({ onToggleSidebar }: { onToggleSidebar: () => void })
   }
 
   async function leave() {
-    await teardownScreenSharing();
+    await Promise.all([teardownScreenSharing(), teardownCall()]);
     await leaveRoom(client).catch(() => undefined);
     router.push("/");
   }
@@ -81,9 +83,13 @@ export function RoomHeader({ onToggleSidebar }: { onToggleSidebar: () => void })
       </Tabs>
 
       <div className="flex items-center gap-1">
+        <JoinCallButton />
         <ConnectionIndicator />
         <InviteDialog />
-        <ThemeToggle />
+        {/* Phones: the theme is in Settings, leaving room for the call button. */}
+        <div className="hidden sm:flex">
+          <ThemeToggle />
+        </div>
         <SettingsDialog />
         <Tooltip content="People">
           <Button

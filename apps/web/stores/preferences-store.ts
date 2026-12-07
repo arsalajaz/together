@@ -9,6 +9,13 @@ const preferencesSchema = z.object({
   shareAudio: z.boolean(),
   showDiagnostics: z.boolean(),
   viewerVolume: z.number().min(0).max(1),
+  /** Join calls with the microphone on. */
+  callMicrophone: z.boolean(),
+  /** Join calls with the camera on. */
+  callCamera: z.boolean(),
+  /** Chosen devices (null: the browser's default). Device ids are specific to this site. */
+  microphoneId: z.string().max(256).nullable(),
+  cameraId: z.string().max(256).nullable(),
 });
 
 export type Preferences = z.infer<typeof preferencesSchema>;
@@ -19,6 +26,10 @@ const defaults: Preferences = {
   shareAudio: true,
   showDiagnostics: false,
   viewerVolume: 1,
+  callMicrophone: true,
+  callCamera: true,
+  microphoneId: null,
+  cameraId: null,
 };
 
 interface PreferencesStore extends Preferences {

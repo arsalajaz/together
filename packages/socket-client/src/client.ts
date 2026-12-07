@@ -309,6 +309,12 @@ export class TogetherClient {
       this.events.emit("room", this.roomValue);
     });
 
+    this.socket.on("call:state", ({ call }) => {
+      if (!this.roomValue) return;
+      this.roomValue = { ...this.roomValue, call };
+      this.events.emit("room", this.roomValue);
+    });
+
     this.socket.on("participant:ready", ({ participantId, playback }) => {
       if (!this.roomValue) return;
       this.roomValue = {

@@ -1137,6 +1137,8 @@ Do not implement the following during the MVP:
 - Text chat.
 - Voice chat.
 - Webcam video calls.
+
+> **Amendment (2026-12-06, [DECISIONS.md D27](DECISIONS.md#d27-audio-and-video-calls-as-a-peer-to-peer-mesh-beside-screen-sharing)):** voice chat and webcam video calls were added after the MVP at the owner's request. They are a native WebRTC peer-to-peer mesh between call members, using the same signaling server and STUN/TURN; the server still never proxies, processes, records or transcodes media. The microphone and camera are only requested after an explicit click. See [CALLS.md](CALLS.md).
 - Public room discovery.
 - Social profiles.
 - Friends lists.

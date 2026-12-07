@@ -142,3 +142,15 @@ export const screenQualityUpdateRequestSchema = z.object({
 
 export type ScreenStartRequest = z.infer<typeof screenStartRequestSchema>;
 export type ScreenQualityUpdateRequest = z.infer<typeof screenQualityUpdateRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// Calls
+// ---------------------------------------------------------------------------
+
+/** `call:join` and `call:media:update`: whether the microphone and camera are on. */
+export const callMediaRequestSchema = z.object({
+  audio: z.boolean(),
+  video: z.boolean(),
+});
+
+export type CallMediaRequest = z.infer<typeof callMediaRequestSchema>;

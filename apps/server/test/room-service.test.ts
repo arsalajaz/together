@@ -1,6 +1,7 @@
 import {
   AppError,
   DEFAULT_QUALITY_SETTINGS,
+  LIMITS,
   createCommandId,
   type ErrorCode,
 } from "@together/shared";
@@ -642,5 +643,180 @@ describe("playback state", () => {
     expect(t.sink.named("participant:ready")).toHaveLength(1);
     t.service.reportPlaybackStatus(bob.ctx, { ...report, ready: false });
     expect(t.sink.named("participant:ready")).toHaveLength(2);
+  });
+});
+
+describe("calls", () => {
+  const both = { audio: true, video: true };
+
+  function callRoom(max = "4") {
+    const t = createTestService({ ROOM_MAX_PARTICIPANTS: max, CALL_RECONNECT_GRACE_SECONDS: "20" });
+    const owner = t.create();
+    const bob = t.join(owner.grant.roomId);
+    return { t, owner, bob, roomId: owner.grant.roomId };
+  }
+
+  it("starts a call with the first member and ends it with the last", () => {
+    const { t, owner, bob, roomId } = callRoom();
+    const started = t.service.joinCall(owner.ctx, { audio: true, video: false });
+    expect(started.sessionId).toMatch(/^[A-Za-z0-9_-]{16}$/);
+    expect(started.members).toEqual([
+      expect.objectContaining({
+        participantId: owner.ctx.participantId,
+        audio: true,
+        video: false,
+      }),
+    ]);
+    const joined = t.service.joinCall(bob.ctx, both);
+    expect(joined.sessionId).toBe(started.sessionId);
+    expect(joined.members.map((m) => m.participantId)).toEqual([
+      owner.ctx.participantId,
+      bob.ctx.participantId,
+    ]);
+    expect(t.sink.named("call:state")).toHaveLength(2);
+
+    t.service.leaveCall(owner.ctx);
+    expect(t.service.getPublicState(roomId)!.call.sessionId).toBe(started.sessionId);
+    t.service.leaveCall(bob.ctx);
+    expect(t.service.getPublicState(roomId)!.call).toEqual({
+      sessionId: null,
+      members: [],
+      startedAt: null,
+    });
+    // Leaving again is harmless; a new call gets a new session id.
+    t.service.leaveCall(bob.ctx);
+    expect(t.service.joinCall(bob.ctx, both).sessionId).not.toBe(started.sessionId);
+  });
+
+  it("is independent of the viewing mode", () => {
+    const { t, owner, roomId } = callRoom();
+    t.service.joinCall(owner.ctx, both);
+    t.service.changeMode(owner.ctx, "netflix");
+    t.service.changeMode(owner.ctx, "screen");
+    expect(t.service.getPublicState(roomId)!.call.members).toHaveLength(1);
+  });
+
+  it("updates media flags and treats a repeated join as an update", () => {
+    const { t, owner, bob, roomId } = callRoom();
+    t.service.joinCall(owner.ctx, both);
+    expectCode(() => t.service.updateCallMedia(bob.ctx, both), "NOT_IN_CALL");
+    t.sink.clear();
+    t.service.updateCallMedia(owner.ctx, { audio: false, video: true });
+    expect(t.service.getPublicState(roomId)!.call.members[0]).toMatchObject({
+      audio: false,
+      video: true,
+    });
+    // No change, no broadcast.
+    t.service.updateCallMedia(owner.ctx, { audio: false, video: true });
+    t.service.joinCall(owner.ctx, { audio: false, video: true });
+    expect(t.sink.named("call:state")).toHaveLength(1);
+    t.service.joinCall(owner.ctx, { audio: true, video: true });
+    expect(t.service.getPublicState(roomId)!.call.members).toHaveLength(1);
+    expect(t.sink.named("call:state")).toHaveLength(2);
+  });
+
+  it("only lets web clients join and caps the call size", () => {
+    const t = createTestService({ ROOM_PARTICIPANT_LIMIT: "16", ROOM_MAX_PARTICIPANTS: "16" });
+    const owner = t.create();
+    const ext = t.resume(owner.grant.roomId, owner.grant.sessionToken, "extension");
+    expectCode(() => t.service.joinCall(ext.ctx, both), "FORBIDDEN");
+    t.service.joinCall(owner.ctx, both);
+    for (let i = 1; i < LIMITS.callMembersMax; i++) {
+      t.service.joinCall(t.join(owner.grant.roomId, `P${i}`).ctx, both);
+    }
+    expectCode(() => t.service.joinCall(t.join(owner.grant.roomId, "Late").ctx, both), "CALL_FULL");
+  });
+
+  it("keeps a disconnected member's seat during the grace period", () => {
+    const { t, owner, bob, roomId } = callRoom();
+    t.service.joinCall(owner.ctx, both);
+    t.service.joinCall(bob.ctx, both);
+    t.service.detachSocket(bob.ctx.socketId);
+    t.clock.advance(15_000);
+    t.service.sweep();
+    expect(t.service.getPublicState(roomId)!.call.members).toHaveLength(2);
+
+    // Reconnected in time: reclaiming the seat cancels the grace period.
+    const back = t.resume(roomId, bob.grant.sessionToken);
+    t.service.joinCall(back.ctx, both);
+    t.clock.advance(15_000);
+    t.service.sweep();
+    expect(t.service.getPublicState(roomId)!.call.members).toHaveLength(2);
+
+    t.service.detachSocket(back.ctx.socketId);
+    t.clock.advance(21_000);
+    t.service.sweep();
+    expect(t.service.getPublicState(roomId)!.call.members.map((m) => m.participantId)).toEqual([
+      owner.ctx.participantId,
+    ]);
+  });
+
+  it("ignores the extension disconnecting", () => {
+    const { t, owner, roomId } = callRoom();
+    const ext = t.resume(roomId, owner.grant.sessionToken, "extension");
+    t.service.joinCall(owner.ctx, both);
+    t.service.detachSocket(ext.ctx.socketId);
+    t.clock.advance(60_000);
+    t.service.sweep();
+    expect(t.service.getPublicState(roomId)!.call.members).toHaveLength(1);
+  });
+
+  it("removes members who leave the room or are removed", () => {
+    const { t, owner, bob, roomId } = callRoom();
+    t.service.joinCall(owner.ctx, both);
+    t.service.joinCall(bob.ctx, both);
+    t.service.kickParticipant(owner.ctx, bob.ctx.participantId);
+    expect(t.service.getPublicState(roomId)!.call.members).toHaveLength(1);
+    t.service.leave(owner.ctx);
+    expect(t.service.getPublicState(roomId)).toMatchObject({
+      call: { sessionId: null, members: [] },
+    });
+  });
+
+  it("routes call signaling only between web clients of call members", () => {
+    const { t, owner, bob, roomId } = callRoom();
+    const carol = t.join(roomId, "Carol");
+    const call = t.service.joinCall(owner.ctx, both);
+    t.service.joinCall(bob.ctx, both);
+    const sessionId = call.sessionId!;
+    const web = (ctx: { participantId: string }) => ({
+      participantId: ctx.participantId,
+      client: "web" as const,
+    });
+
+    expect(t.service.routeSignal(owner.ctx, sessionId, web(bob.ctx))).toEqual({
+      socketId: bob.ctx.socketId,
+      from: web(owner.ctx),
+    });
+    expect(t.service.routeSignal(bob.ctx, sessionId, web(owner.ctx)).socketId).toBe(
+      owner.ctx.socketId,
+    );
+    // Not in the call, either way.
+    expectCode(() => t.service.routeSignal(owner.ctx, sessionId, web(carol.ctx)), "FORBIDDEN");
+    expectCode(() => t.service.routeSignal(carol.ctx, sessionId, web(owner.ctx)), "FORBIDDEN");
+    // The extension takes no part in calls.
+    const ext = t.resume(roomId, owner.grant.sessionToken, "extension");
+    expectCode(() => t.service.routeSignal(ext.ctx, sessionId, web(bob.ctx)), "FORBIDDEN");
+    expectCode(
+      () => t.service.routeSignal(bob.ctx, sessionId, { ...web(owner.ctx), client: "extension" }),
+      "FORBIDDEN",
+    );
+    expectCode(() => t.service.routeSignal(owner.ctx, sessionId, web(owner.ctx)), "INVALID_TARGET");
+
+    // A screen share runs alongside with its own rules; an ended call's id is dead.
+    const screen = t.service.startScreen(owner.ctx, {
+      source: "tab",
+      audio: true,
+      quality: DEFAULT_QUALITY_SETTINGS,
+    });
+    expect(t.service.routeSignal(owner.ctx, screen.sessionId!, web(carol.ctx)).socketId).toBe(
+      carol.ctx.socketId,
+    );
+    t.service.leaveCall(owner.ctx);
+    t.service.leaveCall(bob.ctx);
+    expectCode(
+      () => t.service.routeSignal(bob.ctx, sessionId, web(owner.ctx)),
+      "NO_ACTIVE_SESSION",
+    );
   });
 });

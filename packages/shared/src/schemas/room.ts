@@ -81,12 +81,40 @@ export const IDLE_SCREEN_STATE: ScreenState = {
   invitedPresenterId: null,
 };
 
+/** One person in the room's audio/video call (always through their web client). */
+export const callMemberSchema = z.object({
+  participantId: participantIdSchema,
+  /** Microphone on (unmuted). */
+  audio: z.boolean(),
+  /** Camera on. */
+  video: z.boolean(),
+  joinedAt: timestampSchema,
+});
+
+export type CallMember = z.infer<typeof callMemberSchema>;
+
+/**
+ * The room's call. It runs alongside either viewing mode. `sessionId` scopes the call's WebRTC
+ * signaling (like a screen-sharing session's) and is null while nobody is in the call.
+ */
+export const callStateSchema = z.object({
+  sessionId: sessionIdSchema.nullable(),
+  /** In the order they joined. */
+  members: z.array(callMemberSchema).max(LIMITS.callMembersMax),
+  startedAt: timestampSchema.nullable(),
+});
+
+export type CallState = z.infer<typeof callStateSchema>;
+
+export const IDLE_CALL_STATE: CallState = { sessionId: null, members: [], startedAt: null };
+
 export const roomStateSchema = z.object({
   id: roomIdSchema,
   ownerId: participantIdSchema.nullable(),
   mode: viewingModeSchema,
   participants: z.array(participantSchema),
   screen: screenStateSchema,
+  call: callStateSchema,
   playback: playbackStateSchema,
   settings: roomSettingsSchema,
   /** Highest `maxParticipants` this server accepts. */

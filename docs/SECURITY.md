@@ -4,15 +4,15 @@ Together is designed for small private groups on a self-hosted server. This page
 
 ## Data handled
 
-| Data                                                           | Where it lives                                                                                                                                             | How long                                                                                        |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Room id (the invitation)                                       | Server memory; the invitation URL                                                                                                                          | Until the room expires (30 min after the last person leaves, by default) or the server restarts |
-| Display names                                                  | Server memory; the participants' browsers                                                                                                                  | Same as the room                                                                                |
-| Room settings, playback state, Netflix title id and title text | Server memory                                                                                                                                              | Same as the room                                                                                |
-| Session tokens                                                 | Server: only the per-participant nonce (memory). Browser: `sessionStorage` and `localStorage` (web app), `chrome.storage.session` (extension, memory only) | Tokens expire after 4 h by default; the web app prunes expired entries                          |
-| Preferences (theme, diagnostics, quality, display name)        | The browser's `localStorage`; the extension's `chrome.storage.local`                                                                                       | Until cleared                                                                                   |
-| Signaling (SDP, ICE candidates)                                | Relayed by the server, never stored                                                                                                                        | Not retained                                                                                    |
-| Media (screen, tab audio, Netflix video)                       | Never on the server                                                                                                                                        | —                                                                                               |
+| Data                                                                  | Where it lives                                                                                                                                             | How long                                                                                        |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Room id (the invitation)                                              | Server memory; the invitation URL                                                                                                                          | Until the room expires (30 min after the last person leaves, by default) or the server restarts |
+| Display names                                                         | Server memory; the participants' browsers                                                                                                                  | Same as the room                                                                                |
+| Room settings, playback state, Netflix title id and title text        | Server memory                                                                                                                                              | Same as the room                                                                                |
+| Session tokens                                                        | Server: only the per-participant nonce (memory). Browser: `sessionStorage` and `localStorage` (web app), `chrome.storage.session` (extension, memory only) | Tokens expire after 4 h by default; the web app prunes expired entries                          |
+| Preferences (theme, diagnostics, quality, display name, call devices) | The browser's `localStorage`; the extension's `chrome.storage.local`                                                                                       | Until cleared                                                                                   |
+| Signaling (SDP, ICE candidates)                                       | Relayed by the server, never stored                                                                                                                        | Not retained                                                                                    |
+| Media (screen, tab audio, camera, microphone, Netflix video)          | Never on the server                                                                                                                                        | —                                                                                               |
 
 There are **no accounts, no database, no analytics, no telemetry, no third-party scripts and no cookies**. The server keeps everything in memory, so a restart erases it all.
 
@@ -20,16 +20,16 @@ There are **no accounts, no database, no analytics, no telemetry, no third-party
 
 - **Never proxies or records media.** WebRTC media flows peer to peer or through your own TURN server; Netflix video flows from Netflix to each participant.
 - **Never captures silently.** Screen capture always goes through the browser's picker after a click. Extension tab capture only starts from a click in the popup, and Chrome shows its sharing indicator.
-- **Never uses the microphone or camera.** The capture code never requests them, and the web app's `Permissions-Policy` sets `camera=()` and `microphone=()`.
+- **Never uses the microphone or camera without a click.** They are requested only when you click _Call_ / _Join_ (or turn one on during a call), and the camera is released whenever it is off. The web app's `Permissions-Policy` allows `camera` and `microphone` for its own origin only (`camera=(self)`, `microphone=(self)`). See [CALLS.md](CALLS.md#privacy).
 - **Never touches Netflix credentials, cookies, profiles or network traffic.** The extension only reads the player's `<video>` state, the `/watch/<id>` URL and the title overlay. It does not attempt to circumvent DRM.
 - **Never runs remote code in the extension.** Everything is bundled at build time, with no `eval` and no CDN scripts.
 
 ## Network address exposure (important)
 
-Peer-to-peer WebRTC needs participants to exchange **ICE candidates, which contain IP addresses**. Anyone who joins a room and connects to a screen share can, with browser developer tools, see the public IP address of the presenter (and the presenter can see the viewers'). This is inherent to peer-to-peer media.
+Peer-to-peer WebRTC needs participants to exchange **ICE candidates, which contain IP addresses**. Anyone who joins a room and connects to a screen share can, with browser developer tools, see the public IP address of the presenter (and the presenter can see the viewers'). In a call, every member can see every other member's address. This is inherent to peer-to-peer media.
 
 - Together **never displays** addresses. The UI, statistics and diagnostics show only the candidate _type_ (direct or relayed). SDP and candidates are redacted from server logs.
-- Only participants admitted to the room receive signaling. The server relays it only between the current presenter and other members of the same room.
+- Only participants admitted to the room receive signaling. The server relays it only between the current presenter and other members of the same room, or between members of the room's call.
 - Treat invitations accordingly: share them only with people you trust with your IP address.
 - A TURN relay hides addresses from peers only if clients are forced to relay (`iceTransportPolicy: "relay"`). Together does not force this, because it would add latency and load on your TURN server; see [DECISIONS.md](DECISIONS.md).
 
@@ -65,12 +65,13 @@ The TURN username contains an expiry time and the room-scoped participant id; ne
 
 Every socket event checks the caller's membership, and these roles:
 
-| Action                                                                      | Who                                                                                                                     |
-| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Change settings, lock, remove, transfer ownership, end someone else's share | Owner                                                                                                                   |
-| Playback commands and mode changes                                          | Anyone, or only the owner when _host-only controls_ is on                                                               |
-| Start a share                                                               | Any member, when nobody else is presenting                                                                              |
-| Signaling                                                                   | Only between the current presenter client and other members of the same room, for the current session and connection id |
+| Action                                                                      | Who                                                                                                                                                                                    |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Change settings, lock, remove, transfer ownership, end someone else's share | Owner                                                                                                                                                                                  |
+| Playback commands and mode changes                                          | Anyone, or only the owner when _host-only controls_ is on                                                                                                                              |
+| Start a share                                                               | Any member, when nobody else is presenting                                                                                                                                             |
+| Join a call, mute, camera                                                   | Any member's web client (at most 8 in a call)                                                                                                                                          |
+| Signaling                                                                   | Only between the current presenter client and other members of the same room, for the current session and connection id; or between the web clients of two members of the current call |
 
 ### Input validation and limits
 
@@ -106,7 +107,7 @@ The server only serves `/health`, `/ready` and the Socket.IO endpoint. Responses
 
   `style-src` allows `'unsafe-inline'` for style attributes used by UI primitives (see [DECISIONS.md](DECISIONS.md)).
 
-- **Other headers:** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy` (display capture, fullscreen, picture-in-picture and autoplay for the app itself; camera, microphone, geolocation and payment disabled).
+- **Other headers:** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy` (display capture, fullscreen, picture-in-picture, autoplay, camera and microphone for the app itself; geolocation and payment disabled).
 - **No secrets in the bundle:** the browser receives only `PUBLIC_WEB_URL` and `PUBLIC_SOCKET_URL`.
 - **Extension messages** from `window.postMessage` are accepted only from the same window and origin, and are validated with Zod.
 - The `/harness` test page returns 404 in production unless `ENABLE_TEST_HARNESS=true`.
@@ -137,7 +138,7 @@ No `tabs`, `scripting`, `webRequest`, `cookies`, `history` or `<all_urls>` permi
 ## Known risks and limitations
 
 - **Invitation links are bearer secrets.** Anyone with the link can join until the room is locked or full. Lock the room once everyone is in.
-- **IP addresses are visible to peers** during screen sharing (see above).
+- **IP addresses are visible to peers** during screen sharing and calls (see above).
 - **Single instance, in memory.** A server restart ends all rooms, which is not a data-loss risk but can disrupt sessions.
 - **Display names are not authenticated.** Anyone can choose any name; the owner can remove impostors.
 - **Self-hosting responsibilities:** you are responsible for TLS, keeping images updated, protecting `SESSION_SECRET` and `TURN_SHARED_SECRET`, and firewalling coturn as described in [DEPLOYMENT.md](DEPLOYMENT.md).

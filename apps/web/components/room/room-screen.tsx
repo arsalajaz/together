@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { useRuntimeConfig } from "@/components/providers";
 import { RoomClientContext } from "@/hooks/use-room";
 import { detectExtension } from "@/services/extension-service";
+import { onCallEnded, watchCall } from "@/services/call-service";
 import { enterRoom } from "@/services/room-service";
 import { onSharingEnded, watchScreenSharing } from "@/services/screen-share-service";
 import { getTogetherClient } from "@/services/together-client";
@@ -39,13 +40,21 @@ export function RoomScreen({ roomId }: { roomId: string }) {
   useEffect(() => {
     if (!client) return;
     const stopWatching = watchScreenSharing(client);
+    const stopWatchingCall = watchCall(client);
     const offEnded = onSharingEnded((reason) => {
       if (reason === "track-ended") toast.info("Screen sharing stopped.");
       if (reason === "server") toast.info("Screen sharing ended.");
     });
+    const offCallEnded = onCallEnded((reason) => {
+      // Still in the room but no longer in the call (e.g. offline for too long).
+      if (reason === "server" && useConnectionStore.getState().phase === "joined")
+        toast.info("You’re no longer in the call.");
+    });
     return () => {
       stopWatching();
+      stopWatchingCall();
       offEnded();
+      offCallEnded();
     };
   }, [client]);
 

@@ -6,6 +6,8 @@ import { useState } from "react";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
+import { CallAudio } from "./call-audio";
+import { CallStrip } from "./call-strip";
 import { DiagnosticsPanel } from "./diagnostics-panel";
 import { NetflixPanel } from "./netflix-panel";
 import { ParticipantList } from "./participant-list";
@@ -17,6 +19,8 @@ const DESKTOP_QUERY = "(min-width: 1024px)";
 export function RoomLayout() {
   const mode = useRoomStore((s) => s.room?.mode ?? "screen");
   const theater = useScreenStore((s) => s.theater);
+  // A shared screen needs the room: keep the call's tiles small while one is live.
+  const screenLive = useRoomStore((s) => s.room?.screen.status === "live");
   const showDiagnostics = usePreferencesStore((s) => s.showDiagnostics);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -43,6 +47,7 @@ export function RoomLayout() {
             theater ? "p-0" : "p-3 sm:p-4",
           )}
         >
+          {!theater && <CallStrip compact={mode === "screen" && screenLive} />}
           {mode === "screen" ? <ScreenStage /> : <NetflixPanel />}
         </main>
         {sidebarOpen && !theater && (
@@ -54,6 +59,7 @@ export function RoomLayout() {
           </aside>
         )}
       </div>
+      <CallAudio />
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent side="right" className="overflow-y-auto" data-testid="sidebar-sheet">
           <SheetTitle className="sr-only">Room details</SheetTitle>

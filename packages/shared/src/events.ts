@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { AppErrorShape } from "./errors";
 import type {
   bufferingRequestSchema,
+  callMediaRequestSchema,
   clockPingRequestSchema,
   createRoomRequestSchema,
   emptyRequestSchema,
@@ -26,7 +27,7 @@ import type {
   syncRequestSchema,
 } from "./schemas/payloads";
 import type { ParticipantPlaybackStatus, PlaybackOrigin, PlaybackState } from "./schemas/playback";
-import type { Participant, RoomState, ScreenState, SessionGrant } from "./schemas/room";
+import type { CallState, Participant, RoomState, ScreenState, SessionGrant } from "./schemas/room";
 import type {
   AnswerMessage,
   AnswerRequest,
@@ -119,6 +120,10 @@ export interface ClientToServerEvents {
     ack: Ack<ScreenState>,
   ) => void;
 
+  "call:join": (payload: In<typeof callMediaRequestSchema>, ack: Ack<CallState>) => void;
+  "call:leave": (payload: In<typeof emptyRequestSchema>, ack: Ack<null>) => void;
+  "call:media:update": (payload: In<typeof callMediaRequestSchema>, ack: Ack<null>) => void;
+
   "webrtc:ice-servers": (
     payload: In<typeof emptyRequestSchema>,
     ack: Ack<IceServersResponse>,
@@ -161,6 +166,8 @@ export interface ServerToClientEvents {
     fromParticipantId: string | null;
     toParticipantId: string;
   }) => void;
+
+  "call:state": (payload: { call: CallState }) => void;
 
   "webrtc:offer": (payload: OfferMessage) => void;
   "webrtc:answer": (payload: AnswerMessage) => void;

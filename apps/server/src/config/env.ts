@@ -43,6 +43,7 @@ const envSchema = z.object({
   ROOM_EXPIRATION_MINUTES: int(DEFAULTS.roomExpirationMinutes, 1, 24 * 60),
   PARTICIPANT_RECONNECT_GRACE_SECONDS: int(DEFAULTS.participantReconnectGraceSeconds, 5, 24 * 3600),
   PRESENTER_RECONNECT_GRACE_SECONDS: int(DEFAULTS.presenterReconnectGraceSeconds, 1, 600),
+  CALL_RECONNECT_GRACE_SECONDS: int(DEFAULTS.callReconnectGraceSeconds, 1, 600),
   BUFFERING_HOLD_TIMEOUT_SECONDS: int(DEFAULTS.bufferingHoldTimeoutSeconds, 5, 600),
   MAX_ROOMS: int(1_000, 1, 1_000_000),
 
@@ -75,6 +76,8 @@ export interface ServerConfig {
     expirationMs: number;
     participantGraceMs: number;
     presenterGraceMs: number;
+    /** How long a call member whose web client disconnected keeps their place in the call. */
+    callGraceMs: number;
     bufferingHoldTimeoutMs: number;
     maxRooms: number;
   };
@@ -157,6 +160,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): ServerConfi
       expirationMs: env.ROOM_EXPIRATION_MINUTES * 60_000,
       participantGraceMs: env.PARTICIPANT_RECONNECT_GRACE_SECONDS * 1_000,
       presenterGraceMs: env.PRESENTER_RECONNECT_GRACE_SECONDS * 1_000,
+      callGraceMs: env.CALL_RECONNECT_GRACE_SECONDS * 1_000,
       bufferingHoldTimeoutMs: env.BUFFERING_HOLD_TIMEOUT_SECONDS * 1_000,
       maxRooms: env.MAX_ROOMS,
     },

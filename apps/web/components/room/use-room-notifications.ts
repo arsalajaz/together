@@ -3,7 +3,9 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { useRoomClient } from "@/hooks/use-room";
-import { useParticipantStore } from "@/stores/room-store";
+import { useCallStore } from "@/stores/call-store";
+import { useParticipantStore, useRoomStore } from "@/stores/room-store";
+import { joinCallWithFeedback } from "./call-button";
 
 /** Toasts for participant activity. */
 export function useRoomNotifications(): void {
@@ -12,7 +14,19 @@ export function useRoomNotifications(): void {
     const nameOf = (id: string) =>
       useParticipantStore.getState().participants.find((p) => p.id === id)?.displayName ??
       "Someone";
+    let callMembers = useRoomStore.getState().room?.call.members.length ?? 0;
     const offs = [
+      client.onServer("call:state", ({ call }) => {
+        const [first] = call.members;
+        const started = callMembers === 0 && first && first.participantId !== client.participantId;
+        callMembers = call.members.length;
+        if (callMembers === 0) toast.dismiss("call-started");
+        if (!started || useCallStore.getState().joined || useCallStore.getState().joining) return;
+        toast(`${nameOf(first.participantId)} started a call`, {
+          id: "call-started",
+          action: { label: "Join", onClick: () => void joinCallWithFeedback(client) },
+        });
+      }),
       client.onServer("participant:joined", ({ participant }) =>
         toast(`${participant.displayName} joined`),
       ),

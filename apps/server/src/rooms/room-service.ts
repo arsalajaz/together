@@ -1,10 +1,14 @@
 import {
   AppError,
   EMPTY_PARTICIPANT_PLAYBACK_STATUS,
+  IDLE_CALL_STATE,
   IDLE_SCREEN_STATE,
+  LIMITS,
   initialPlaybackState,
   samePeer,
   type AppErrorShape,
+  type CallMediaRequest,
+  type CallState,
   type ClientKind,
   type IceServersResponse,
   type ParticipantLeaveReason,
@@ -42,6 +46,7 @@ import {
 } from "../synchronization/playback-service";
 import {
   hasConnectedParticipants,
+  isCallMember,
   isConnected,
   toPublicParticipant,
   toPublicState,
@@ -150,6 +155,8 @@ export class RoomService {
       participants: new Map(),
       screen: IDLE_SCREEN_STATE,
       presenterDisconnectedAt: null,
+      call: IDLE_CALL_STATE,
+      callDisconnectedAt: new Map(),
       playback: initialPlaybackState(now),
       settings: {
         maxParticipants: this.config.rooms.defaultMaxParticipants,
@@ -280,6 +287,11 @@ export class RoomService {
       room.screen.presenterClient === ctx.client
     ) {
       room.presenterDisconnectedAt = now;
+    }
+    // Calls run in the web client. Keep the seat for a short grace so a brief network drop does
+    // not tear down the other members' working peer connections.
+    if (ctx.client === "web" && isCallMember(room, participant.id)) {
+      room.callDisconnectedAt.set(participant.id, now);
     }
     if (!isConnected(participant)) {
       participant.disconnectedAt = now;
@@ -514,10 +526,58 @@ export class RoomService {
     return room.screen;
   }
 
+  // -------------------------------------------------------------------------
+  // Calls
+  // -------------------------------------------------------------------------
+
   /**
-   * Authorizes a WebRTC signaling message and resolves the recipient's socket.
-   * Signaling is only allowed between the active presenter and another participant's client,
-   * within the current screen-sharing session.
+   * Joins the room's call, starting it when nobody is in it yet. Calling it again as a member
+   * updates the media flags; a client that reconnected uses this to reclaim its seat.
+   */
+  joinCall(ctx: ConnectionContext, media: CallMediaRequest): CallState {
+    const { room } = this.requireMember(ctx);
+    if (ctx.client !== "web")
+      throw new AppError("FORBIDDEN", "Calls are only available in the web app.");
+    room.callDisconnectedAt.delete(ctx.participantId);
+    const existing = room.call.members.find((m) => m.participantId === ctx.participantId);
+    if (existing) {
+      if (existing.audio === media.audio && existing.video === media.video) return room.call;
+      this.setCallMedia(room, ctx.participantId, media);
+      return room.call;
+    }
+    if (room.call.members.length >= LIMITS.callMembersMax) throw new AppError("CALL_FULL");
+    const now = this.clock.now();
+    room.call = {
+      sessionId: room.call.sessionId ?? generateSessionId(),
+      startedAt: room.call.startedAt ?? now,
+      members: [
+        ...room.call.members,
+        { participantId: ctx.participantId, audio: media.audio, video: media.video, joinedAt: now },
+      ],
+    };
+    this.sink.broadcast(room.id, "call:state", { call: room.call });
+    this.commit(room);
+    return room.call;
+  }
+
+  /** Leaves the call. The call ends when its last member leaves. Leaving twice is harmless. */
+  leaveCall(ctx: ConnectionContext): void {
+    const { room } = this.requireMember(ctx);
+    if (this.removeCallMember(room, ctx.participantId)) this.commit(room);
+  }
+
+  /** A member turned their microphone or camera on or off. */
+  updateCallMedia(ctx: ConnectionContext, media: CallMediaRequest): void {
+    const { room } = this.requireMember(ctx);
+    if (ctx.client !== "web" || !isCallMember(room, ctx.participantId))
+      throw new AppError("NOT_IN_CALL");
+    this.setCallMedia(room, ctx.participantId, media);
+  }
+
+  /**
+   * Authorizes a WebRTC signaling message and resolves the recipient's socket. Signaling is
+   * allowed within the current screen-sharing session (between the presenter and another
+   * participant's client) or within the current call (between the web clients of two members).
    */
   routeSignal(
     ctx: ConnectionContext,
@@ -525,12 +585,22 @@ export class RoomService {
     to: PeerAddress,
   ): { socketId: string; from: PeerAddress } {
     const { room } = this.requireMember(ctx);
-    if (room.screen.status !== "live" || room.screen.sessionId !== sessionId)
-      throw new AppError("NO_ACTIVE_SESSION");
+    const call = room.call.sessionId !== null && room.call.sessionId === sessionId;
+    const screen = room.screen.status === "live" && room.screen.sessionId === sessionId;
+    if (!call && !screen) throw new AppError("NO_ACTIVE_SESSION");
     const from: PeerAddress = { participantId: ctx.participantId, client: ctx.client };
-    const presenter = this.presenterAddress(room);
     if (to.participantId === from.participantId) throw new AppError("INVALID_TARGET");
-    if (!samePeer(presenter, from) && !samePeer(presenter, to)) throw new AppError("FORBIDDEN");
+    if (call) {
+      const members =
+        from.client === "web" &&
+        to.client === "web" &&
+        isCallMember(room, from.participantId) &&
+        isCallMember(room, to.participantId);
+      if (!members) throw new AppError("FORBIDDEN");
+    } else {
+      const presenter = this.presenterAddress(room);
+      if (!samePeer(presenter, from) && !samePeer(presenter, to)) throw new AppError("FORBIDDEN");
+    }
     const target = room.participants.get(to.participantId);
     const connection = target?.connections[to.client];
     if (!connection) throw new AppError("INVALID_TARGET");
@@ -563,6 +633,12 @@ export class RoomService {
       ) {
         this.endScreen(room);
         changed = true;
+      }
+
+      for (const [participantId, since] of room.callDisconnectedAt) {
+        if (now - since >= this.config.rooms.callGraceMs) {
+          if (this.removeCallMember(room, participantId)) changed = true;
+        }
       }
 
       const hold = room.playback.hold;
@@ -694,6 +770,29 @@ export class RoomService {
     this.sink.broadcast(room.id, "screen:state", { screen: room.screen });
   }
 
+  private setCallMedia(room: RoomRecord, participantId: string, media: CallMediaRequest): void {
+    const member = room.call.members.find((m) => m.participantId === participantId);
+    if (!member || (member.audio === media.audio && member.video === media.video)) return;
+    room.call = {
+      ...room.call,
+      members: room.call.members.map((m) =>
+        m.participantId === participantId ? { ...m, audio: media.audio, video: media.video } : m,
+      ),
+    };
+    this.sink.broadcast(room.id, "call:state", { call: room.call });
+    this.commit(room);
+  }
+
+  /** Removes a call member and broadcasts the call state. Returns false if they were not in it. */
+  private removeCallMember(room: RoomRecord, participantId: string): boolean {
+    room.callDisconnectedAt.delete(participantId);
+    if (!isCallMember(room, participantId)) return false;
+    const members = room.call.members.filter((m) => m.participantId !== participantId);
+    room.call = members.length === 0 ? IDLE_CALL_STATE : { ...room.call, members };
+    this.sink.broadcast(room.id, "call:state", { call: room.call });
+    return true;
+  }
+
   private resetPlaybackStatus(room: RoomRecord, participant: ParticipantRecord, now: number): void {
     participant.playback = { ...EMPTY_PARTICIPANT_PLAYBACK_STATUS, updatedAt: now };
     this.maybeBroadcastReady(room, participant, now, true);
@@ -771,6 +870,7 @@ export class RoomService {
       this.endScreen(room);
     if (room.screen.invitedPresenterId === participant.id)
       room.screen = { ...room.screen, invitedPresenterId: null };
+    this.removeCallMember(room, participant.id);
     const change = endBufferingHold(room, participant.id, now);
     if (change) this.broadcastPlayback(room, change);
 

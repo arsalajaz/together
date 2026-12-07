@@ -2,9 +2,12 @@ import { DEFAULT_QUALITY_SETTINGS } from "@together/shared";
 import { describe, expect, it } from "vitest";
 import {
   applyVideoSenderQuality,
+  callUploadKbps,
+  callVideoEncoding,
   classifyConnection,
   enableOpusStereo,
   initialVideoEncoding,
+  isCallOfferer,
   orderCodecs,
   planVideoEncoding,
   presenterUploadKbps,
@@ -222,5 +225,45 @@ describe("StatsParser", () => {
     expect(stats.connectionType).toBe("relay");
     expect(JSON.stringify(stats)).not.toContain("192.0.2.1");
     expect(JSON.stringify(stats)).not.toContain("198.51.100.7");
+  });
+});
+
+describe("calls", () => {
+  it("gives each peer connection less camera bitrate as the call grows", () => {
+    expect(callVideoEncoding(1, 720)).toEqual({
+      maxBitrate: 1_500_000,
+      maxFramerate: 30,
+      scaleResolutionDownBy: 1,
+    });
+    expect(callVideoEncoding(2, 720).maxBitrate).toBe(1_000_000);
+    expect(callVideoEncoding(4, 720)).toMatchObject({
+      maxBitrate: 600_000,
+      scaleResolutionDownBy: 1.5,
+    });
+    expect(callVideoEncoding(7, 720)).toMatchObject({
+      maxBitrate: 350_000,
+      maxFramerate: 24,
+      scaleResolutionDownBy: 2,
+    });
+  });
+
+  it("never upscales the camera", () => {
+    expect(callVideoEncoding(4, 360).scaleResolutionDownBy).toBe(1);
+    expect(callVideoEncoding(1, 1080).scaleResolutionDownBy).toBe(1.5);
+    expect(callVideoEncoding(1, null).scaleResolutionDownBy).toBe(1);
+  });
+
+  it("estimates a member's camera upload", () => {
+    expect(callUploadKbps(0)).toBe(0);
+    expect(callUploadKbps(1)).toBe(1_500);
+    expect(callUploadKbps(3)).toBe(1_800);
+  });
+
+  it("picks exactly one offerer in every pair", () => {
+    const a = "AAAAAAAAAAAAAAAA";
+    const b = "BBBBBBBBBBBBBBBB";
+    expect(isCallOfferer(a, b)).toBe(true);
+    expect(isCallOfferer(b, a)).toBe(false);
+    expect(isCallOfferer(a, a)).toBe(false);
   });
 });

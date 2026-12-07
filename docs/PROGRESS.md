@@ -266,6 +266,17 @@ Performance targets:
 - **Netflix sync within about 500 ms:** the drift policy holds harness playback under 250 ms, but this was not measured on Netflix.
 - **Screen-share latency under 1 s:** not measured.
 
+## Calls (added 2026-12-06, after the MVP)
+
+Voice and camera calls for everyone in a room, alongside either mode, as a peer-to-peer WebRTC mesh ([CALLS.md](CALLS.md), [DECISIONS.md D27–D28](DECISIONS.md#d27-audio-and-video-calls-as-a-peer-to-peer-mesh-beside-screen-sharing)).
+
+- **Done:**
+  - server call state with join, leave, mute and camera events, a size cap, seat grace on disconnect, and call signaling limited to members;
+  - `CallSession` (mesh, perfect negotiation, connection ids, watchdog, rejoin after reconnect, device switching without renegotiation, speaking detection);
+  - web UI: _Call_ button, tiles and controls, voices independent of the tiles, call icons in the people list, a "started a call" notice.
+- **Tests:** server unit (8) and integration (2), shared schema (1) and webrtc (4) tests. End to end: `call.spec.ts` (3), run against `next dev`.
+- **Unverified:** real devices, echo, more than two people, TURN, Firefox and Safari ([manual checklist](TESTING.md#calls)).
+
 ## Remaining work
 
 1. Run the [Netflix manual test plan](NETFLIX_INTEGRATION.md#manual-test-plan) and fix selector or player-API differences.

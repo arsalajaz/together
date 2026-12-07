@@ -14,6 +14,16 @@ export interface PeerSessionOptions {
   signal: (message: SignalMessage) => void;
   onTrack?: (event: RTCTrackEvent) => void;
   onStateChange?: (state: RTCPeerConnectionState) => void;
+  /**
+   * Runs after a remote offer is applied and before the answer is created: the answering side
+   * can attach its own tracks to the offered transceivers here, so the answer already sends them.
+   */
+  beforeAnswer?: (pc: RTCPeerConnection) => void | Promise<void>;
+  /**
+   * Ask the remote side for stereo, high-bitrate Opus (shared media audio). Default true; calls
+   * turn it off, because voice needs neither.
+   */
+  opusStereo?: boolean;
   /** Max automatic ICE restarts before giving up. */
   maxRestarts?: number;
   /** How long "disconnected" may last before an ICE restart. */
@@ -191,8 +201,10 @@ export class PeerSession {
     await this.flushCandidates();
 
     if (description.type === "offer") {
+      await this.options.beforeAnswer?.(this.pc);
       const answer = await this.pc.createAnswer();
-      if (answer.sdp) answer.sdp = enableOpusStereo(answer.sdp);
+      if (answer.sdp && this.options.opusStereo !== false)
+        answer.sdp = enableOpusStereo(answer.sdp);
       await this.pc.setLocalDescription(answer);
       if (this.pc.localDescription) {
         this.options.signal({
