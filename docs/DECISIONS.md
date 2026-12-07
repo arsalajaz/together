@@ -278,3 +278,27 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 **Why:** peer connections often survive a short signaling outage. Removing the member at once would make everyone tear down working media and reconnect. A reload, on the other hand, has lost its media and must not rejoin without a click, so it should not hold a seat (others would see a frozen tile until the grace ends).
 
 **Cost:** after a real network loss the others may see a _Reconnecting_ tile for up to the grace period.
+
+### D29. Call layouts are a personal view, resolved by one pure function
+
+**Decision:**
+
+- Each person arranges the call for their own screen: layout (_Auto_, _Spotlight_, _Grid_), the strip's side and size, their own video (floating, a tile or hidden) and the floating tile's corner are browser preferences. A pin (who is shown big) lasts for the call. Nothing about layouts goes to the server.
+- One pure function, `resolveCallLayout()` (`apps/web/lib/call-layout.ts`), turns the call's members, the room's content, these choices and the last speaker into the main item, the strip and the floating tile. Components only draw its result.
+- _Auto_ follows the common pattern: content big while there is some, FaceTime's view for two people, a grid from three.
+- Full screen applies to the whole call stage, never to a single video, so a chosen layout survives full screen. The shared screen's own full-screen control does the same while in a call.
+- The pop-out window uses Document Picture-in-Picture, with React rendering into it through a portal.
+
+**Why:**
+
+- What one person wants big (a friend's face, the shared screen) says nothing about what the others want. Keeping layouts local needs no new events, no server state and no permission rules.
+- A pure function makes every rule testable without a browser and keeps the many combinations (pins, content, call size, self view) consistent.
+- Native video picture-in-picture shows a single video; a call needs several, and controls. Document Picture-in-Picture can show the real call UI on top of a Netflix tab.
+
+**Cost:**
+
+- Nobody can spotlight someone for everyone, as Meet or Zoom hosts can.
+- The pop-out window works in Chrome and Edge only.
+- Notifications are not visible while the stage is in full screen.
+
+**Alternatives rejected:** synced layouts or a host spotlight (needs server state and moderation rules for a small private group); full screen of individual tiles (loses the layout and the controls).

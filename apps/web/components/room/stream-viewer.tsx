@@ -32,6 +32,7 @@ import { retryViewer } from "@/services/screen-share-service";
 import { useDiagnosticsStore } from "@/stores/diagnostics-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { useScreenStore } from "@/stores/screen-store";
+import { useCallStage } from "./call/use-stage";
 
 type PlaybackGate = "playing" | "muted-autoplay" | "needs-gesture";
 
@@ -43,6 +44,8 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
   const volume = usePreferencesStore((s) => s.viewerVolume);
   const updatePrefs = usePreferencesStore((s) => s.update);
   const stats = useDiagnosticsStore((s) => s.inbound);
+  // In a call the whole call stage goes full screen, so the cameras stay beside the share.
+  const stage = useCallStage();
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const { ref: containerRef, idle, wake } = useIdle<HTMLDivElement>(3_000);
@@ -125,9 +128,11 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
+    if (stage) return stage.toggleFullscreen();
     if (document.fullscreenElement) await document.exitFullscreen();
     else await containerRef.current?.requestFullscreen();
-  }, [containerRef]);
+  }, [containerRef, stage]);
+  const isFullscreen = stage ? stage.fullscreen : fullscreen;
 
   const togglePip = useCallback(async () => {
     const video = videoRef.current;
@@ -298,16 +303,16 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
             <RectangleHorizontalIcon />
           </Button>
         </Tooltip>
-        <Tooltip content={fullscreen ? "Exit full screen (f)" : "Full screen (f)"}>
+        <Tooltip content={isFullscreen ? "Exit full screen (f)" : "Full screen (f)"}>
           <Button
             variant="overlay"
             size="icon-sm"
             aria-label="Full screen"
-            aria-pressed={fullscreen}
+            aria-pressed={isFullscreen}
             onClick={() => void toggleFullscreen()}
             data-testid="fullscreen-toggle"
           >
-            {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
+            {isFullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
           </Button>
         </Tooltip>
       </div>

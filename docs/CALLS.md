@@ -5,20 +5,52 @@ Everyone in a room can join its call: voice and camera, alongside either viewing
 > **Verification status:**
 >
 > - The end-to-end tests (`apps/web/e2e/call.spec.ts`) run two real participants in Chromium with Chrome's fake camera and microphone. They assert that camera frames are decoded and microphone audio arrives in both directions. They also cover muting, the camera off and back on, leaving, a call running next to a screen share, and a reload during a call.
-> - Not verified: real cameras and microphones, echo behaviour with speakers, more than two people, TURN relaying, and browsers other than Chromium. These need the manual checklist in [TESTING.md](TESTING.md#calls).
+> - Layouts: the rules are unit tested (`apps/web/test/call-layout.test.ts`), and the end-to-end tests drive the two-person view, swapping, dragging the floating tile, the grid, strip placement and resizing, a share beside the cameras, presenting from the call, full screen (with the stream settings dialog and menus working inside it) and the picture-in-picture window.
+> - Not verified: real cameras and microphones, echo behaviour with speakers, more than two people, TURN relaying, automatic picture-in-picture on switching tabs, touch dragging, and browsers other than Chromium. These need the manual checklist in [TESTING.md](TESTING.md#calls).
 
 ## Using it
 
 - **Join:** _Call_ in the header starts the room's call. While a call is running, the button shows how many people are in it (_Join · 2_), and the others see a "… started a call" notice with a _Join_ button.
 - **Microphone and camera:** you join with the microphone and camera you last used. If one can't be used (no device, permission denied, in use by another app), you join without it and a notice says why.
-- **Controls** (next to the video tiles):
+- **Controls** (below the stage):
   - _Mute_ keeps the microphone open and sends silence, so unmuting is instant.
   - _Camera off_ releases the camera, so its light goes off; turning it on asks for it again.
   - The arrow menu switches microphone or camera. The choice is remembered.
+  - _Present_ (screen-sharing mode only, while nobody else shares): share a browser tab, a window or the entire screen, with or without audio. It becomes _Stop_ while you share. During a call the stage shows the people instead of the share picker.
+  - _Layout_, _Picture-in-picture_ and _Full screen_: see [Layouts](#layouts).
   - _Leave call_.
-- **Tiles:** yourself first (mirrored), then everyone else in the order they joined. A tile shows the camera, or initials when the camera is off. It also shows a muted icon, a green ring while that person is speaking, and _Connecting_ / _Reconnecting_ / _Can’t connect_. Tiles shrink while a screen share is live and hide in theater mode. Voices keep playing either way.
+- **Tiles:** a tile shows the camera (your own mirrored), or initials when the camera is off. It also shows a muted icon, a green ring while that person is speaking, and _Connecting_ / _Reconnecting_ / _Can’t connect_. Voices never depend on which tiles are shown.
 - **People list:** a microphone icon marks who is in the call, crossed out when they are muted.
 - **Headphones:** in a watch party the show's sound comes out of everyone's speakers. Browsers cancel the call's own audio from your microphone, but not necessarily a Netflix tab or a shared screen, which can then echo to the others. Headphones (or muting while you're not talking) avoid it.
+
+## Layouts
+
+While you are in the call, the room's main area becomes the **call stage**. It arranges the people and the room's **content** (someone's shared screen, or the watch party panel in Netflix mode) the way FaceTime, Meet and Zoom do. Layout is a choice each person makes for their own screen: it changes nothing for the others, and the choices are remembered in the browser.
+
+The stage has three parts: a **main area**, a **strip** of smaller tiles beside it, and a **floating tile** over the main area.
+
+| Layout           | What is big                                                                                                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _Auto_ (default) | Content when there is some, with the cameras in the strip. Otherwise, in a call of two, the other person fills the stage and you float in a corner (FaceTime). From three people: a grid. |
+| _Spotlight_      | Content when there is some. Otherwise the last person who spoke.                                                                                                                          |
+| _Grid_           | Nothing: everyone (and the content) in equal tiles, sized to fill the area.                                                                                                               |
+
+- **Show anyone big:** click a tile in the strip or the grid. It stays big (pinned) until you click _Unpin_ or click what would be big anyway. A share that starts takes the stage from a pinned person, as in other call apps.
+- **Swap (make your own camera big):** click the floating tile. In a call of two the other person then floats instead. Click again to swap back.
+- **Spotlight speaker:** it follows the last person who spoke, never your own voice, and waits 1.5 s before moving on, so that two people talking at once don't make it flicker. Silence changes nothing.
+- **Strip:** _Right_ (default), _Left_, _Top_, _Bottom_ or _Hidden_. Drag the divider between the main area and the strip (or focus it and use the arrow keys) to resize it; double-click resets it. Screens narrower than 768 px put a left or right strip below the main area.
+- **Your video:**
+  - _Floating_ (default): in a corner over the person shown big. Beside content and in the grid you are a tile like everyone else.
+  - _With the others_: always a tile.
+  - _Hidden_: you don't see yourself; the others still do.
+- **Floating tile:** drag it anywhere and it snaps to the nearest corner; arrow keys move it too. Minimize it to a small label and click the label to bring it back.
+- **Full screen** puts the **whole stage** in full screen, so the strip, the floating tile and the controls stay where they are. Use the button in the controls, the button on the big tile, a double-click on the big tile, or the shared screen's own full-screen button and `f` key. To show only one camera in full screen, make it big and hide the strip.
+- **Picture-in-picture** opens the people (not the content) in a small window that stays on top of other tabs and apps, with mute, camera, back to the tab and leave. It is meant for Netflix mode, where the show plays in another tab. It uses Document Picture-in-Picture, so it is available in Chrome and Edge 116+ only. Where the browser offers it (Chrome's automatic picture-in-picture for video calls), switching to another tab during the call opens the window automatically.
+- **Presenting during a call:** your share on the stage shows its preview filling the space, with _Settings_ (share audio, quality and viewers, in a dialog), _Change source_ and _Stop sharing_ above it.
+- **Theater mode** (from the shared screen's controls) hides the room's header and side panel; the stage and its controls stay.
+- **Sound:** a shared screen's sound keeps playing at your volume while its viewer is not on the stage (a person is shown big, or the share is a grid tile).
+
+The rules live in one pure function, `resolveCallLayout()` in `apps/web/lib/call-layout.ts`. It takes the call's members, whether there is content, the layout, the pin, your video setting and the last speaker, and returns what is big, what is in the strip and who floats. The components only draw the result.
 
 ## Topology
 
@@ -37,16 +69,18 @@ Call connections are **separate from screen-sharing connections**. Two people in
 
 ## Code map
 
-| File                                      | Contents                                                                                     |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `packages/webrtc/src/call.ts`             | `CallSession` (the mesh), `captureCallMedia()`, voice and camera constraints, encoding tiers |
-| `packages/webrtc/src/signaling.ts`        | `webrtc:*` signaling shared with screen sharing; ICE server cache                            |
-| `packages/webrtc/src/peer-session.ts`     | `PeerSession`: perfect negotiation; `beforeAnswer` and `opusStereo` are used by calls        |
-| `packages/webrtc/src/audio-level.ts`      | Microphone level meter (the local "speaking" ring)                                           |
-| `apps/server/src/rooms/room-service.ts`   | `joinCall`, `leaveCall`, `updateCallMedia`, call grace period, call signaling rules          |
-| `apps/web/services/call-service.ts`       | Web app glue: join, leave, mute, camera, devices; leaves a seat left behind by a reload      |
-| `apps/web/components/room/call-strip.tsx` | Tiles and controls                                                                           |
-| `apps/web/components/room/call-audio.tsx` | Plays every member's voice, independent of the tiles                                         |
+| File                                       | Contents                                                                                     |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `packages/webrtc/src/call.ts`              | `CallSession` (the mesh), `captureCallMedia()`, voice and camera constraints, encoding tiers |
+| `packages/webrtc/src/signaling.ts`         | `webrtc:*` signaling shared with screen sharing; ICE server cache                            |
+| `packages/webrtc/src/peer-session.ts`      | `PeerSession`: perfect negotiation; `beforeAnswer` and `opusStereo` are used by calls        |
+| `packages/webrtc/src/audio-level.ts`       | Microphone level meter (the local "speaking" ring)                                           |
+| `apps/server/src/rooms/room-service.ts`    | `joinCall`, `leaveCall`, `updateCallMedia`, call grace period, call signaling rules          |
+| `apps/web/services/call-service.ts`        | Web app glue: join, leave, mute, camera, devices; leaves a seat left behind by a reload      |
+| `apps/web/lib/call-layout.ts`              | Layout rules: what is big, in the strip or floating; grid size; spotlight speaker; corners   |
+| `apps/web/components/room/call/`           | The call stage: tiles, floating tile, strip and grid, controls, layout menu, pop-out window  |
+| `apps/web/services/call-popout-service.ts` | Opens and closes the picture-in-picture window; automatic picture-in-picture                 |
+| `apps/web/components/room/call-audio.tsx`  | Plays every member's voice, independent of the tiles                                         |
 
 ## State and events
 
@@ -112,7 +146,10 @@ For each pair of members, **the one with the smaller participant id offers**. It
 ## Limitations
 
 - Mesh: each member's upload and CPU grow with the call size; 8 people at most.
-- No per-person volume, no moderation (mute others, remove from the call only), no blur or background effects, and no picture-in-picture for call tiles.
+- No per-person volume, no moderation (mute others, remove from the call only), and no blur or background effects.
+- Layouts are personal: nobody can spotlight someone for everyone.
+- The picture-in-picture window needs Chrome or Edge 116+. It shows the people only; the shared screen has its own picture-in-picture button.
+- Menus, dialogs and tooltips work in full screen, but notifications (toasts) are not shown until you leave it. In full screen the Escape key leaves full screen (browsers reserve it), so close menus by clicking outside them.
 - Echo from speakers playing the show (see [Headphones](#using-it)).
 - Speaking detection uses fixed thresholds: very quiet microphones may not light up the ring, and loud background noise can.
 - iOS and Firefox should work (standard APIs throughout) but have not been tested.

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { createRoom, joinRoom, newParticipantPage } from "./helpers";
 
 // Chromium runs with fake capture devices (playwright.config.ts): the camera is a synthetic
@@ -10,9 +10,32 @@ function tile(page: Page, name: string) {
 
 async function joinCall(page: Page) {
   await page.getByTestId("join-call").click();
-  await expect(page.getByTestId("call-strip")).toBeVisible();
+  await expect(page.getByTestId("call-stage")).toBeVisible();
   await expect(page.getByTestId("call-mic")).toHaveAttribute("data-on", "true");
   await expect(page.getByTestId("call-camera")).toHaveAttribute("data-on", "true");
+}
+
+/** Alice creates a room, Bob joins it, and both join the call and see each other. */
+async function startTwoPersonCall(page: Page, browser: Browser): Promise<Page> {
+  const roomId = await createRoom(page, "Alice");
+  const bob = await newParticipantPage(browser);
+  await joinRoom(bob, roomId, "Bob");
+  await joinCall(page);
+  await joinCall(bob);
+  await expectSeeing(page, "Bob");
+  return bob;
+}
+
+/** Closes an open menu and waits for its closing animation, so it can be opened again. */
+async function closeMenu(page: Page) {
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+
+async function box(locator: Locator) {
+  const rect = await locator.boundingBox();
+  if (!rect) throw new Error("Not visible");
+  return rect;
 }
 
 /** Proves the remote camera is decoded, not just negotiated. */
@@ -79,7 +102,7 @@ test.describe("calls", () => {
 
     // Leaving removes the tile; the last one out ends the call.
     await bob.getByTestId("leave-call").click();
-    await expect(bob.getByTestId("call-strip")).toBeHidden();
+    await expect(bob.getByTestId("call-stage")).toBeHidden();
     await expect(tile(page, "Bob")).toBeHidden();
     await expect(page.getByTestId("call-waiting")).toBeVisible();
     await page.getByTestId("leave-call").click();
@@ -94,7 +117,9 @@ test.describe("calls", () => {
     await joinCall(bob);
     await expectSeeing(bob, "Alice");
 
-    await page.getByTestId("share-screen").click();
+    // In a call, sharing starts from the call's controls.
+    await page.getByTestId("call-present").click();
+    await page.getByTestId("present-screen").click();
     await expect(page.getByTestId("presenter-view")).toBeVisible();
     await expect(bob.getByTestId("stream-viewer")).toHaveAttribute("data-state", "connected", {
       timeout: 20_000,
@@ -122,5 +147,235 @@ test.describe("calls", () => {
     await expect(bob.getByTestId("join-call")).toHaveAttribute("data-active", "true");
     await joinCall(bob);
     await expectSeeing(page, "Bob");
+  });
+});
+
+test.describe("call layouts", () => {
+  test("a call of two looks like FaceTime, and the layout can be changed", async ({
+    page,
+    browser,
+  }) => {
+    const roomId = await createRoom(page, "Alice");
+    const bob = await newParticipantPage(browser);
+    await joinRoom(bob, roomId, "Bob");
+    await joinCall(page);
+    // Alone: yourself big, waiting.
+    await expect(tile(page, "Alice")).toHaveAttribute("data-slot", "main");
+    await expect(page.getByTestId("call-waiting")).toBeVisible();
+    await joinCall(bob);
+    await expectSeeing(page, "Bob");
+
+    // The other person big, yourself floating in a corner, no strip.
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "main");
+    await expect(tile(page, "Alice")).toHaveAttribute("data-slot", "floating");
+    await expect(page.getByTestId("call-strip")).toHaveCount(0);
+    await expect(page.getByTestId("call-waiting")).toHaveCount(0);
+
+    // Clicking the floating tile swaps; clicking it again swaps back.
+    await tile(page, "Alice").click();
+    await expect(tile(page, "Alice")).toHaveAttribute("data-slot", "main");
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "floating");
+    await expect(page.getByTestId("tile-unpin")).toBeVisible();
+    await tile(page, "Bob").click();
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "main");
+    await expect(page.getByTestId("tile-unpin")).toHaveCount(0);
+
+    // Dragging the floating tile snaps it to the nearest corner (and is not a click).
+    const floating = page.getByTestId("call-floating");
+    await expect(floating).toHaveAttribute("data-corner", "bottom-right");
+    const area = await box(page.getByTestId("call-main"));
+    const start = await box(floating);
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(area.x + 60, area.y + 60, { steps: 10 });
+    await page.mouse.up();
+    await expect(floating).toHaveAttribute("data-corner", "top-left");
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "main");
+    const moved = await box(floating);
+    expect(moved.x - area.x).toBeLessThan(20);
+    expect(moved.y - area.y).toBeLessThan(20);
+    // Minimize it to a label and bring it back.
+    await floating.hover();
+    await page.getByTestId("floating-minimize").click();
+    await expect(floating).toHaveAttribute("data-minimized", "true");
+    await expect(tile(page, "Alice")).toHaveCount(0);
+    await floating.click();
+    await expect(tile(page, "Alice")).toHaveAttribute("data-slot", "floating");
+
+    // Grid: everyone the same size.
+    await page.getByTestId("call-layout").click();
+    await page.getByTestId("layout-grid").click();
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "grid");
+    await expect(tile(page, "Alice")).toHaveAttribute("data-slot", "grid");
+    const [bobTile, aliceTile] = [await box(tile(page, "Bob")), await box(tile(page, "Alice"))];
+    expect(Math.abs(bobTile.width - aliceTile.width)).toBeLessThan(2);
+
+    // Spotlight with yourself in the strip, then the strip on the left, then hidden.
+    await page.getByTestId("layout-spotlight").click();
+    await page.getByTestId("self-tile").click();
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "main");
+    await expect(tile(page, "Alice")).toHaveAttribute("data-slot", "strip");
+    const strip = page.getByTestId("call-strip");
+    await expect(strip).toHaveAttribute("data-placement", "right");
+    expect((await box(strip)).x).toBeGreaterThan((await box(page.getByTestId("call-main"))).x);
+    await page.getByTestId("placement-left").click();
+    await expect(strip).toHaveAttribute("data-placement", "left");
+    expect((await box(strip)).x).toBeLessThan((await box(page.getByTestId("call-main"))).x);
+    await page.getByTestId("placement-bottom").click();
+    await expect(strip).toHaveAttribute("data-placement", "bottom");
+    expect((await box(strip)).y).toBeGreaterThan((await box(page.getByTestId("call-main"))).y);
+    await closeMenu(page);
+
+    // The strip can be resized from the keyboard (and by dragging the divider).
+    const resizer = page.getByTestId("strip-resizer");
+    const height = Number(await resizer.getAttribute("aria-valuenow"));
+    await resizer.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(resizer).toHaveAttribute("aria-valuenow", String(height + 16));
+    await expect.poll(async () => Math.round((await box(strip)).height)).toBe(height + 16);
+
+    await page.getByTestId("call-layout").click();
+    await page.getByTestId("placement-hidden").click();
+    await expect(strip).toHaveCount(0);
+    await expect(tile(page, "Alice")).toHaveCount(0);
+    await closeMenu(page);
+
+    // Choices are remembered for the next call.
+    await page.getByTestId("leave-call").click();
+    await joinCall(page);
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "main", { timeout: 20_000 });
+    await expect(page.getByTestId("call-strip")).toHaveCount(0);
+    await expect(page.getByTestId("call-floating")).toHaveCount(0);
+  });
+
+  test("cameras go beside a shared screen, and anyone can be shown big", async ({
+    page,
+    browser,
+  }) => {
+    const bob = await startTwoPersonCall(page, browser);
+
+    await page.getByTestId("call-present").click();
+    await page.getByTestId("present-screen").click();
+    await expect(page.getByTestId("presenter-view")).toBeVisible();
+    await expect(page.getByTestId("call-main")).toHaveAttribute("data-kind", "content");
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "strip");
+    // On the stage the presenter sees the preview; the stream settings are in a dialog.
+    await expect(page.getByTestId("presenter-view")).toHaveAttribute("data-compact", "true");
+    await expect(page.getByTestId("presenter-audio")).toHaveCount(0);
+
+    // The share takes the stage; both cameras go in the strip.
+    await expect(bob.getByTestId("stream-viewer")).toHaveAttribute("data-state", "connected", {
+      timeout: 20_000,
+    });
+    await expect(bob.getByTestId("call-main")).toHaveAttribute("data-kind", "content");
+    await expect(tile(bob, "Alice")).toHaveAttribute("data-slot", "strip");
+    await expect(tile(bob, "Bob")).toHaveAttribute("data-slot", "strip");
+    await expect(bob.getByTestId("share-audio-out")).toHaveCount(0);
+
+    // Bob shows Alice big: the share becomes a tile that keeps playing, sound included.
+    await tile(bob, "Alice").click();
+    await expect(tile(bob, "Alice")).toHaveAttribute("data-slot", "main");
+    await expect(bob.getByTestId("stream-viewer")).toHaveCount(0);
+    const share = bob.getByTestId("content-tile");
+    await expect(share).toHaveAttribute("data-content", "viewing");
+    await expect
+      .poll(() =>
+        share.getByTestId("content-video").evaluate((v: HTMLVideoElement) => v.videoWidth),
+      )
+      .toBeGreaterThan(0);
+    await expect
+      .poll(() =>
+        bob
+          .getByTestId("share-audio-out")
+          .evaluate((a: HTMLAudioElement) => a.srcObject instanceof MediaStream),
+      )
+      .toBe(true);
+
+    // And back to the share.
+    await share.click();
+    await expect(bob.getByTestId("stream-viewer")).toBeVisible();
+    await expect(bob.getByTestId("call-main")).toHaveAttribute("data-kind", "content");
+
+    // Stopping from the call's controls goes back to the faces.
+    await page.getByTestId("call-stop-present").click();
+    await expect(page.getByTestId("call-main")).toHaveAttribute("data-kind", "person");
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "main");
+    await expect(tile(bob, "Alice")).toHaveAttribute("data-slot", "main");
+  });
+
+  test("full screen keeps the stage, and its dialogs and menus work there", async ({
+    page,
+    browser,
+  }) => {
+    await startTwoPersonCall(page, browser);
+    await page.getByTestId("call-present").click();
+    await page.getByTestId("present-screen").click();
+    await expect(page.getByTestId("presenter-view")).toBeVisible();
+
+    await page.getByTestId("call-fullscreen").click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.fullscreenElement?.getAttribute("data-testid") ?? null),
+      )
+      .toBe("call-stage");
+    await expect(page.getByTestId("call-stage")).toHaveAttribute("data-fullscreen", "true");
+    await expect(tile(page, "Bob")).toBeVisible();
+
+    // Only the stage is shown in full screen: the dialog and the select's options must be in it.
+    const insideStage = (testId: string) =>
+      page.evaluate(
+        (id) =>
+          !!document.fullscreenElement?.contains(document.querySelector(`[data-testid="${id}"]`)),
+        testId,
+      );
+    await page.getByTestId("stream-settings").click();
+    await expect(page.getByTestId("stream-settings-dialog")).toBeVisible();
+    expect(await insideStage("stream-settings-dialog")).toBe(true);
+    await page.getByTestId("quality-preset").click();
+    const option = page.getByRole("option", { name: "720p · 30 FPS" });
+    await expect(option).toBeVisible();
+    expect(await option.evaluate((el) => !!document.fullscreenElement?.contains(el))).toBe(true);
+    await option.click();
+    await expect(page.getByTestId("quality-preset")).toContainText("720p");
+    await page.getByTestId("presenter-audio").click();
+    await expect(page.getByTestId("presenter-audio")).toHaveAttribute("data-state", "unchecked");
+    // (Escape would also leave full screen.)
+    await page.getByTestId("stream-settings-dialog").getByRole("button", { name: "Close" }).click();
+    await expect(page.getByTestId("stream-settings-dialog")).toHaveCount(0);
+
+    await page.getByTestId("call-layout").click();
+    expect(await insideStage("layout-grid")).toBe(true);
+    await page.getByTestId("layout-grid").click();
+    await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "grid");
+    await page.mouse.click(4, 4);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByTestId("call-stage")).toHaveAttribute("data-fullscreen", "true");
+
+    await page.getByTestId("call-fullscreen").click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+  });
+
+  test("the call can be popped out into a picture-in-picture window", async ({ page, browser }) => {
+    const bob = await startTwoPersonCall(page, browser);
+    const supported = await page.evaluate(() => "documentPictureInPicture" in window);
+    test.skip(!supported, "Document Picture-in-Picture is not available in this browser");
+    void bob;
+
+    await page.getByTestId("call-popout").click();
+    await expect(page.getByTestId("call-popout")).toHaveAttribute("aria-pressed", "true");
+    const popout = () =>
+      page.evaluate(() => {
+        const doc = (window as Window & { documentPictureInPicture?: { window: Window | null } })
+          .documentPictureInPicture?.window?.document;
+        if (!doc?.querySelector('[data-testid="call-popout-view"]')) return null;
+        return [...doc.querySelectorAll<HTMLElement>('[data-testid="call-tile"]')].map(
+          (el) => `${el.dataset.participantName}:${el.dataset.slot}`,
+        );
+      });
+    await expect.poll(popout).toEqual(["Bob:main", "Alice:floating"]);
+
+    // Leaving the call closes it.
+    await page.getByTestId("leave-call").click();
+    await expect.poll(popout).toBeNull();
   });
 });

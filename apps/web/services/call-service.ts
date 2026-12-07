@@ -6,10 +6,13 @@ import {
   captureMicrophone,
   type CallEndReason,
 } from "@together/webrtc";
+import { nextActiveSpeaker, stageContentOf, type ActiveSpeaker } from "@/lib/call-layout";
 import { resetCallStore, useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { useRoomStore } from "@/stores/room-store";
+import { useScreenStore } from "@/stores/screen-store";
+import { closeCallPopout } from "./call-popout-service";
 
 let session: CallSession | null = null;
 const endListeners = new Set<(reason: CallEndReason) => void>();
@@ -46,7 +49,12 @@ export async function joinCall(client: TogetherClient): Promise<JoinCallResult> 
   const call = new CallSession({ client, stream: capture.stream, logger: console });
   session = call;
   call.events.on("peers", (peers) => useCallStore.getState().set({ peers }));
-  call.events.on("speaking", (speaking) => useCallStore.getState().set({ speaking }));
+  let speaker: ActiveSpeaker = { id: null, since: 0 };
+  call.events.on("speaking", (speaking) => {
+    const me = useConnectionStore.getState().participantId;
+    speaker = nextActiveSpeaker(speaker, speaking, me, Date.now());
+    useCallStore.getState().set({ speaking, activeSpeaker: speaker.id });
+  });
   call.events.on("media", (media) =>
     useCallStore.getState().set({
       microphoneOn: media.audio,
@@ -57,6 +65,7 @@ export async function joinCall(client: TogetherClient): Promise<JoinCallResult> 
   );
   call.events.on("ended", (reason) => {
     if (session === call) session = null;
+    closeCallPopout();
     resetCallStore();
     endListeners.forEach((listener) => listener(reason));
   });
@@ -172,7 +181,21 @@ export function watchCall(client: TogetherClient): () => void {
       void client.request("call:leave", {}).catch(() => undefined);
   };
 
-  const offRoom = useRoomStore.subscribe(evaluate);
+  // New content (a share starting, a switch to the watch party) takes the stage, as in other
+  // call apps: a person pinned before gives way.
+  let contentKey = stageContentKey();
+  const onContent = () => {
+    const key = stageContentKey();
+    if (key === contentKey) return;
+    contentKey = key;
+    if (key && useCallStore.getState().pinned) useCallStore.getState().set({ pinned: null });
+  };
+
+  const offRoom = useRoomStore.subscribe(() => {
+    evaluate();
+    onContent();
+  });
+  const offScreen = useScreenStore.subscribe(onContent);
   const offConnection = useConnectionStore.subscribe((state, prev) => {
     if (state.participantId !== prev.participantId) evaluate();
   });
@@ -180,10 +203,23 @@ export function watchCall(client: TogetherClient): () => void {
   evaluate();
   return () => {
     offRoom();
+    offScreen();
     offConnection();
     window.removeEventListener("pagehide", onPageHide);
     void teardownCall();
   };
+}
+
+function stageContentKey(): string | null {
+  const room = useRoomStore.getState().room;
+  const { presenting, starting } = useScreenStore.getState();
+  const content = stageContentOf({
+    mode: room?.mode ?? "screen",
+    screen: room?.screen ?? null,
+    me: useConnectionStore.getState().participantId,
+    presentingHere: presenting || starting,
+  });
+  return content && `${content}:${room?.screen.sessionId ?? ""}`;
 }
 
 /** Leave the call when leaving the room. */
@@ -191,5 +227,6 @@ export async function teardownCall(): Promise<void> {
   const call = session;
   session = null;
   await call?.stop("left");
+  closeCallPopout();
   resetCallStore();
 }

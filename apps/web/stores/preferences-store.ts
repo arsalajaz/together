@@ -2,6 +2,7 @@ import { DEFAULT_QUALITY_SETTINGS, qualitySettingsSchema } from "@together/share
 import { z } from "zod";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { CALL_LAYOUTS, CORNERS, SELF_VIEWS, STRIP_PLACEMENTS, STRIP_SIZE } from "@/lib/call-layout";
 
 const preferencesSchema = z.object({
   displayName: z.string().max(32),
@@ -16,6 +17,15 @@ const preferencesSchema = z.object({
   /** Chosen devices (null: the browser's default). Device ids are specific to this site. */
   microphoneId: z.string().max(256).nullable(),
   cameraId: z.string().max(256).nullable(),
+  /** Call stage layout (lib/call-layout.ts). */
+  callLayout: z.enum(CALL_LAYOUTS),
+  callStripPlacement: z.enum(STRIP_PLACEMENTS),
+  callSelfView: z.enum(SELF_VIEWS),
+  /** Corner of the floating tile. */
+  callFloatingCorner: z.enum(CORNERS),
+  /** Strip size in CSS pixels: width beside the main area, height above or below it. */
+  callStripWidth: z.number().int().min(STRIP_SIZE.width.min).max(STRIP_SIZE.width.max),
+  callStripHeight: z.number().int().min(STRIP_SIZE.height.min).max(STRIP_SIZE.height.max),
 });
 
 export type Preferences = z.infer<typeof preferencesSchema>;
@@ -30,6 +40,12 @@ const defaults: Preferences = {
   callCamera: true,
   microphoneId: null,
   cameraId: null,
+  callLayout: "auto",
+  callStripPlacement: "right",
+  callSelfView: "floating",
+  callFloatingCorner: "bottom-right",
+  callStripWidth: STRIP_SIZE.width.default,
+  callStripHeight: STRIP_SIZE.height.default,
 };
 
 interface PreferencesStore extends Preferences {

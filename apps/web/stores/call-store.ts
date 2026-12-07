@@ -1,5 +1,6 @@
 import type { CallPeerInfo } from "@together/webrtc";
 import { create } from "zustand";
+import type { StageItem } from "@/lib/call-layout";
 
 interface CallStore {
   /** This tab is in the room's call. */
@@ -17,6 +18,14 @@ interface CallStore {
   peers: CallPeerInfo[];
   /** Participant ids of members currently speaking. */
   speaking: string[];
+  /** The last other member who spoke: the spotlight follows them. */
+  activeSpeaker: string | null;
+  /** Shown big on the stage while it exists (lib/call-layout.ts). */
+  pinned: StageItem | null;
+  /** The floating tile is collapsed to a small label. */
+  floatingMinimized: boolean;
+  /** The call's picture-in-picture window (Document Picture-in-Picture), while open. */
+  popout: Window | null;
   set: (patch: Partial<Omit<CallStore, "set">>) => void;
 }
 
@@ -29,6 +38,10 @@ const idle = {
   localStream: null,
   peers: [],
   speaking: [],
+  activeSpeaker: null,
+  pinned: null,
+  floatingMinimized: false,
+  popout: null,
 } satisfies Partial<CallStore>;
 
 /** This tab's side of the room's call. MediaStreams live only in memory. */

@@ -10,16 +10,16 @@ Status of each development phase from the specification ([SPEC.md §17](SPEC.md)
 
 ## Latest verification run (2026-12-06)
 
-| Check                                                                        | Result                                                                                                                                  |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm lint` (ESLint, 7 packages)                                             | ✅ pass                                                                                                                                 |
-| `pnpm typecheck` (strict TypeScript, 7 packages)                             | ✅ pass                                                                                                                                 |
-| `pnpm test` (Vitest)                                                         | ✅ 155 passed: server 76, shared 42, extension 16, webrtc 11, web 10                                                                    |
-| `pnpm build` (server bundle, Next.js standalone, extension)                  | ✅ pass                                                                                                                                 |
-| `pnpm format:check` (Prettier)                                               | ✅ pass                                                                                                                                 |
-| Playwright end-to-end (production web build, real server, Chromium)          | ✅ 29 passed: landing 6, room 8, screen sharing 6, sync 3, responsive 2, extension 4                                                    |
-| Docker image, `linux/arm64`: the same Playwright suite against the container | ✅ 29 passed (browsers reach the server only through the web origin); `linux/amd64` (emulated): health check and socket smoke test pass |
-| Real Netflix, TURN across networks, real desktop capture and audio, CapRover | ⛔ **not run**; see the [manual checklist](TESTING.md#manual-test-checklist)                                                            |
+| Check                                                                        | Result                                                                                                                          |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm lint` (ESLint, 7 packages)                                             | ✅ pass                                                                                                                         |
+| `pnpm typecheck` (strict TypeScript, 7 packages)                             | ✅ pass                                                                                                                         |
+| `pnpm test` (Vitest)                                                         | ✅ 193 passed: server 86, shared 43, extension 16, webrtc 17, web 31                                                            |
+| `pnpm build` (server bundle, Next.js standalone, extension)                  | ✅ pass                                                                                                                         |
+| `pnpm format:check` (Prettier)                                               | ✅ pass                                                                                                                         |
+| Playwright end-to-end (production web build, real server, Chromium)          | ✅ 37 passed: landing 6, room 8, screen sharing 6, sync 3, calls 7, responsive 3, extension 4                                   |
+| Docker image, `linux/arm64`: the same Playwright suite against the container | ⚠️ not re-run since calls were added. Earlier run: 29 passed; `linux/amd64` (emulated): health check and socket smoke test pass |
+| Real Netflix, TURN across networks, real desktop capture and audio, CapRover | ⛔ **not run**; see the [manual checklist](TESTING.md#manual-test-checklist)                                                    |
 
 ---
 
@@ -274,8 +274,20 @@ Voice and camera calls for everyone in a room, alongside either mode, as a peer-
   - server call state with join, leave, mute and camera events, a size cap, seat grace on disconnect, and call signaling limited to members;
   - `CallSession` (mesh, perfect negotiation, connection ids, watchdog, rejoin after reconnect, device switching without renegotiation, speaking detection);
   - web UI: _Call_ button, tiles and controls, voices independent of the tiles, call icons in the people list, a "started a call" notice.
-- **Tests:** server unit (8) and integration (2), shared schema (1) and webrtc (4) tests. End to end: `call.spec.ts` (3), run against `next dev`.
+- **Tests:** server unit (8) and integration (2), shared schema (1) and webrtc (4) tests. End to end: `call.spec.ts` (3 at the time), run against `next dev`.
 - **Unverified:** real devices, echo, more than two people, TURN, Firefox and Safari ([manual checklist](TESTING.md#calls)).
+
+### Call layouts (added 2026-12-06)
+
+A call stage with layouts borrowed from FaceTime, Meet and Zoom ([CALLS.md](CALLS.md#layouts), [DECISIONS.md D29](DECISIONS.md#d29-call-layouts-are-a-personal-view-resolved-by-one-pure-function)).
+
+- **Done:**
+  - _Auto_, _Spotlight_ and _Grid_; the two-person FaceTime view with a floating, draggable, swappable self view; pin anyone (or the content) big;
+  - a tile strip on any side or hidden, resizable; content (a share or the watch party) as a tile when someone is pinned, with the share's sound kept playing;
+  - full screen of the whole stage, also from the shared screen's own button, with menus, dialogs and selects rendered inside it; _Present_ and _Stop_ in the call controls; a compact presenter view on the stage, with the stream settings in a dialog;
+  - a picture-in-picture window (Document Picture-in-Picture) with automatic opening on tab switch where Chrome allows it.
+- **Tests:** 21 web unit tests for the layout rules; 4 more end-to-end tests in `call.spec.ts` (including real full screen), run against the production build.
+- **Unverified:** automatic picture-in-picture and touch dragging ([manual checklist](TESTING.md#calls)).
 
 ## Remaining work
 

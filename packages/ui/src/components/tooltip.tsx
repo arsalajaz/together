@@ -1,6 +1,7 @@
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import type * as React from "react";
 import { cn } from "../lib/utils";
+import { usePortalContainer } from "./portal-container";
 
 export const TooltipProvider = TooltipPrimitive.Provider;
 
@@ -13,10 +14,11 @@ export function Tooltip({
   content: React.ReactNode;
   side?: "top" | "bottom" | "left" | "right";
 }) {
+  const container = usePortalContainer();
   return (
     <TooltipPrimitive.Root delayDuration={300} {...props}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
-      <TooltipPrimitive.Portal>
+      <TooltipPrimitive.Portal container={container}>
         <TooltipPrimitive.Content
           side={side}
           sideOffset={6}
