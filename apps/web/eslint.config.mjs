@@ -21,5 +21,7 @@ export default defineConfig([
     "next-env.d.ts",
     "playwright-report/**",
     "test-results/**",
+    // Third-party builds copied by scripts/copy-rnnoise.mjs.
+    "public/rnnoise/**",
   ]),
 ]);

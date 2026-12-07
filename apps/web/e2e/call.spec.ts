@@ -68,6 +68,74 @@ async function expectHearingSomeone(page: Page) {
     .toBe(true);
 }
 
+/**
+ * Mixes steady white noise into this page's microphone (Chrome's fake one beeps once a second),
+ * as a fan or traffic would add.
+ */
+async function addMicrophoneNoise(page: Page) {
+  await page.addInitScript(() => {
+    const devices = navigator.mediaDevices;
+    const capture = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async (constraints) => {
+      const stream = await capture(constraints);
+      const [microphone] = stream.getAudioTracks();
+      if (!microphone) return stream;
+      const context = new AudioContext({ sampleRate: 48_000 });
+      const noise = context.createBuffer(1, 48_000 * 2, 48_000);
+      const samples = noise.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * 0.2;
+      const source = context.createBufferSource();
+      source.buffer = noise;
+      source.loop = true;
+      const mix = context.createMediaStreamDestination();
+      source.connect(mix);
+      context.createMediaStreamSource(new MediaStream([microphone])).connect(mix);
+      source.start();
+      stream.removeTrack(microphone);
+      stream.addTrack(mix.stream.getAudioTracks()[0]!);
+      return stream;
+    };
+  });
+}
+
+/**
+ * Loudness of the others' voices as this page plays them, over `ms`: `floor` is the quiet part
+ * between sounds (20 ms windows, 20th percentile RMS), `peak` the loudest sample. 0 to 1.
+ */
+async function voiceLevels(page: Page, ms = 3_000): Promise<{ floor: number; peak: number }> {
+  return page.evaluate(async (duration) => {
+    const context = new AudioContext();
+    const analysers = [...document.querySelectorAll<HTMLAudioElement>('[data-testid="call-audio"]')]
+      .map((element) => element.srcObject as MediaStream | null)
+      .filter((stream): stream is MediaStream => !!stream?.getAudioTracks().length)
+      .map((stream) => {
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 1024;
+        context.createMediaStreamSource(stream).connect(analyser);
+        return analyser;
+      });
+    const samples = new Float32Array(1024);
+    const windows: number[] = [];
+    let peak = 0;
+    const end = performance.now() + duration;
+    while (performance.now() < end) {
+      for (const analyser of analysers) {
+        analyser.getFloatTimeDomainData(samples);
+        let sum = 0;
+        for (const sample of samples) {
+          sum += sample * sample;
+          peak = Math.max(peak, Math.abs(sample));
+        }
+        windows.push(Math.sqrt(sum / samples.length));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await context.close();
+    windows.sort((a, b) => a - b);
+    return { floor: windows[Math.floor(windows.length * 0.2)] ?? 0, peak };
+  }, ms);
+}
+
 test.describe("calls", () => {
   test("two people see and hear each other", async ({ page, browser }) => {
     const roomId = await createRoom(page, "Alice");
@@ -107,6 +175,52 @@ test.describe("calls", () => {
     await expect(page.getByTestId("call-waiting")).toBeVisible();
     await page.getByTestId("leave-call").click();
     await expect(bob.getByTestId("join-call")).toHaveAttribute("data-active", "false");
+  });
+
+  test("background noise reduction cleans the microphone and can be turned off", async ({
+    page,
+    browser,
+  }) => {
+    const problems: string[] = [];
+    page.on("console", (message) => {
+      if (/noise reduction|Content Security Policy/i.test(message.text()))
+        problems.push(message.text());
+    });
+    await addMicrophoneNoise(page);
+    const bob = await startTwoPersonCall(page, browser);
+    await expectHearingSomeone(bob);
+
+    // On by default: Bob hears Alice's beeps but hardly the noise between them.
+    await page.getByTestId("call-devices").click();
+    const toggle = page.getByTestId("call-noise-reduction");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    const cleaned = await voiceLevels(bob);
+    expect(cleaned.peak).toBeGreaterThan(0.3);
+    expect(cleaned.floor).toBeLessThan(0.02);
+
+    // Off: the noise comes through. The menu stays open for the next click.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect
+      .poll(async () => (await voiceLevels(bob)).floor, { timeout: 15_000 })
+      .toBeGreaterThan(0.05);
+
+    // On again during the call.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect
+      .poll(async () => (await voiceLevels(bob)).floor, { timeout: 15_000 })
+      .toBeLessThan(0.02);
+
+    // The choice is kept for the next call.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await closeMenu(page);
+    await page.getByTestId("leave-call").click();
+    await joinCall(page);
+    await page.getByTestId("call-devices").click();
+    await expect(page.getByTestId("call-noise-reduction")).toHaveAttribute("aria-checked", "false");
+    expect(problems).toEqual([]);
   });
 
   test("a call runs alongside screen sharing", async ({ page, browser }) => {

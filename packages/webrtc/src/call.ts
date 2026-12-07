@@ -9,6 +9,11 @@ import {
 import type { TogetherClient } from "@together/socket-client";
 import { TypedEmitter } from "@together/socket-client";
 import { AudioLevelMeter } from "./audio-level";
+import {
+  isNoiseReductionSupported,
+  NoiseReducer,
+  type NoiseReducerAssets,
+} from "./noise-reduction";
 import { PeerSession } from "./peer-session";
 import { IceServerCache, onSignals, sendSignal, type IncomingSignal } from "./signaling";
 
@@ -193,6 +198,11 @@ export interface CallLocalMedia {
   video: boolean;
   /** Whether a microphone track exists at all (muted or not). */
   hasMicrophone: boolean;
+  /**
+   * Background noise reduction (RNNoise) is on: chosen, and it did not fail to start. Applies
+   * whenever there is a microphone.
+   */
+  noiseReduction: boolean;
   /** Local tracks for the self view. A new stream object whenever its tracks change. */
   stream: MediaStream;
 }
@@ -211,6 +221,10 @@ export interface CallSessionOptions {
   client: TogetherClient;
   /** Microphone and camera tracks, either optional. The session owns them and stops them. */
   stream: MediaStream;
+  /** Start with background noise reduction on. Needs `noiseReducerAssets`. */
+  noiseReduction?: boolean;
+  /** Where RNNoise's files are served. Without them, noise reduction is unavailable. */
+  noiseReducerAssets?: NoiseReducerAssets;
   logger?: Pick<Console, "debug" | "warn">;
 }
 
@@ -255,8 +269,16 @@ export class CallSession {
   /** Groups the outgoing tracks under one msid, so receivers keep audio and video in sync. */
   private readonly syncStream = new MediaStream();
   private iceServers: RTCIceServer[] = [];
+  /** The captured microphone: muting, the self view and device ids use it. */
   private micTrack: MediaStreamTrack | null;
+  /** What the peers receive: the noise reducer's output while it runs, otherwise `micTrack`. */
+  private outgoingMic: MediaStreamTrack | null;
   private cameraTrack: MediaStreamTrack | null;
+  private readonly noiseReducerAssets: NoiseReducerAssets | null;
+  private noiseReduction: boolean;
+  private reducer: NoiseReducer | null = null;
+  /** Outgoing microphone updates run one at a time (they wait for the reducer to start). */
+  private micUpdates: Promise<void> = Promise.resolve();
   private previewStream = new MediaStream();
   private meter: AudioLevelMeter | null = null;
   private readonly loudAt = new Map<string, number>();
@@ -271,7 +293,10 @@ export class CallSession {
     this.ice = new IceServerCache(options.client);
     this.logger = options.logger;
     this.micTrack = options.stream.getAudioTracks()[0] ?? null;
+    this.outgoingMic = this.micTrack;
     this.cameraTrack = options.stream.getVideoTracks()[0] ?? null;
+    this.noiseReducerAssets = options.noiseReducerAssets ?? null;
+    this.noiseReduction = (options.noiseReduction ?? false) && this.canReduceNoise();
     this.watchTrack(this.micTrack);
     this.watchTrack(this.cameraTrack);
     this.rebuildPreview();
@@ -286,12 +311,15 @@ export class CallSession {
       audio: this.flags().audio,
       video: this.flags().video,
       hasMicrophone: this.micTrack !== null,
+      noiseReduction: this.noiseReduction,
       stream: this.previewStream,
     };
   }
 
   /** Joins the call (starting it if needed) and connects to every other member. */
   async start(): Promise<CallState> {
+    // Not awaited: the call starts with the plain microphone and switches once RNNoise is ready.
+    void this.updateOutgoingMic();
     this.iceServers = await this.ice.get();
     // Signals can arrive between the server adding us and the join acknowledgement: keep them.
     const early: IncomingSignal[] = [];
@@ -342,6 +370,8 @@ export class CallSession {
     this.peers.clear();
     this.meter?.close();
     this.meter = null;
+    this.reducer?.close();
+    this.reducer = null;
     this.micTrack?.stop();
     this.cameraTrack?.stop();
     if (notify && this.sessionIdValue && this.client.socket.connected) {
@@ -368,11 +398,22 @@ export class CallSession {
     if (old === track) return;
     this.micTrack = track;
     this.watchTrack(track);
-    await this.replaceOutgoing("audio", track);
+    await this.updateOutgoingMic();
     old?.stop();
-    this.resetMeter();
     this.rebuildPreview();
     this.publishMedia();
+  }
+
+  /**
+   * Turn background noise reduction on or off. Resolves once the peers receive the result;
+   * `media.noiseReduction` is then false if it could not start.
+   */
+  async setNoiseReduction(enabled: boolean): Promise<void> {
+    if (this.stopped) return;
+    this.noiseReduction = enabled && this.canReduceNoise();
+    // At once, not after RNNoise has loaded; a failure to start is reported again.
+    this.emitMedia();
+    await this.updateOutgoingMic();
   }
 
   /** Turn the camera on with a track, switch cameras, or turn it off with null (stops it). */
@@ -487,7 +528,7 @@ export class CallSession {
     if (this.stopped) return;
     this.teardown(entry);
     const peer = this.createPeer(entry, randomBase64Url(9), false);
-    entry.audio = peer.pc.addTransceiver(this.micTrack ?? "audio", {
+    entry.audio = peer.pc.addTransceiver(this.outgoingMic ?? "audio", {
       direction: "sendrecv",
       streams: [this.syncStream],
     });
@@ -536,7 +577,7 @@ export class CallSession {
       else if (kind === "video" && !entry.video) entry.video = transceiver;
     }
     const pairs = [
-      [entry.audio, this.micTrack],
+      [entry.audio, this.outgoingMic],
       [entry.video, this.cameraTrack],
     ] as const;
     for (const [transceiver, track] of pairs) {
@@ -688,6 +729,77 @@ export class CallSession {
     void this.client.request("call:media:update", this.flags()).catch(() => undefined);
   }
 
+  private canReduceNoise(): boolean {
+    return this.noiseReducerAssets !== null && isNoiseReductionSupported();
+  }
+
+  /** Brings what the peers receive in line with the microphone and the noise reduction choice. */
+  private updateOutgoingMic(): Promise<void> {
+    const update = this.micUpdates.then(() => this.syncOutgoingMic());
+    this.micUpdates = update.catch(() => undefined);
+    return update;
+  }
+
+  private async syncOutgoingMic(): Promise<void> {
+    if (this.stopped) return;
+    if (this.micTrack && this.noiseReduction) {
+      if (!this.reducer) {
+        await this.startReducer(this.micTrack);
+        if (this.stopped) return;
+      } else {
+        try {
+          this.reducer.setInput(this.micTrack);
+        } catch (error) {
+          this.noiseReductionFailed(error);
+        }
+      }
+    }
+    // The microphone or the choice may have changed while the reducer started. Another update
+    // is queued then, but what is sent from here on must already match them.
+    const retired = this.reducer && (!this.micTrack || !this.noiseReduction) ? this.reducer : null;
+    if (retired) this.reducer = null;
+    const outgoing = this.reducer?.output ?? this.micTrack;
+    if (outgoing !== this.outgoingMic) {
+      this.outgoingMic = outgoing;
+      await this.replaceOutgoing("audio", outgoing);
+      this.resetMeter();
+    }
+    // Only once nobody receives its output any more.
+    retired?.close();
+  }
+
+  private async startReducer(input: MediaStreamTrack): Promise<void> {
+    let created: NoiseReducer | null = null;
+    try {
+      created = await NoiseReducer.create(input, this.noiseReducerAssets!, (error) => {
+        if (created && created === this.reducer) this.noiseReductionFailed(error);
+      });
+    } catch (error) {
+      this.noiseReductionFailed(error);
+      return;
+    }
+    if (this.stopped) {
+      created.close();
+      return;
+    }
+    if (created.failed) {
+      created.close();
+      this.noiseReductionFailed(new Error("The noise reduction processor stopped."));
+      return;
+    }
+    this.reducer = created;
+  }
+
+  /** Noise reduction could not start or stopped working: the plain microphone is sent instead. */
+  private noiseReductionFailed(error: unknown): void {
+    if (this.stopped) return;
+    this.logger?.warn("[together] background noise reduction is unavailable", error);
+    this.noiseReduction = false;
+    this.emitMedia();
+    // Needed when the processor fails later, outside an update; otherwise a no-op.
+    void this.updateOutgoingMic();
+  }
+
   /** A device unplugged or its permission revoked: treat it as turned off. */
   private watchTrack(track: MediaStreamTrack | null): void {
     track?.addEventListener(
@@ -734,6 +846,7 @@ export class CallSession {
     }
   }
 
+  /** Keeps the captured microphone, not the noise reducer's output: the app reads its device id. */
   private rebuildPreview(): void {
     const tracks = [this.micTrack, this.cameraTrack].filter((t): t is MediaStreamTrack => !!t);
     this.previewStream = new MediaStream(tracks);
@@ -742,9 +855,11 @@ export class CallSession {
   private resetMeter(): void {
     this.meter?.close();
     this.meter = null;
-    if (!this.micTrack || this.stopped || typeof AudioContext === "undefined") return;
+    // Measures what the others hear: with noise reduction on, typing does not count as speaking.
+    const track = this.outgoingMic;
+    if (!track || this.stopped || typeof AudioContext === "undefined") return;
     try {
-      this.meter = new AudioLevelMeter(this.micTrack);
+      this.meter = new AudioLevelMeter(track);
     } catch (error) {
       this.logger?.debug("[together] no microphone level meter", error);
     }

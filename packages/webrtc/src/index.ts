@@ -2,6 +2,7 @@ export * from "./audio-level";
 export * from "./call";
 export * from "./capture";
 export * from "./codecs";
+export * from "./noise-reduction";
 export * from "./peer-session";
 export * from "./quality";
 export * from "./screen-share";

@@ -17,7 +17,7 @@ Status of each development phase from the specification ([SPEC.md §17](SPEC.md)
 | `pnpm test` (Vitest)                                                         | ✅ 193 passed: server 86, shared 43, extension 16, webrtc 17, web 31                                                            |
 | `pnpm build` (server bundle, Next.js standalone, extension)                  | ✅ pass                                                                                                                         |
 | `pnpm format:check` (Prettier)                                               | ✅ pass                                                                                                                         |
-| Playwright end-to-end (production web build, real server, Chromium)          | ✅ 37 passed: landing 6, room 8, screen sharing 6, sync 3, calls 7, responsive 3, extension 4                                   |
+| Playwright end-to-end (production web build, real server, Chromium)          | ✅ 38 passed: landing 6, room 8, screen sharing 6, sync 3, calls 8, responsive 3, extension 4                                   |
 | Docker image, `linux/arm64`: the same Playwright suite against the container | ⚠️ not re-run since calls were added. Earlier run: 29 passed; `linux/amd64` (emulated): health check and socket smoke test pass |
 | Real Netflix, TURN across networks, real desktop capture and audio, CapRover | ⛔ **not run**; see the [manual checklist](TESTING.md#manual-test-checklist)                                                    |
 
@@ -288,6 +288,14 @@ A call stage with layouts borrowed from FaceTime, Meet and Zoom ([CALLS.md](CALL
   - a picture-in-picture window (Document Picture-in-Picture) with automatic opening on tab switch where Chrome allows it.
 - **Tests:** 21 web unit tests for the layout rules; 4 more end-to-end tests in `call.spec.ts` (including real full screen), run against the production build.
 - **Unverified:** automatic picture-in-picture and touch dragging ([manual checklist](TESTING.md#calls)).
+
+### Background noise reduction (added 2026-12-06)
+
+_Reduce background noise_ in the call's device menu, on by default: RNNoise in an AudioWorklet cleans the microphone before it is sent ([CALLS.md](CALLS.md#background-noise-reduction), [DECISIONS.md D30](DECISIONS.md#d30-background-noise-reduction-with-rnnoise-in-an-audioworklet-on-by-default)).
+
+- **Done:** `NoiseReducer` (`packages/webrtc`), switched in and out of the call with `replaceTrack` (no renegotiation), surviving microphone switches; falls back to the plain microphone when it cannot run; the choice is remembered; files copied into `public/rnnoise/` at build time; `'wasm-unsafe-eval'` in the CSP.
+- **Tests:** 1 end-to-end test in `call.spec.ts` that measures the noise at the receiving side with the option on, off and on again. Removing `'wasm-unsafe-eval'` from the CSP was checked by hand: the call kept the plain microphone and the option turned off.
+- **Unverified:** real microphones and noise, how natural voices sound with both suppressors, Firefox and Safari ([manual checklist](TESTING.md#calls)).
 
 ## Remaining work
 

@@ -100,7 +100,7 @@ The server only serves `/health`, `/ready` and the Socket.IO endpoint. Responses
 ## Web app
 
 - **Content Security Policy**, generated per request:
-  - scripts: `'self'` plus a nonce and `'strict-dynamic'` (no `unsafe-eval` in production);
+  - scripts: `'self'` plus a nonce and `'strict-dynamic'` (no `unsafe-eval` in production), and `'wasm-unsafe-eval'`, which lets WebAssembly compile (RNNoise for call noise reduction) but does not allow `eval()` of JavaScript;
   - `connect-src`: only the app and the configured socket server;
   - `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`;
   - `upgrade-insecure-requests` when served over HTTPS.

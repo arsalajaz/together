@@ -5,6 +5,7 @@ import {
   captureCamera,
   captureMicrophone,
   type CallEndReason,
+  type NoiseReducerAssets,
 } from "@together/webrtc";
 import { nextActiveSpeaker, stageContentOf, type ActiveSpeaker } from "@/lib/call-layout";
 import { resetCallStore, useCallStore } from "@/stores/call-store";
@@ -13,6 +14,13 @@ import { usePreferencesStore } from "@/stores/preferences-store";
 import { useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
 import { closeCallPopout } from "./call-popout-service";
+
+/** RNNoise's files, copied into public/ by scripts/copy-rnnoise.mjs. */
+const NOISE_REDUCER_ASSETS: NoiseReducerAssets = {
+  workletUrl: "/rnnoise/rnnoise-worklet.js",
+  wasmUrl: "/rnnoise/rnnoise.wasm",
+  simdWasmUrl: "/rnnoise/rnnoise_simd.wasm",
+};
 
 let session: CallSession | null = null;
 const endListeners = new Set<(reason: CallEndReason) => void>();
@@ -46,7 +54,13 @@ export async function joinCall(client: TogetherClient): Promise<JoinCallResult> 
     videoDeviceId: prefs.cameraId,
   });
 
-  const call = new CallSession({ client, stream: capture.stream, logger: console });
+  const call = new CallSession({
+    client,
+    stream: capture.stream,
+    noiseReduction: prefs.callNoiseReduction,
+    noiseReducerAssets: NOISE_REDUCER_ASSETS,
+    logger: console,
+  });
   session = call;
   call.events.on("peers", (peers) => useCallStore.getState().set({ peers }));
   let speaker: ActiveSpeaker = { id: null, since: 0 };
@@ -59,6 +73,7 @@ export async function joinCall(client: TogetherClient): Promise<JoinCallResult> 
     useCallStore.getState().set({
       microphoneOn: media.audio,
       hasMicrophone: media.hasMicrophone,
+      noiseReduction: media.noiseReduction,
       cameraOn: media.video,
       localStream: media.stream,
     }),
@@ -112,6 +127,22 @@ export async function toggleCamera(): Promise<void> {
   const track = await captureCamera(usePreferencesStore.getState().cameraId);
   await call.setCamera(track);
   usePreferencesStore.getState().update({ callCamera: true });
+}
+
+/**
+ * Turns background noise reduction on or off, now and for the next calls. Throws if it could
+ * not start (the call keeps the plain microphone).
+ */
+export async function setNoiseReduction(enabled: boolean): Promise<void> {
+  const prefs = usePreferencesStore.getState();
+  prefs.update({ callNoiseReduction: enabled });
+  const call = session;
+  if (!call) return;
+  await call.setNoiseReduction(enabled);
+  if (enabled && !call.media.noiseReduction) {
+    prefs.update({ callNoiseReduction: false });
+    throw new Error("Background noise reduction couldn't start in this browser.");
+  }
 }
 
 function currentDeviceId(kind: "audio" | "video"): string | null {

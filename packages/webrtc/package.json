@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@sapphi-red/web-noise-suppressor": "^0.4.2",
     "@together/shared": "workspace:*",
     "@together/socket-client": "workspace:*"
   },

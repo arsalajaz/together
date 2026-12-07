@@ -16,6 +16,7 @@ Everyone in a room can join its call: voice and camera, alongside either viewing
   - _Mute_ keeps the microphone open and sends silence, so unmuting is instant.
   - _Camera off_ releases the camera, so its light goes off; turning it on asks for it again.
   - The arrow menu switches microphone or camera. The choice is remembered.
+  - _Reduce background noise_ (in the same menu, on by default) removes typing, fans, traffic and other sounds that aren't a voice from your microphone before the others hear it ([Background noise reduction](#background-noise-reduction)). The choice is remembered.
   - _Present_ (screen-sharing mode only, while nobody else shares): share a browser tab, a window or the entire screen, with or without audio. It becomes _Stop_ while you share. During a call the stage shows the people instead of the share picker.
   - _Layout_, _Picture-in-picture_ and _Full screen_: see [Layouts](#layouts).
   - _Leave call_.
@@ -63,9 +64,27 @@ A **full mesh**: each member keeps one `RTCPeerConnection` to every other member
 | 3–4           | up to 480p · 30, 600 kbps | 1.8–2.4 Mbps              |
 | 5–7           | up to 360p · 24, 350 kbps | 1.75–2.45 Mbps            |
 
-Voice adds about 32 kbps per connection (Opus, mono, with echo cancellation, noise suppression and automatic gain control). Voice has high network priority, so under congestion the picture degrades before the sound does.
+Voice adds about 32 kbps per connection (Opus, mono, with echo cancellation, noise suppression and automatic gain control, and RNNoise when _Reduce background noise_ is on). Voice has high network priority, so under congestion the picture degrades before the sound does.
 
 Call connections are **separate from screen-sharing connections**. Two people in a call while one of them shares a screen have two connections between them: the call's (both ways) and the share's (presenter to viewer). Each keeps its own lifecycle, codec settings and recovery.
+
+## Background noise reduction
+
+The browser's own noise suppression (always on for voice) removes steady noise such as a fan's hum, but lets sudden sounds through: typing, a dog, dishes. _Reduce background noise_ adds RNNoise, a small neural network built for voice calls, between the microphone and the peer connections:
+
+```
+microphone (echo cancellation, browser noise suppression)
+  → AudioContext at 48 kHz → RNNoise AudioWorklet (WebAssembly) → MediaStreamAudioDestination
+  → the track the peers receive
+```
+
+- **Off the main thread.** The AudioWorklet runs on the audio rendering thread, so a busy page or a background tab does not affect it.
+- **Fixed delay of about 25 ms** (13 ms of buffering plus RNNoise's own 10 ms frames). Receivers keep voice and camera in sync from RTP timestamps, which are stamped after this stage, so the voice arrives that much later than the picture. That is well under the roughly 125 ms at which late sound becomes noticeable, and the buffer has a fixed size, so the delay cannot grow during a call.
+- **No renegotiation.** Turning it on or off, or switching microphones, only replaces the outgoing track (`replaceTrack`). While it runs, the reducer's output track stays the same and a device switch only reconnects its input. The call starts with the plain microphone and switches to the cleaned one as soon as RNNoise has loaded.
+- **What stays on the captured track:** mute (`enabled`), the self view and the device id the menu reads. The speaking ring measures the cleaned track, so typing does not light it up.
+- **If it cannot run** (no AudioWorklet or WebAssembly, the files missing, the CSP blocking WebAssembly, audio not allowed to start), the plain microphone is sent and the option turns itself off, with a notice if you had just turned it on. The worklet would otherwise output silence without reporting an error, so the binary is compiled once on the main thread first to surface that failure.
+- **Never applied to shared screen audio**, which is sent untouched (music and films would suffer).
+- **Files:** `@sapphi-red/web-noise-suppressor` (MIT) provides the worklet and the WebAssembly builds of RNNoise (BSD) with and without SIMD. `apps/web/scripts/copy-rnnoise.mjs` copies them to `public/rnnoise/` before `next dev` and `next build` (about 220 kB downloaded, only when a call starts with noise reduction on). The library's JavaScript is imported on first use, since it cannot load outside a browser. WebAssembly needs `'wasm-unsafe-eval'` in the CSP ([SECURITY.md](SECURITY.md#web-app)).
 
 ## Code map
 
@@ -75,8 +94,10 @@ Call connections are **separate from screen-sharing connections**. Two people in
 | `packages/webrtc/src/signaling.ts`         | `webrtc:*` signaling shared with screen sharing; ICE server cache                            |
 | `packages/webrtc/src/peer-session.ts`      | `PeerSession`: perfect negotiation; `beforeAnswer` and `opusStereo` are used by calls        |
 | `packages/webrtc/src/audio-level.ts`       | Microphone level meter (the local "speaking" ring)                                           |
+| `packages/webrtc/src/noise-reduction.ts`   | `NoiseReducer`: RNNoise in an AudioWorklet between the microphone and the peers              |
 | `apps/server/src/rooms/room-service.ts`    | `joinCall`, `leaveCall`, `updateCallMedia`, call grace period, call signaling rules          |
-| `apps/web/services/call-service.ts`        | Web app glue: join, leave, mute, camera, devices; leaves a seat left behind by a reload      |
+| `apps/web/services/call-service.ts`        | Web app glue: join, leave, mute, camera, devices, noise reduction; leaves a stale seat       |
+| `apps/web/scripts/copy-rnnoise.mjs`        | Copies RNNoise's worklet and WebAssembly files into `public/rnnoise/`                        |
 | `apps/web/lib/call-layout.ts`              | Layout rules: what is big, in the strip or floating; grid size; spotlight speaker; corners   |
 | `apps/web/components/room/call/`           | The call stage: tiles, floating tile, strip and grid, controls, layout menu, pop-out window  |
 | `apps/web/services/call-popout-service.ts` | Opens and closes the picture-in-picture window; automatic picture-in-picture                 |
@@ -151,5 +172,6 @@ For each pair of members, **the one with the smaller participant id offers**. It
 - The picture-in-picture window needs Chrome or Edge 116+. It shows the people only; the shared screen has its own picture-in-picture button.
 - Menus, dialogs and tooltips work in full screen, but notifications (toasts) are not shown until you leave it. In full screen the Escape key leaves full screen (browsers reserve it), so close menus by clicking outside them.
 - Echo from speakers playing the show (see [Headphones](#using-it)).
-- Speaking detection uses fixed thresholds: very quiet microphones may not light up the ring, and loud background noise can.
+- Speaking detection uses fixed thresholds: very quiet microphones may not light up the ring, and loud background noise can (less so with _Reduce background noise_ on).
+- _Reduce background noise_ removes sounds that aren't a voice. Other voices nearby, a TV or the show from your speakers still come through.
 - iOS and Firefox should work (standard APIs throughout) but have not been tested.

@@ -302,3 +302,28 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 - Notifications are not visible while the stage is in full screen.
 
 **Alternatives rejected:** synced layouts or a host spotlight (needs server state and moderation rules for a small private group); full screen of individual tiles (loses the layout and the controls).
+
+### D30. Background noise reduction with RNNoise in an AudioWorklet, on by default
+
+**Decision:**
+
+- _Reduce background noise_ runs RNNoise (`@sapphi-red/web-noise-suppressor`, WebAssembly) in an AudioWorklet between the microphone and the peer connections. The peers receive its output track; mute, the self view and device ids keep using the captured track.
+- It is on by default and remembered per browser. The browser's own noise suppression stays on underneath, so turning RNNoise on or off never recaptures the microphone.
+- The call starts with the plain microphone and switches once RNNoise has loaded. Any failure sends the plain microphone and turns the option off.
+- The CSP adds `'wasm-unsafe-eval'`.
+
+**Why:**
+
+- The browser's noise suppression handles steady noise only; sudden sounds (typing, dogs, dishes) are what people notice in calls. Meet, Zoom and Discord all clean the voice by default.
+- RNNoise is small (about 150 kB), free (BSD) and fast enough to run on the audio thread, where background tabs do not slow it down. In the end-to-end test it lowers steady noise by more than 30 dB while a tone passes.
+- Keeping the browser's suppression avoids recapturing the microphone on every toggle (a gap in the sound, and no suppression at all if RNNoise then failed).
+- Its fixed delay of about 25 ms is well below what people notice as sound lagging the picture; receivers still sync voice and camera as before.
+
+**Cost:**
+
+- Two suppressors in a row may sound slightly more processed than RNNoise alone; not yet compared with real microphones ([TESTING.md](TESTING.md#calls)).
+- About 220 kB more to download when a call starts, and a little CPU on the audio thread.
+- `'wasm-unsafe-eval'` widens the CSP to compiling WebAssembly (not JavaScript `eval()`).
+- It does not remove other voices or the show playing from your speakers.
+
+**Alternatives rejected:** DeepFilterNet or GTCRN (better on some noise, heavier and newer in the browser); Krisp (commercial SDK); turning the browser's suppression off while RNNoise runs (needs a new capture per toggle; can be revisited after listening tests).

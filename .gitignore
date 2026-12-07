@@ -7,6 +7,8 @@ dist/
 coverage/
 playwright-report/
 test-results/
+# Copied from node_modules by apps/web/scripts/copy-rnnoise.mjs
+apps/web/public/rnnoise/
 *.tsbuildinfo
 .DS_Store
 

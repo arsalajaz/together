@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@together/ui/components/dropdown-menu";
 import { cn } from "@together/ui/lib/utils";
-import { isDisplayCaptureSupported } from "@together/webrtc";
+import { isDisplayCaptureSupported, isNoiseReductionSupported } from "@together/webrtc";
 import {
   AppWindowIcon,
   CheckIcon,
@@ -41,6 +41,7 @@ import {
   listCallDevices,
   selectCamera,
   selectMicrophone,
+  setNoiseReduction,
   toggleCamera,
   toggleMicrophone,
   type CallDevices,
@@ -195,6 +196,7 @@ function DeviceMenu() {
           selected={devices?.microphoneId ?? null}
           onSelect={(id) => void run(() => selectMicrophone(id), "device")}
         />
+        <NoiseReductionItem />
         <DropdownMenuSeparator />
         <DeviceGroup
           label="Camera"
@@ -233,6 +235,31 @@ function DeviceGroup({
           {devices ? `No ${label.toLowerCase()} found` : "…"}
         </DropdownMenuItem>
       )}
+    </>
+  );
+}
+
+/** RNNoise on the microphone. The menu stays open, as for other on/off settings. */
+function NoiseReductionItem() {
+  const on = useCallStore((s) => s.noiseReduction);
+  const supported = useSupported(isNoiseReductionSupported);
+  if (!supported) return null;
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuCheckboxItem
+        checked={on}
+        onCheckedChange={(checked) => void run(() => setNoiseReduction(checked === true))}
+        onSelect={(event) => event.preventDefault()}
+        data-testid="call-noise-reduction"
+      >
+        <span className="flex flex-col">
+          Reduce background noise
+          <span className="text-xs text-muted-foreground">
+            Filters out typing, fans and other sounds
+          </span>
+        </span>
+      </DropdownMenuCheckboxItem>
     </>
   );
 }

@@ -12,6 +12,8 @@ interface CallStore {
   /** A microphone track exists (muted or not). */
   hasMicrophone: boolean;
   cameraOn: boolean;
+  /** Background noise reduction is on (it applies whenever there is a microphone). */
+  noiseReduction: boolean;
   /** Local camera and microphone for the self view (never persisted). */
   localStream: MediaStream | null;
   /** One entry per other call member. */
@@ -35,6 +37,7 @@ const idle = {
   microphoneOn: false,
   hasMicrophone: false,
   cameraOn: false,
+  noiseReduction: false,
   localStream: null,
   peers: [],
   speaking: [],

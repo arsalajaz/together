@@ -14,6 +14,8 @@ const preferencesSchema = z.object({
   callMicrophone: z.boolean(),
   /** Join calls with the camera on. */
   callCamera: z.boolean(),
+  /** "Reduce background noise": clean the microphone with RNNoise in calls. */
+  callNoiseReduction: z.boolean(),
   /** Chosen devices (null: the browser's default). Device ids are specific to this site. */
   microphoneId: z.string().max(256).nullable(),
   cameraId: z.string().max(256).nullable(),
@@ -38,6 +40,7 @@ const defaults: Preferences = {
   viewerVolume: 1,
   callMicrophone: true,
   callCamera: true,
+  callNoiseReduction: true,
   microphoneId: null,
   cameraId: null,
   callLayout: "auto",
