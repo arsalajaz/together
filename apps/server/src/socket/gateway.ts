@@ -24,6 +24,7 @@ import {
   rateChangeRequestSchema,
   restartRequestSchema,
   resumeRoomRequestSchema,
+  roomPreviewRequestSchema,
   screenQualityUpdateRequestSchema,
   screenStartRequestSchema,
   screenStopRequestSchema,
@@ -219,6 +220,11 @@ export function attachGateway({
     const ip = socket.data.ip;
 
     // --- Room lifecycle ---------------------------------------------------
+    // Shares the join budget: a preview reveals no more than a join attempt would.
+    on("room:preview", roomPreviewRequestSchema, "general", open, (_ctx, p) => {
+      if (!ipLimiter.consume(ip, "join")) throw new AppError("RATE_LIMITED");
+      return service.previewRoom(p.roomId);
+    });
     on("room:create", createRoomRequestSchema, "general", open, (_ctx, p) => {
       if (!ipLimiter.consume(ip, "create"))
         throw new AppError("RATE_LIMITED", "Too many rooms created. Try again later.");

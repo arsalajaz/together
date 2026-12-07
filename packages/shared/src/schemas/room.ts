@@ -138,3 +138,24 @@ export const sessionGrantSchema = z.object({
 });
 
 export type SessionGrant = z.infer<typeof sessionGrantSchema>;
+
+/**
+ * What an invitation page may show before someone joins: enough to say whose room it is and
+ * whether there is space, and nothing that identifies the other participants.
+ */
+export const roomPreviewSchema = z.object({
+  /** The owner's display name (null while the room has no owner). */
+  hostName: z.string().nullable(),
+  /** Participants holding a place: connected, or still within their reconnect grace. */
+  participantCount: z.number().int().nonnegative(),
+  maxParticipants: z.number().int().min(2),
+  mode: viewingModeSchema,
+  locked: z.boolean(),
+  full: z.boolean(),
+  /** A screen share is live. */
+  sharing: z.boolean(),
+  /** People in the room's call. */
+  inCall: z.number().int().nonnegative(),
+});
+
+export type RoomPreview = z.infer<typeof roomPreviewSchema>;

@@ -15,6 +15,7 @@ import {
   type PeerAddress,
   type PlaybackReadyRequest,
   type PlaybackState,
+  type RoomPreview,
   type RoomSettingsPatch,
   type RoomState,
   type ScreenQualityUpdateRequest,
@@ -177,6 +178,29 @@ export class RoomService {
     this.repository.save(room);
     this.logger?.info({ participants: 1 }, "room created");
     return this.grant(room, participant);
+  }
+
+  /** What an invitation page shows before joining (see `roomPreviewSchema`). Changes nothing. */
+  previewRoom(roomId: string): RoomPreview {
+    const room = this.requireRoom(roomId);
+    const now = this.clock.now();
+    // As in joinRoom: a place held past its reconnect grace is free for a newcomer.
+    const pruning = hasConnectedParticipants(room);
+    let participantCount = 0;
+    for (const participant of room.participants.values()) {
+      if (!(pruning && this.graceElapsed(participant, now))) participantCount++;
+    }
+    const host = room.ownerId ? room.participants.get(room.ownerId) : undefined;
+    return {
+      hostName: host?.displayName ?? null,
+      participantCount,
+      maxParticipants: room.settings.maxParticipants,
+      mode: room.mode,
+      locked: room.settings.locked,
+      full: participantCount >= room.settings.maxParticipants,
+      sharing: room.screen.status === "live",
+      inCall: room.call.members.length,
+    };
   }
 
   joinRoom(input: {
@@ -537,7 +561,7 @@ export class RoomService {
   joinCall(ctx: ConnectionContext, media: CallMediaRequest): CallState {
     const { room } = this.requireMember(ctx);
     if (ctx.client !== "web")
-      throw new AppError("FORBIDDEN", "Calls are only available in the web app.");
+      throw new AppError("FORBIDDEN", "Calls work on the Together website, not in the extension.");
     room.callDisconnectedAt.delete(ctx.participantId);
     const existing = room.call.members.find((m) => m.participantId === ctx.participantId);
     if (existing) {
@@ -748,7 +772,7 @@ export class RoomService {
 
   private assertOwner(room: RoomRecord, participantId: string): void {
     if (room.ownerId !== participantId)
-      throw new AppError("FORBIDDEN", "Only the room owner can do that.");
+      throw new AppError("FORBIDDEN", "Only the host can do that.");
   }
 
   /** Playback and mode control: anyone, unless host-only controls are enabled. */
@@ -835,16 +859,21 @@ export class RoomService {
     if (!hasConnectedParticipants(room)) return false;
     let changed = false;
     for (const participant of [...room.participants.values()]) {
-      if (
-        !isConnected(participant) &&
-        participant.disconnectedAt !== null &&
-        now - participant.disconnectedAt >= this.config.rooms.participantGraceMs
-      ) {
+      if (this.graceElapsed(participant, now)) {
         this.removeParticipant(room, participant, "timeout", now, commitEach);
         changed = true;
       }
     }
     return changed;
+  }
+
+  /** Disconnected for longer than the reconnect grace period. */
+  private graceElapsed(participant: ParticipantRecord, now: number): boolean {
+    return (
+      !isConnected(participant) &&
+      participant.disconnectedAt !== null &&
+      now - participant.disconnectedAt >= this.config.rooms.participantGraceMs
+    );
   }
 
   private removeParticipant(

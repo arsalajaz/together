@@ -30,3 +30,8 @@ export function useCanControl(): boolean {
   const hostOnly = useRoomStore((s) => s.room?.settings.hostOnlyControls ?? false);
   return isOwner || !hostOnly;
 }
+
+/** Whether this person is the only one here: the room's first job is then to invite. */
+export function useAlone(): boolean {
+  return useParticipantStore((s) => s.participants.length <= 1);
+}

@@ -8,7 +8,6 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@together/ui/components/dialog";
 import { Input } from "@together/ui/components/input";
 import { Label } from "@together/ui/components/label";
@@ -19,10 +18,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@together/ui/components/select";
-import { Separator } from "@together/ui/components/separator";
 import { Switch } from "@together/ui/components/switch";
-import { Tooltip } from "@together/ui/components/tooltip";
-import { SettingsIcon } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@together/ui/components/tabs";
 import { useTheme } from "next-themes";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -32,7 +29,8 @@ import { roomActions } from "@/services/room-service";
 import { updateQuality } from "@/services/screen-share-service";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
-import { QualityPicker } from "./quality-picker";
+import { useRoomUiStore, type SettingsTab } from "@/stores/room-ui-store";
+import { QualityChoice } from "./quality-choice";
 
 function Row({
   id,
@@ -56,33 +54,54 @@ function Row({
   );
 }
 
+/** Opened from the header's menu; the tab can be chosen by whoever opens it. */
 export function SettingsDialog() {
+  const open = useRoomUiStore((s) => s.dialog === "settings");
+  const tab = useRoomUiStore((s) => s.settingsTab);
+  const close = useRoomUiStore((s) => s.close);
+  const setTab = useRoomUiStore((s) => s.setSettingsTab);
+  const isOwner = useIsOwner();
+  // The Room tab is the owner's; anyone else landing on it sees their own settings instead.
+  const activeTab: SettingsTab = tab === "room" && !isOwner ? "you" : tab;
+
   return (
-    <Dialog>
-      <Tooltip content="Settings">
-        <DialogTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Settings"
-            data-testid="settings-button"
-          >
-            <SettingsIcon />
-          </Button>
-        </DialogTrigger>
-      </Tooltip>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+    <Dialog open={open} onOpenChange={(next) => !next && close()}>
+      <DialogContent
+        className="max-h-[90dvh] max-w-xl overflow-y-auto"
+        data-testid="settings-dialog"
+      >
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>Your name, room options and display preferences.</DialogDescription>
+          <DialogDescription>Make the room work the way you like.</DialogDescription>
         </DialogHeader>
-        <NameForm />
-        <Separator />
-        <RoomSettingsSection />
-        <Separator />
-        <StreamingSection />
-        <Separator />
-        <PreferencesSection />
+        <Tabs value={activeTab} onValueChange={(v) => setTab(v as SettingsTab)} className="gap-5">
+          <TabsList className="w-full">
+            <TabsTrigger value="you" data-testid="settings-tab-you">
+              You
+            </TabsTrigger>
+            {isOwner && (
+              <TabsTrigger value="room" data-testid="settings-tab-room">
+                Room
+              </TabsTrigger>
+            )}
+            <TabsTrigger value="advanced" data-testid="settings-tab-advanced">
+              Advanced
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="you" className="flex flex-col gap-5">
+            <NameForm />
+            <ThemeRow />
+          </TabsContent>
+          {isOwner && (
+            <TabsContent value="room">
+              <RoomSettingsSection />
+            </TabsContent>
+          )}
+          <TabsContent value="advanced" className="flex flex-col gap-6">
+            <StreamingSection />
+            <DiagnosticsRow />
+          </TabsContent>
+        </Tabs>
       </DialogContent>
     </Dialog>
   );
@@ -121,13 +140,31 @@ function NameForm() {
           Save
         </Button>
       </div>
+      <p className="text-xs text-muted-foreground">This is how everyone in the room sees you.</p>
     </form>
+  );
+}
+
+function ThemeRow() {
+  const { theme, setTheme } = useTheme();
+  return (
+    <Row id="pref-theme" label="Theme">
+      <Select value={theme ?? "dark"} onValueChange={setTheme}>
+        <SelectTrigger id="pref-theme" className="w-32" data-testid="pref-theme">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="dark">Dark</SelectItem>
+          <SelectItem value="light">Light</SelectItem>
+          <SelectItem value="system">Match my device</SelectItem>
+        </SelectContent>
+      </Select>
+    </Row>
   );
 }
 
 function RoomSettingsSection() {
   const client = useRoomClient();
-  const isOwner = useIsOwner();
   const room = useRoomStore((s) => s.room);
   const participantCount = useParticipantStore((s) => s.participants.length);
   if (!room) return null;
@@ -145,20 +182,27 @@ function RoomSettingsSection() {
   const sizes = Array.from({ length: room.participantLimit - 1 }, (_, i) => i + 2);
 
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="room-settings-heading">
-      <div className="flex flex-col gap-0.5">
-        <h3 id="room-settings-heading" className="text-sm font-semibold">
-          Room
-        </h3>
-        {!isOwner && (
-          <p className="text-xs text-muted-foreground">Only the room owner can change these.</p>
-        )}
-      </div>
-      <Row id="setting-max" label="Maximum people">
+    <section className="flex flex-col gap-5" aria-label="Room settings">
+      <Row
+        id="setting-lock"
+        label="Lock the room"
+        hint="Nobody new can join. Anyone already here can still come back."
+      >
+        <Switch
+          id="setting-lock"
+          checked={settings.locked}
+          onCheckedChange={(locked) => void run(() => roomActions.setLocked(client, locked))}
+          data-testid="setting-lock"
+        />
+      </Row>
+      <Row
+        id="setting-max"
+        label="Room size"
+        hint="The most people who can be in the room at once."
+      >
         <Select
           value={String(settings.maxParticipants)}
           onValueChange={(v) => void update({ maxParticipants: Number(v) })}
-          disabled={!isOwner}
         >
           <SelectTrigger id="setting-max" className="w-24" data-testid="setting-max">
             <SelectValue />
@@ -173,54 +217,43 @@ function RoomSettingsSection() {
         </Select>
       </Row>
       <Row
-        id="setting-lock"
-        label="Lock room"
-        hint="New people can’t join. People already here can rejoin."
-      >
-        <Switch
-          id="setting-lock"
-          checked={settings.locked}
-          disabled={!isOwner}
-          onCheckedChange={(locked) => void run(() => roomActions.setLocked(client, locked))}
-          data-testid="setting-lock"
-        />
-      </Row>
-      <Row
         id="setting-host-only"
-        label="Only the owner controls playback"
-        hint="Also limits who can switch modes."
+        label="Only I control what’s playing"
+        hint="Others can still watch and talk, but only you can play, pause or switch."
       >
         <Switch
           id="setting-host-only"
           checked={settings.hostOnlyControls}
-          disabled={!isOwner}
           onCheckedChange={(v) => void update({ hostOnlyControls: v })}
         />
       </Row>
-      <Row
-        id="setting-buffering"
-        label="Wait for buffering"
-        hint="Netflix: pause everyone while someone buffers."
-      >
-        <Switch
+      <div className="flex flex-col gap-4 rounded-xl border bg-muted/40 p-4">
+        <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+          Netflix Party
+        </p>
+        <Row
           id="setting-buffering"
-          checked={settings.syncBuffering}
-          disabled={!isOwner}
-          onCheckedChange={(v) => void update({ syncBuffering: v })}
-        />
-      </Row>
-      <Row
-        id="setting-autosync"
-        label="Automatic drift correction"
-        hint="Netflix: keep everyone within a fraction of a second."
-      >
-        <Switch
+          label="Wait for everyone"
+          hint="Pause the room while someone’s video is still loading."
+        >
+          <Switch
+            id="setting-buffering"
+            checked={settings.syncBuffering}
+            onCheckedChange={(v) => void update({ syncBuffering: v })}
+          />
+        </Row>
+        <Row
           id="setting-autosync"
-          checked={settings.autoSync}
-          disabled={!isOwner}
-          onCheckedChange={(v) => void update({ autoSync: v })}
-        />
-      </Row>
+          label="Keep everyone in step"
+          hint="Quietly nudge anyone who drifts ahead or behind."
+        >
+          <Switch
+            id="setting-autosync"
+            checked={settings.autoSync}
+            onCheckedChange={(v) => void update({ autoSync: v })}
+          />
+        </Row>
+      </div>
     </section>
   );
 }
@@ -232,13 +265,13 @@ function StreamingSection() {
     <section className="flex flex-col gap-3" aria-labelledby="streaming-heading">
       <div className="flex flex-col gap-0.5">
         <h3 id="streaming-heading" className="text-sm font-semibold">
-          Screen sharing defaults
+          Screen sharing quality
         </h3>
         <p className="text-xs text-muted-foreground">
-          Used when you share. Changes apply immediately while you’re sharing.
+          Used whenever you share. Changes apply straight away if you’re sharing now.
         </p>
       </div>
-      <QualityPicker
+      <QualityChoice
         value={quality}
         viewers={viewers}
         onChange={(q) =>
@@ -249,39 +282,21 @@ function StreamingSection() {
   );
 }
 
-function PreferencesSection() {
+function DiagnosticsRow() {
   const showDiagnostics = usePreferencesStore((s) => s.showDiagnostics);
   const update = usePreferencesStore((s) => s.update);
-  const { theme, setTheme } = useTheme();
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="prefs-heading">
-      <h3 id="prefs-heading" className="text-sm font-semibold">
-        Preferences
-      </h3>
-      <Row id="pref-theme" label="Theme">
-        <Select value={theme ?? "dark"} onValueChange={setTheme}>
-          <SelectTrigger id="pref-theme" className="w-28" data-testid="pref-theme">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="dark">Dark</SelectItem>
-            <SelectItem value="light">Light</SelectItem>
-            <SelectItem value="system">System</SelectItem>
-          </SelectContent>
-        </Select>
-      </Row>
-      <Row
+    <Row
+      id="pref-diagnostics"
+      label="Show connection details"
+      hint="Technical numbers in the people panel, handy when something isn’t working."
+    >
+      <Switch
         id="pref-diagnostics"
-        label="Show diagnostics"
-        hint="Connection and sync details in the side panel."
-      >
-        <Switch
-          id="pref-diagnostics"
-          checked={showDiagnostics}
-          onCheckedChange={(v) => update({ showDiagnostics: v })}
-          data-testid="pref-diagnostics"
-        />
-      </Row>
-    </section>
+        checked={showDiagnostics}
+        onCheckedChange={(v) => update({ showDiagnostics: v })}
+        data-testid="pref-diagnostics"
+      />
+    </Row>
   );
 }

@@ -5,9 +5,11 @@ import { toast } from "sonner";
 import { useRoomClient } from "@/hooks/use-room";
 import { useCallStore } from "@/stores/call-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
-import { joinCallWithFeedback } from "./call-button";
 
-/** Toasts for participant activity. */
+/**
+ * Toasts only for what someone may want to act on: a call starting, an invitation to present.
+ * Arrivals and departures are the presence ticker's (presence-ticker.tsx).
+ */
 export function useRoomNotifications(): void {
   const client = useRoomClient();
   useEffect(() => {
@@ -21,35 +23,23 @@ export function useRoomNotifications(): void {
         const started = callMembers === 0 && first && first.participantId !== client.participantId;
         callMembers = call.members.length;
         if (callMembers === 0) toast.dismiss("call-started");
-        if (!started || useCallStore.getState().joined || useCallStore.getState().joining) return;
+        const { joined, joining } = useCallStore.getState();
+        if (!started || joined || joining) return;
         toast(`${nameOf(first.participantId)} started a call`, {
           id: "call-started",
-          action: { label: "Join", onClick: () => void joinCallWithFeedback(client) },
+          description: "Hop in to talk while you watch.",
+          action: {
+            label: "Join",
+            onClick: () => useCallStore.getState().set({ lobbyOpen: true }),
+          },
         });
       }),
-      client.onServer("participant:joined", ({ participant }) =>
-        toast(`${participant.displayName} joined`),
-      ),
-      client.onServer("participant:left", ({ displayName, reason }) =>
-        toast(
-          reason === "removed"
-            ? `${displayName} was removed`
-            : reason === "timeout"
-              ? `${displayName} lost connection`
-              : `${displayName} left`,
-        ),
-      ),
       client.onServer("screen:presenter:change", ({ toParticipantId }) => {
         if (toParticipantId === client.participantId)
-          toast.info("You were invited to present. Start sharing when you’re ready.");
+          toast.info("You’re invited to share your screen", {
+            description: "Pick what to share whenever you’re ready.",
+          });
       }),
-      client.onServer("netflix:buffering:start", ({ participantId }) => {
-        if (participantId !== client.participantId)
-          toast(`${nameOf(participantId)} is buffering…`, { id: `buffer-${participantId}` });
-      }),
-      client.onServer("netflix:buffering:end", ({ participantId }) =>
-        toast.dismiss(`buffer-${participantId}`),
-      ),
     ];
     return () => offs.forEach((off) => off());
   }, [client]);

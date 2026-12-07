@@ -191,9 +191,9 @@ Setup instructions are in [DEPLOYMENT.md](DEPLOYMENT.md#5-turn-coturn).
 Where it appears:
 
 - **Header indicator:** a simplified level (_Excellent_, _Good_, _Fair_, _Poor_, _Reconnecting_, _Disconnected_) from RTT, packet loss and the frame rate relative to the target.
-- **Viewer overlay:** the _Stats_ button shows the full numbers.
+- **Viewer overlay:** the _Connection details_ button shows the full numbers.
 - **Presenter:** each viewer's state and outbound numbers.
-- **Diagnostics:** turning on _Show diagnostics_ in Settings → Preferences adds a panel to the sidebar. Its contents can be copied for bug reports.
+- **Diagnostics:** turning on _Show connection details_ in Settings → Advanced adds a panel to the sidebar, and drift, resolution and bitrate to the people list and the presenter's viewer list. The panel's contents can be copied for bug reports.
 
 ## Playback on the viewer
 

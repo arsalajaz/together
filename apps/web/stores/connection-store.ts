@@ -1,3 +1,4 @@
+import type { RoomPreview } from "@together/shared";
 import type { ConnectionStatus } from "@together/socket-client";
 import { create } from "zustand";
 
@@ -9,6 +10,8 @@ interface ConnectionState {
   roomId: string | null;
   participantId: string | null;
   error: { code: string | null; message: string } | null;
+  /** The room as seen from its invitation page, before joining (null if unknown). */
+  preview: RoomPreview | null;
   clockRttMs: number | null;
   clockOffsetMs: number;
   set: (patch: Partial<Omit<ConnectionState, "set" | "reset">>) => void;
@@ -21,6 +24,7 @@ const initial = {
   roomId: null,
   participantId: null,
   error: null,
+  preview: null,
   clockRttMs: null,
   clockOffsetMs: 0,
 };

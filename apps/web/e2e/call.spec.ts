@@ -1,5 +1,5 @@
-import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { createRoom, joinRoom, newParticipantPage } from "./helpers";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
+import { createRoom, joinCallFromLobby, joinRoom, newParticipantPage, test } from "./helpers";
 
 // Chromium runs with fake capture devices (playwright.config.ts): the camera is a synthetic
 // test pattern, the microphone a beep, and permission prompts are accepted automatically.
@@ -9,7 +9,7 @@ function tile(page: Page, name: string) {
 }
 
 async function joinCall(page: Page) {
-  await page.getByTestId("join-call").click();
+  await joinCallFromLobby(page);
   await expect(page.getByTestId("call-stage")).toBeVisible();
   await expect(page.getByTestId("call-mic")).toHaveAttribute("data-on", "true");
   await expect(page.getByTestId("call-camera")).toHaveAttribute("data-on", "true");
@@ -137,6 +137,38 @@ async function voiceLevels(page: Page, ms = 3_000): Promise<{ floor: number; pea
 }
 
 test.describe("calls", () => {
+  test("the lobby previews first, with the camera off until turned on", async ({ page }) => {
+    await createRoom(page, "Alice");
+    await page.getByTestId("join-call").click();
+    const lobby = page.getByTestId("call-lobby");
+    await expect(lobby).toContainText("Start a call");
+    await expect(page.getByTestId("call-lobby-mic")).toHaveAttribute("data-on", "true");
+    await expect(page.getByTestId("call-lobby-camera")).toHaveAttribute("data-on", "false");
+    await expect(page.getByTestId("call-lobby-meter")).toBeVisible();
+    await expect(page.getByTestId("call-lobby-video")).toHaveCount(0);
+
+    // The preview shows the camera once it's on, and "Not now" lets it go.
+    await page.getByTestId("call-lobby-camera").click();
+    await expect
+      .poll(() =>
+        page.getByTestId("call-lobby-video").evaluate((v: HTMLVideoElement) => v.videoWidth),
+      )
+      .toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Not now" }).click();
+    await expect(lobby).toHaveCount(0);
+    await expect(page.getByTestId("call-stage")).toHaveCount(0);
+
+    // Joining without the camera: the tile shows the avatar.
+    await page.getByTestId("join-call").click();
+    await expect(page.getByTestId("call-lobby-camera")).toHaveAttribute("data-on", "true");
+    await page.getByTestId("call-lobby-camera").click();
+    await page.getByTestId("call-lobby-join").click();
+    await expect(page.getByTestId("call-stage")).toBeVisible();
+    await expect(page.getByTestId("call-camera")).toHaveAttribute("data-on", "false");
+    await expect(page.getByTestId("call-mic")).toHaveAttribute("data-on", "true");
+    await expect(tile(page, "Alice")).toHaveAttribute("data-video", "false");
+  });
+
   test("two people see and hear each other", async ({ page, browser }) => {
     const roomId = await createRoom(page, "Alice");
     const bob = await newParticipantPage(browser);
@@ -445,6 +477,7 @@ test.describe("call layouts", () => {
     await page.getByTestId("stream-settings").click();
     await expect(page.getByTestId("stream-settings-dialog")).toBeVisible();
     expect(await insideStage("stream-settings-dialog")).toBe(true);
+    await page.getByTestId("quality-advanced").click();
     await page.getByTestId("quality-preset").click();
     const option = page.getByRole("option", { name: "720p · 30 FPS" });
     await expect(option).toBeVisible();

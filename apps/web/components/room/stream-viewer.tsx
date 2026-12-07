@@ -188,20 +188,22 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
       {connecting && (
         <Overlay testId="viewer-connecting">
           <LoaderCircleIcon className="size-6 animate-spin" />
-          <span>Connecting to {presenterName}’s stream…</span>
+          <span>Getting {presenterName}’s screen…</span>
         </Overlay>
       )}
       {state === "reconnecting" && (
         <Overlay testId="viewer-reconnecting" translucent>
           <LoaderCircleIcon className="size-6 animate-spin" />
-          <span>Connection interrupted. Reconnecting…</span>
+          <span>The connection dropped for a moment. Reconnecting…</span>
         </Overlay>
       )}
       {state === "failed" && (
         <Overlay testId="viewer-failed">
-          <span className="font-medium">Couldn’t connect to the stream</span>
+          <span className="font-display text-lg font-semibold">
+            Couldn’t show {presenterName}’s screen
+          </span>
           <span className="max-w-sm text-sm text-white/70">
-            A firewall or network may be blocking the connection. Trying again often helps.
+            Something on the network is getting in the way. Trying again usually fixes it.
           </span>
           <Button variant="secondary" onClick={() => retryViewer()} data-testid="viewer-retry">
             <RotateCwIcon /> Try again
@@ -265,11 +267,11 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
           data-testid="volume-slider"
         />
         <div className="flex-1" />
-        <Tooltip content="Statistics">
+        <Tooltip content="Connection details">
           <Button
             variant="overlay"
             size="icon-sm"
-            aria-label="Toggle statistics"
+            aria-label="Toggle connection details"
             aria-pressed={showStats}
             onClick={() => setShowStats((v) => !v)}
             data-testid="stats-toggle"

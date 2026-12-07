@@ -53,7 +53,7 @@ Workspace packages are consumed as TypeScript source. Next.js uses `transpilePac
   1. this tab's token (`sessionStorage`, replacing any old connection of that tab);
   2. the browser's token (`localStorage`, _exclusive_: it fails if another tab is already this participant, and the new tab then joins as someone new);
   3. a token held by the extension.
-     Only if all of these fail does it ask for a name.
+     Only if all of these fail does it ask for a name. Before asking, it calls `room:preview` for the invitation page: the host's name, how many people are there, the mode, and whether the room is locked, full, sharing or in a call. A closed, locked or full room is reported straight away instead of after typing a name. The preview changes nothing on the server and uses the per-IP join rate limit.
 - **Disconnects** are temporary. A disconnected participant keeps their place for `PARTICIPANT_RECONNECT_GRACE_SECONDS` (default 300 s), but only while someone else is still connected. Their call seat is kept for `CALL_RECONNECT_GRACE_SECONDS` (default 20 s). An empty room is deleted after `ROOM_EXPIRATION_MINUTES` (default 30).
 - **Ownership:** the creator owns the room. The owner can transfer ownership; it passes automatically to the longest-present participant when the owner leaves for good. Only the owner changes room settings, locks the room or removes people. With _host-only controls_ on, only the owner controls playback and the viewing mode.
 
@@ -65,7 +65,7 @@ Storage sits behind the `RoomRepository` interface. The current implementation i
 
 Every client-to-server event carries a payload validated by Zod and returns an acknowledgement `{ ok: true, data } | { ok: false, error: { code, message } }`. The full list is in `packages/shared/src/events.ts`:
 
-- `room:create/join/resume/leave`, `room:mode:change`, `room:settings:update`, `room:owner:transfer`, `room:lock`, `session:refresh`, `clock:ping`
+- `room:create/join/resume/leave/preview`, `room:mode:change`, `room:settings:update`, `room:owner:transfer`, `room:lock`, `session:refresh`, `clock:ping`
 - `participant:update/remove`
 - `netflix:media:change/play/pause/seek/rate:change/buffering:start/buffering:end/ready/sync:request`
 - `screen:start/stop/presenter:change/quality:update`

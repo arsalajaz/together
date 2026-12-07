@@ -1,119 +1,203 @@
 "use client";
 
-import type { ViewingMode } from "@together/shared";
 import { Button } from "@together/ui/components/button";
-import { Tabs, TabsList, TabsTrigger } from "@together/ui/components/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@together/ui/components/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@together/ui/components/dropdown-menu";
 import { Tooltip } from "@together/ui/components/tooltip";
-import { LockIcon, LogOutIcon, MonitorUpIcon, PanelRightIcon, TvIcon } from "lucide-react";
+import {
+  EllipsisIcon,
+  KeyboardIcon,
+  LockIcon,
+  LogOutIcon,
+  MoonIcon,
+  SettingsIcon,
+  SunIcon,
+} from "lucide-react";
+import { useTheme } from "next-themes";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
+import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { AvatarStack } from "@/components/avatar";
 import { Logo } from "@/components/logo";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { useCanControl, useRoomClient } from "@/hooks/use-room";
-import { errorMessage } from "@/lib/errors";
+import { useRoomClient } from "@/hooks/use-room";
+import { peopleCount } from "@/lib/format";
 import { teardownCall } from "@/services/call-service";
-import { leaveRoom, roomActions } from "@/services/room-service";
+import { leaveRoom } from "@/services/room-service";
 import { teardownScreenSharing } from "@/services/screen-share-service";
+import { useCallStore } from "@/stores/call-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
+import { useRoomUiStore } from "@/stores/room-ui-store";
 import { useScreenStore } from "@/stores/screen-store";
 import { JoinCallButton } from "./call-button";
 import { ConnectionIndicator } from "./connection-indicator";
 import { InviteDialog } from "./invite-dialog";
-import { SettingsDialog } from "./settings-dialog";
+import { ModeSwitch } from "./mode-switch";
 
 export function RoomHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
-  const client = useRoomClient();
-  const router = useRouter();
   const room = useRoomStore((s) => s.room);
   const ownerName = useParticipantStore(
     (s) => s.participants.find((p) => p.id === room?.ownerId)?.displayName,
   );
   const participantCount = useParticipantStore((s) => s.participants.length);
-  const canControl = useCanControl();
-  const presenting = useScreenStore((s) => s.presenting);
 
-  async function changeMode(value: string) {
-    const mode = value as ViewingMode;
-    if (!room || mode === room.mode) return;
-    if (presenting && !window.confirm("Switching modes stops your screen share. Continue?")) return;
-    try {
-      await roomActions.changeMode(client, mode);
-    } catch (error) {
-      toast.error(errorMessage(error));
-    }
-  }
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-1.5 border-b bg-background px-3 sm:gap-3 sm:px-4">
+      <div className="max-sm:hidden">
+        <Logo compact />
+      </div>
+      <div className="hidden min-w-0 flex-col sm:flex">
+        <span
+          className="flex items-center gap-1.5 truncate font-display text-base leading-tight font-semibold"
+          data-testid="room-title"
+        >
+          <span className="truncate">{ownerName ? `${ownerName}’s room` : "Watch room"}</span>
+          {room?.settings.locked && (
+            <Tooltip content="Locked: nobody new can join">
+              <LockIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label="Locked" />
+            </Tooltip>
+          )}
+        </span>
+        <span className="text-xs text-muted-foreground">{peopleCount(participantCount)} here</span>
+      </div>
+
+      <ModeSwitch className="sm:mx-auto" />
+
+      <div className="ml-auto flex items-center gap-1 sm:ml-0">
+        <ConnectionIndicator />
+        <PeopleButton onClick={onToggleSidebar} />
+        <JoinCallButton />
+        <InviteDialog />
+        <RoomMenu />
+        <LeaveButton />
+      </div>
+    </header>
+  );
+}
+
+/** Faces of the people here; opens the people panel. */
+function PeopleButton({ onClick }: { onClick: () => void }) {
+  const names = useParticipantStore(useShallow((s) => s.participants.map((p) => p.displayName)));
+  return (
+    <Tooltip content="People in the room">
+      <Button
+        variant="ghost"
+        size="sm"
+        className="px-1"
+        aria-label={`People in the room: ${names.length}`}
+        data-testid="sidebar-toggle"
+        onClick={onClick}
+      >
+        <AvatarStack names={names} max={2} />
+      </Button>
+    </Tooltip>
+  );
+}
+
+function RoomMenu() {
+  const { resolvedTheme, setTheme } = useTheme();
+  const open = useRoomUiStore((s) => s.open);
+  const dark = resolvedTheme !== "light";
+  return (
+    // Not modal: the dialogs it opens take over focus and pointer handling.
+    <DropdownMenu modal={false}>
+      <Tooltip content="More">
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="More options" data-testid="room-menu">
+            <EllipsisIcon />
+          </Button>
+        </DropdownMenuTrigger>
+      </Tooltip>
+      <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuItem onSelect={() => open("settings")} data-testid="settings-button">
+          <SettingsIcon /> Settings
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => setTheme(dark ? "light" : "dark")}
+          data-testid="room-theme-toggle"
+        >
+          {dark ? <SunIcon /> : <MoonIcon />} {dark ? "Light theme" : "Dark theme"}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => open("shortcuts")} data-testid="shortcuts-button">
+          <KeyboardIcon /> Keyboard shortcuts
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Leaves straight away, or asks first when that would end a share or a call. */
+function LeaveButton() {
+  const client = useRoomClient();
+  const router = useRouter();
+  const presenting = useScreenStore((s) => s.presenting);
+  const inCall = useCallStore((s) => s.joined);
+  const [confirming, setConfirming] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   async function leave() {
+    setLeaving(true);
     await Promise.all([teardownScreenSharing(), teardownCall()]);
     await leaveRoom(client).catch(() => undefined);
     router.push("/");
   }
 
+  const consequence =
+    presenting && inCall
+      ? "You’ll stop sharing your screen and leave the call."
+      : presenting
+        ? "You’ll stop sharing your screen."
+        : "You’ll leave the call.";
+
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 sm:gap-3 sm:px-4">
-      <Logo compact />
-      <div className="hidden min-w-0 flex-col sm:flex">
-        <span
-          className="flex items-center gap-1.5 truncate text-sm font-medium"
-          data-testid="room-title"
+    <>
+      <Tooltip content="Leave the room">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="max-lg:w-8 max-lg:px-0"
+          aria-label="Leave room"
+          data-testid="leave-room"
+          disabled={leaving}
+          onClick={() => (presenting || inCall ? setConfirming(true) : void leave())}
         >
-          {ownerName ? `${ownerName}’s room` : "Watch room"}
-          {room?.settings.locked && (
-            <LockIcon className="size-3.5 text-muted-foreground" aria-label="Locked" />
-          )}
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {participantCount} of {room?.settings.maxParticipants ?? "—"} people
-        </span>
-      </div>
-
-      <Tabs
-        value={room?.mode ?? "screen"}
-        onValueChange={(v) => void changeMode(v)}
-        className="mx-auto"
-      >
-        <TabsList aria-label="Viewing mode">
-          <TabsTrigger value="screen" disabled={!canControl} data-testid="mode-screen">
-            <MonitorUpIcon /> <span className="hidden md:inline">Screen</span>
-          </TabsTrigger>
-          <TabsTrigger value="netflix" disabled={!canControl} data-testid="mode-netflix">
-            <TvIcon /> <span className="hidden md:inline">Netflix</span>
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      <div className="flex items-center gap-1">
-        <JoinCallButton />
-        <ConnectionIndicator />
-        <InviteDialog />
-        {/* Phones: the theme is in Settings, leaving room for the call button. */}
-        <div className="hidden sm:flex">
-          <ThemeToggle />
-        </div>
-        <SettingsDialog />
-        <Tooltip content="People">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Toggle people panel"
-            data-testid="sidebar-toggle"
-            onClick={onToggleSidebar}
-          >
-            <PanelRightIcon />
-          </Button>
-        </Tooltip>
-        <Tooltip content="Leave room">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Leave room"
-            data-testid="leave-room"
-            onClick={() => void leave()}
-          >
-            <LogOutIcon />
-          </Button>
-        </Tooltip>
-      </div>
-    </header>
+          <LogOutIcon /> <span className="max-lg:hidden">Leave</span>
+        </Button>
+      </Tooltip>
+      <Dialog open={confirming} onOpenChange={setConfirming}>
+        <DialogContent showClose={false} className="max-w-sm" data-testid="leave-dialog">
+          <DialogHeader>
+            <DialogTitle>Leave the room?</DialogTitle>
+            <DialogDescription>
+              {consequence} You can come back any time with the same link.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirming(false)}>
+              Stay
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={leaving}
+              onClick={() => void leave()}
+              data-testid="leave-confirm"
+            >
+              Leave room
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

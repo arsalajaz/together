@@ -58,16 +58,7 @@ export function RoomScreen({ roomId }: { roomId: string }) {
     };
   }, [client]);
 
-  if (!client || phase === "idle" || phase === "resolving") {
-    return (
-      <div
-        className="flex min-h-dvh items-center justify-center gap-2 text-sm text-muted-foreground"
-        data-testid="room-loading"
-      >
-        <LoaderCircleIcon className="size-4 animate-spin" /> Connecting to the room…
-      </div>
-    );
-  }
+  if (!client || phase === "idle" || phase === "resolving") return <RoomSkeleton />;
 
   return (
     <RoomClientContext.Provider value={client}>
@@ -85,4 +76,25 @@ export function RoomScreen({ roomId }: { roomId: string }) {
 function JoinedRoom() {
   useRoomNotifications();
   return <RoomLayout />;
+}
+
+/** The room's outline while connecting, so the page doesn't jump when it arrives. */
+function RoomSkeleton() {
+  return (
+    <div className="flex h-dvh flex-col" data-testid="room-loading" aria-busy="true">
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+        <span className="size-7 animate-pulse rounded-lg bg-muted" />
+        <span className="h-4 w-32 animate-pulse rounded-full bg-muted" />
+        <span className="ml-auto h-8 w-24 animate-pulse rounded-lg bg-muted" />
+      </div>
+      <div className="flex flex-1 items-center justify-center bg-glow p-6">
+        <p
+          className="flex items-center gap-2 text-sm text-muted-foreground duration-500 animate-in fade-in"
+          role="status"
+        >
+          <LoaderCircleIcon className="size-4 animate-spin" /> Getting your room ready…
+        </p>
+      </div>
+    </div>
+  );
 }

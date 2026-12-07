@@ -41,18 +41,29 @@ export interface JoinCallResult {
 /**
  * Joins the room's call with the microphone and camera the user last chose. A device that
  * cannot be used does not prevent joining: the result says what went wrong.
+ *
+ * `preview`: tracks already captured for the call lobby's preview. The call takes them over
+ * (so the camera doesn't blink off and on), and nothing more is asked for.
  */
-export async function joinCall(client: TogetherClient): Promise<JoinCallResult> {
+export async function joinCall(
+  client: TogetherClient,
+  preview?: MediaStream,
+): Promise<JoinCallResult> {
   const none: JoinCallResult = { microphoneError: null, cameraError: null };
-  if (session || useCallStore.getState().joining) return none;
+  if (session || useCallStore.getState().joining) {
+    preview?.getTracks().forEach((track) => track.stop());
+    return none;
+  }
   const prefs = usePreferencesStore.getState();
   useCallStore.getState().set({ joining: true });
-  const capture = await captureCallMedia({
-    audio: prefs.callMicrophone,
-    video: prefs.callCamera,
-    audioDeviceId: prefs.microphoneId,
-    videoDeviceId: prefs.cameraId,
-  });
+  const capture = preview
+    ? { stream: preview, audioError: null, videoError: null }
+    : await captureCallMedia({
+        audio: prefs.callMicrophone,
+        video: prefs.callCamera,
+        audioDeviceId: prefs.microphoneId,
+        videoDeviceId: prefs.cameraId,
+      });
 
   const call = new CallSession({
     client,

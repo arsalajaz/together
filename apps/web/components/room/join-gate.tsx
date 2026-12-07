@@ -1,23 +1,42 @@
 "use client";
 
+import type { RoomPreview } from "@together/shared";
 import { Button } from "@together/ui/components/button";
 import { Input } from "@together/ui/components/input";
 import { Label } from "@together/ui/components/label";
-import { LoaderCircleIcon } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { isDisplayCaptureSupported } from "@together/webrtc";
+import { ArrowRightIcon, LoaderCircleIcon, SmartphoneIcon } from "lucide-react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { Avatar } from "@/components/avatar";
 import { Logo } from "@/components/logo";
 import { useRoomClient } from "@/hooks/use-room";
+import { peopleCount } from "@/lib/format";
 import { joinRoom } from "@/services/room-service";
 import { useConnectionStore } from "@/stores/connection-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
+
+const noopSubscribe = () => () => undefined;
+
+/** "2 people here · watching a shared screen · 1 in the call" */
+function activity(preview: RoomPreview): string {
+  const parts = [`${peopleCount(preview.participantCount)} here`];
+  if (preview.sharing) parts.push("watching a shared screen");
+  else if (preview.mode === "netflix") parts.push("Netflix Party");
+  if (preview.inCall > 0) parts.push(`${preview.inCall} in the call`);
+  return parts.join(" · ");
+}
 
 export function JoinGate({ roomId }: { roomId: string }) {
   const client = useRoomClient();
   const savedName = usePreferencesStore((s) => s.displayName);
   const phase = useConnectionStore((s) => s.phase);
   const error = useConnectionStore((s) => s.error);
+  const preview = useConnectionStore((s) => (s.roomId === roomId ? s.preview : null));
   const [name, setName] = useState<string | null>(null);
   const value = name ?? savedName;
+  // Screen capture support is only known in the browser.
+  const canShare = useSyncExternalStore(noopSubscribe, isDisplayCaptureSupported, () => true);
+  const host = preview?.hostName;
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -25,39 +44,62 @@ export function JoinGate({ roomId }: { roomId: string }) {
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center p-5">
+    <main className="flex min-h-dvh items-center justify-center bg-glow p-5">
       <form
         onSubmit={onSubmit}
-        className="flex w-full max-w-sm flex-col gap-5 rounded-xl border bg-card p-6"
+        className="flex w-full max-w-md flex-col gap-6 rounded-3xl border bg-card/90 p-6 shadow-2xl shadow-black/10 backdrop-blur duration-300 animate-in fade-in zoom-in-95 sm:p-8"
         data-testid="join-gate"
       >
         <Logo />
-        <div className="flex flex-col gap-1">
-          <h1 className="text-lg font-semibold">You’re invited to watch together</h1>
-          <p className="text-sm text-muted-foreground">Choose the name others will see.</p>
+        <div className="flex flex-col gap-3">
+          {host && <Avatar name={host} className="size-12 text-base" />}
+          <h1 className="font-display text-3xl leading-tight font-semibold text-balance">
+            {host ? `${host} invited you to watch together` : "You’re invited to watch together"}
+          </h1>
+          <p className="text-muted-foreground" data-testid="join-activity">
+            {preview ? activity(preview) : "Pull up a seat. The others will see you join."}
+          </p>
         </div>
         <div className="flex flex-col gap-2">
-          <Label htmlFor="join-name">Display name</Label>
+          <Label htmlFor="join-name">Your name</Label>
           <Input
             id="join-name"
             data-testid="join-name-input"
+            className="h-11 text-base md:text-base"
+            placeholder="What should everyone call you?"
             autoFocus
             autoComplete="nickname"
             maxLength={32}
             value={value}
             onChange={(e) => setName(e.target.value)}
             aria-invalid={!!error}
+            aria-describedby={error ? "join-error" : undefined}
           />
-          {error && <p className="text-sm text-destructive">{error.message}</p>}
+          {error && (
+            <p id="join-error" role="alert" className="text-sm text-destructive">
+              {error.message}
+            </p>
+          )}
         </div>
         <Button
           type="submit"
+          size="lg"
           data-testid="join-submit"
           disabled={phase === "joining" || !value.trim()}
         >
-          {phase === "joining" && <LoaderCircleIcon className="animate-spin" />}
-          Join room
+          {phase === "joining" ? <LoaderCircleIcon className="animate-spin" /> : null}
+          {host ? `Join ${host}` : "Join the room"}
+          {phase !== "joining" && <ArrowRightIcon />}
         </Button>
+        <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+          {!canShare && (
+            <p className="flex gap-2" data-testid="join-mobile-note">
+              <SmartphoneIcon className="size-4 shrink-0" aria-hidden="true" />
+              On this device you can watch and talk. Sharing your screen needs a computer.
+            </p>
+          )}
+          <p>No account needed, and nothing is recorded.</p>
+        </div>
       </form>
     </main>
   );

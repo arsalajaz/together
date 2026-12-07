@@ -37,7 +37,7 @@ export async function enterRoom(client: TogetherClient, roomId: string): Promise
     joined(client, roomId);
     return;
   }
-  store.set({ phase: "resolving", roomId, error: null });
+  store.set({ phase: "resolving", roomId, error: null, preview: null });
   roomSessions.prune();
 
   const attempts: Array<{
@@ -76,6 +76,16 @@ export async function enterRoom(client: TogetherClient, roomId: string): Promise
       fail(error);
       return;
     }
+  }
+  // A newcomer: say whose room this is, and turn away early if they can't get in.
+  try {
+    const preview = await client.previewRoom(roomId);
+    useConnectionStore.getState().set({ preview });
+    if (preview.locked) return fail(new AppError("ROOM_LOCKED"));
+    if (preview.full) return fail(new AppError("ROOM_FULL"));
+  } catch (error) {
+    if (error instanceof AppError && error.code === "ROOM_NOT_FOUND") return fail(error);
+    // Otherwise the preview is only a nicety: ask for a name and let joining decide.
   }
   useConnectionStore.getState().set({ phase: "needs-name" });
 }

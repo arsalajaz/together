@@ -12,6 +12,8 @@ import {
 import { Tooltip } from "@together/ui/components/tooltip";
 import { cn } from "@together/ui/lib/utils";
 import {
+  CheckIcon,
+  CopyIcon,
   CrownIcon,
   EllipsisVerticalIcon,
   MicIcon,
@@ -20,11 +22,14 @@ import {
   PuzzleIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Avatar } from "@/components/avatar";
+import { useInviteLink } from "@/hooks/use-invite-link";
 import { useIsOwner, useRoomClient } from "@/hooks/use-room";
 import { errorMessage } from "@/lib/errors";
-import { formatDrift, initials } from "@/lib/format";
+import { formatDrift } from "@/lib/format";
 import { roomActions } from "@/services/room-service";
 import { useConnectionStore } from "@/stores/connection-store";
+import { usePreferencesStore } from "@/stores/preferences-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
 
 export function ParticipantList() {
@@ -34,11 +39,14 @@ export function ParticipantList() {
     <section aria-labelledby="participants-heading" className="flex flex-col gap-3">
       <h2
         id="participants-heading"
-        className="flex items-center justify-between text-sm font-semibold"
+        className="flex items-center justify-between font-display text-lg font-semibold"
       >
-        People
-        <span className="text-xs font-normal text-muted-foreground" data-testid="participant-count">
-          {participants.length}/{max}
+        People here
+        <span
+          className="font-sans text-xs font-normal text-muted-foreground"
+          data-testid="participant-count"
+        >
+          {participants.length} of {max}
         </span>
       </h2>
       <ul className="flex flex-col gap-1" data-testid="participant-list">
@@ -46,7 +54,21 @@ export function ParticipantList() {
           <ParticipantRow key={p.id} participant={p} />
         ))}
       </ul>
+      {participants.length <= 1 && <InviteNudge />}
     </section>
+  );
+}
+
+/** While alone: a friendly nudge with the link one click away. */
+function InviteNudge() {
+  const { copied, copy } = useInviteLink();
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-dashed p-3 text-sm">
+      <p className="text-muted-foreground">It’s just you so far. Send your friends the link.</p>
+      <Button variant="outline" size="sm" onClick={() => void copy()}>
+        {copied ? <CheckIcon /> : <CopyIcon />} {copied ? "Copied!" : "Copy invite link"}
+      </Button>
+    </div>
   );
 }
 
@@ -83,20 +105,14 @@ function ParticipantRow({ participant }: { participant: Participant }) {
 
   return (
     <li
-      className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-accent/50"
+      className="flex items-center gap-3 rounded-xl px-2 py-2 duration-300 animate-in fade-in slide-in-from-right-2 hover:bg-accent/50"
       data-testid="participant"
       data-participant-name={participant.displayName}
       data-status={participant.status}
       data-in-call={!!inCall}
     >
-      <span
-        className={cn(
-          "relative flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold",
-          !connected && "opacity-50",
-        )}
-        aria-hidden="true"
-      >
-        {initials(participant.displayName)}
+      <span className="relative shrink-0" aria-hidden="true">
+        <Avatar name={participant.displayName} className="size-9" dimmed={!connected} />
         <span
           className={cn(
             "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background",
@@ -109,12 +125,12 @@ function ParticipantRow({ participant }: { participant: Participant }) {
           <span className="truncate">{participant.displayName}</span>
           {self && <span className="text-xs font-normal text-muted-foreground">(you)</span>}
           {owner && (
-            <Tooltip content="Room owner">
-              <CrownIcon className="size-3.5 shrink-0 text-warning" aria-label="Room owner" />
+            <Tooltip content="Host">
+              <CrownIcon className="size-3.5 shrink-0 text-warning" aria-label="Host" />
             </Tooltip>
           )}
           {hasExtension && (
-            <Tooltip content="Extension connected">
+            <Tooltip content="Has the Together extension">
               <PuzzleIcon
                 className="size-3.5 shrink-0 text-muted-foreground"
                 aria-label="Extension connected"
@@ -122,7 +138,7 @@ function ParticipantRow({ participant }: { participant: Participant }) {
             </Tooltip>
           )}
           {inCall && (
-            <Tooltip content={inCall.audio ? "In the call" : "In the call, muted"}>
+            <Tooltip content={inCall.audio ? "In the call" : "In the call (muted)"}>
               {inCall.audio ? (
                 <MicIcon className="size-3.5 shrink-0 text-success" aria-label="In the call" />
               ) : (
@@ -138,15 +154,20 @@ function ParticipantRow({ participant }: { participant: Participant }) {
           {!connected ? (
             "Reconnecting…"
           ) : presenting ? (
-            <span className="flex items-center gap-1 text-primary">
-              <MonitorUpIcon className="size-3" /> Presenting
+            <span className="flex items-center gap-1 font-medium text-primary">
+              <MonitorUpIcon className="size-3" />{" "}
+              {self ? "Sharing your screen" : "Sharing their screen"}
             </span>
           ) : invited ? (
-            "Invited to present"
+            self ? (
+              "You’re invited to share"
+            ) : (
+              "Invited to share"
+            )
           ) : room.mode === "netflix" ? (
             <NetflixStatus playback={playback} />
           ) : (
-            "Watching"
+            "Here"
           )}
         </span>
       </div>
@@ -168,11 +189,11 @@ function ParticipantRow({ participant }: { participant: Participant }) {
                 onSelect={() =>
                   void run(
                     () => roomActions.invitePresenter(client, participant.id),
-                    `Invited ${participant.displayName} to present`,
+                    `Asked ${participant.displayName} to share their screen`,
                   )
                 }
               >
-                Invite to present
+                Ask to share their screen
               </DropdownMenuItem>
             )}
             {isOwner && (
@@ -181,11 +202,11 @@ function ParticipantRow({ participant }: { participant: Participant }) {
                   onSelect={() =>
                     void run(
                       () => roomActions.transferOwnership(client, participant.id),
-                      `${participant.displayName} is now the owner`,
+                      `${participant.displayName} is now the host`,
                     )
                   }
                 >
-                  Make owner
+                  Make them the host
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   variant="destructive"
@@ -205,16 +226,24 @@ function ParticipantRow({ participant }: { participant: Participant }) {
   );
 }
 
+/** Drift beyond this reads as "catching up" rather than "in sync". */
+export const IN_SYNC_MS = 1_000;
+
 function NetflixStatus({ playback }: { playback: Participant["playback"] }) {
-  if (!playback.available) return <>Netflix not open</>;
-  if (playback.buffering) return <Badge variant="warning">Buffering</Badge>;
-  if (!playback.ready) return <>Loading…</>;
+  const details = usePreferencesStore((s) => s.showDiagnostics);
+  if (!playback.available) return <>Hasn’t opened Netflix yet</>;
+  if (playback.buffering) return <Badge variant="warning">Loading video…</Badge>;
+  if (!playback.ready) return <>Getting ready…</>;
+  const behind = playback.driftMs !== null && Math.abs(playback.driftMs) > IN_SYNC_MS;
   return (
-    <>
-      Ready{" "}
-      {playback.driftMs !== null && (
-        <span className="tabular-nums">· {formatDrift(playback.driftMs)}</span>
+    <span className={behind ? "text-warning" : "text-success"}>
+      {behind ? "Catching up" : "In sync"}
+      {details && playback.driftMs !== null && (
+        <span className="text-muted-foreground tabular-nums">
+          {" "}
+          · {formatDrift(playback.driftMs)}
+        </span>
       )}
-    </>
+    </span>
   );
 }

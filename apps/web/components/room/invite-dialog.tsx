@@ -10,61 +10,82 @@ import {
   DialogTrigger,
 } from "@together/ui/components/dialog";
 import { Input } from "@together/ui/components/input";
-import { CheckIcon, CopyIcon, UserPlusIcon } from "lucide-react";
-import { useRef, useState } from "react";
-import { useRuntimeConfig } from "@/components/providers";
-import { inviteUrl } from "@/services/room-service";
+import { CheckIcon, CopyIcon, Share2Icon, UserPlusIcon } from "lucide-react";
+import { useRef } from "react";
+import { useInviteLink } from "@/hooks/use-invite-link";
+import { useAlone } from "@/hooks/use-room";
 import { useRoomStore } from "@/stores/room-store";
 
-export function InviteDialog() {
-  const config = useRuntimeConfig();
-  const roomId = useRoomStore((s) => s.room?.id);
-  const locked = useRoomStore((s) => s.room?.settings.locked ?? false);
-  const [copied, setCopied] = useState(false);
+/** The link, a copy button, and the share sheet where there is one. */
+export function InviteLinkField({ testIdPrefix = "invite" }: { testIdPrefix?: string }) {
+  const { url, copied, copy, canShare, share } = useInviteLink();
   const inputRef = useRef<HTMLInputElement>(null);
-  if (!roomId) return null;
-  const url = inviteUrl(config.webUrl, roomId);
+  if (!url) return null;
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2_000);
-    } catch {
-      // Clipboard unavailable (permissions/insecure context): select the text for manual copy.
-      inputRef.current?.select();
-    }
+  async function onCopy() {
+    // Clipboard unavailable: select the text so it can be copied by hand.
+    if (!(await copy())) inputRef.current?.select();
   }
 
   return (
-    <Dialog onOpenChange={() => setCopied(false)}>
+    <div className="flex gap-2">
+      <Input
+        ref={inputRef}
+        readOnly
+        value={url}
+        aria-label="Invitation link"
+        className="h-10"
+        data-testid={`${testIdPrefix}-link`}
+        onFocus={(e) => e.currentTarget.select()}
+      />
+      <Button className="h-10" onClick={() => void onCopy()} data-testid={`copy-${testIdPrefix}`}>
+        {copied ? <CheckIcon /> : <CopyIcon />} {copied ? "Copied!" : "Copy link"}
+      </Button>
+      {canShare && (
+        <Button
+          variant="outline"
+          size="icon"
+          className="size-10"
+          aria-label="Share the link"
+          onClick={() => void share()}
+        >
+          <Share2Icon />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function InviteDialog() {
+  const roomId = useRoomStore((s) => s.room?.id);
+  const locked = useRoomStore((s) => s.room?.settings.locked ?? false);
+  // The headline action while nobody else is here; a quieter one once friends have arrived.
+  const alone = useAlone();
+  if (!roomId) return null;
+
+  return (
+    <Dialog>
       <DialogTrigger asChild>
-        <Button size="sm" data-testid="invite-button">
+        <Button
+          size="sm"
+          variant={alone ? "default" : "outline"}
+          className="max-sm:w-8 max-sm:px-0"
+          data-testid="invite-button"
+        >
           <UserPlusIcon /> <span className="hidden sm:inline">Invite</span>
+          <span className="sr-only sm:hidden">Invite</span>
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Invite people</DialogTitle>
+          <DialogTitle>Invite your friends</DialogTitle>
           <DialogDescription>
             {locked
-              ? "The room is locked. Unlock it in settings so new people can join."
-              : "Anyone with this link can join while the room has space."}
+              ? "The room is locked, so nobody new can come in. Unlock it in Settings first."
+              : "Send them this link. They just open it: no account or download needed."}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex gap-2">
-          <Input
-            ref={inputRef}
-            readOnly
-            value={url}
-            aria-label="Invitation link"
-            data-testid="invite-link"
-            onFocus={(e) => e.currentTarget.select()}
-          />
-          <Button onClick={() => void copy()} data-testid="copy-invite">
-            {copied ? <CheckIcon /> : <CopyIcon />} {copied ? "Copied" : "Copy"}
-          </Button>
-        </div>
+        <InviteLinkField />
       </DialogContent>
     </Dialog>
   );

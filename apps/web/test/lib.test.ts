@@ -1,8 +1,17 @@
-import { AppError } from "@together/shared";
+import { AppError, DEFAULT_QUALITY_SETTINGS } from "@together/shared";
 import { describe, expect, it } from "vitest";
 import { readRuntimeConfig } from "@/lib/config";
 import { errorMessage } from "@/lib/errors";
-import { formatBitrate, formatDrift, formatTimecode, initials, parseRoomInput } from "@/lib/format";
+import {
+  avatarHue,
+  formatBitrate,
+  formatDrift,
+  formatTimecode,
+  initials,
+  parseRoomInput,
+  peopleCount,
+} from "@/lib/format";
+import { QUALITY_CHOICES, matchQualityChoice } from "@/lib/quality-choices";
 import { createSilentWav } from "@/lib/wav";
 
 const ROOM_ID = "AbCdEfGhIjKlMnOpQrSt_-";
@@ -88,10 +97,33 @@ describe("createSilentWav", () => {
 
 describe("errorMessage", () => {
   it("explains capture failures and passes server errors through", () => {
-    expect(errorMessage(new DOMException("x", "NotAllowedError"))).toMatch(/denied|closed/);
+    expect(errorMessage(new DOMException("x", "NotAllowedError"))).toMatch(/didn’t allow/);
     expect(errorMessage(new AppError("ROOM_FULL", "This room is full."))).toBe(
       "This room is full.",
     );
-    expect(errorMessage("weird")).toBe("Something went wrong.");
+    expect(errorMessage("weird")).toBe("Something went wrong. Try again in a moment.");
+  });
+});
+
+describe("avatars and counts", () => {
+  it("gives a name the same hue every time, ignoring case and spacing", () => {
+    expect(avatarHue("Sam")).toBe(avatarHue(" sam "));
+    const hues = new Set(["Alice", "Bob", "Carol", "Dan", "Erin", "Frank"].map(avatarHue));
+    expect(hues.size).toBeGreaterThan(2);
+  });
+
+  it("says person or people", () => {
+    expect(peopleCount(1)).toBe("1 person");
+    expect(peopleCount(3)).toBe("3 people");
+  });
+});
+
+describe("quality choices", () => {
+  it("recognises each simple choice and treats anything else as custom", () => {
+    for (const choice of QUALITY_CHOICES)
+      expect(matchQualityChoice(choice.settings)).toBe(choice.id);
+    expect(matchQualityChoice(DEFAULT_QUALITY_SETTINGS)).toBe("sharp");
+    expect(matchQualityChoice({ ...DEFAULT_QUALITY_SETTINGS, codec: "vp9" })).toBeNull();
+    expect(matchQualityChoice({ ...DEFAULT_QUALITY_SETTINGS, presetId: "2160p60" })).toBeNull();
   });
 });

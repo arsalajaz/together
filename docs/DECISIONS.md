@@ -327,3 +327,18 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 - It does not remove other voices or the show playing from your speakers.
 
 **Alternatives rejected:** DeepFilterNet or GTCRN (better on some noise, heavier and newer in the browser); Krisp (commercial SDK); turning the browser's suppression off while RNNoise runs (needs a new capture per toggle; can be revisited after listening tests).
+
+### D31. A warm, plain-language interface that asks before it surprises
+
+**Decision:**
+
+- A cosy "movie night" look: warm light and dark themes, a serif display face (Fraunces) with a rounded sans (Figtree), self-hosted through `next/font`. The extension's popup picks up the same colours through `@together/ui`.
+- Plain words instead of technical ones in the main flow (bitrate, codecs, drift and connection statistics move behind _Settings → Advanced → Show connection details_). Screen-sharing quality is three choices (_Data saver_, _Sharp_, _Best_) with the detailed controls one click away.
+- The invitation page shows who invited you and what the room is doing (`room:preview`), and reports a closed, locked or full room before asking for a name.
+- Calls start in a lobby with a camera preview, a microphone meter and device pickers. The camera is off by default; the microphone is on.
+- Actions that affect other people ask first: leaving while sharing or in a call, and switching modes while sharing. The mode tabs only switch on a click or Enter, never on focus.
+- Arrivals and departures appear as a small notice under the header that fades away. Toasts are kept for things you might act on: a call starting, an invitation to share.
+
+**Why:** people new to watch parties should not meet jargon, a cold technical look or surprises that affect the whole room. Most of these choices follow what people already know from FaceTime, Meet and Discord.
+
+**Cost:** `room:preview` tells anyone with the link the host's display name and the room's size and activity before they join ([SECURITY.md](SECURITY.md#known-risks-and-limitations)). The lobby adds one step before a call. The two fonts add about 140 kB to the first visit (cached afterwards).

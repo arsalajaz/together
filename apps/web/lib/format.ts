@@ -35,3 +35,18 @@ export function parseRoomInput(input: string): string | null {
   const match = /^(?:.*\/room\/)?([A-Za-z0-9_-]{22})(?:[/?#].*)?$/.exec(trimmed);
   return match ? match[1]! : null;
 }
+
+/** Warm, distinct hues for avatars (oklch degrees). */
+const AVATAR_HUES = [70, 40, 15, 345, 300, 250, 195, 145] as const;
+
+/** A stable avatar hue for a name, so each person keeps their colour everywhere. */
+export function avatarHue(name: string): number {
+  let hash = 0;
+  for (const char of name.trim().toLowerCase()) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
+  return AVATAR_HUES[hash % AVATAR_HUES.length]!;
+}
+
+/** "1 person", "3 people". */
+export function peopleCount(count: number): string {
+  return `${count} ${count === 1 ? "person" : "people"}`;
+}

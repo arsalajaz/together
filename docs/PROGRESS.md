@@ -8,16 +8,16 @@ Status of each development phase from the specification ([SPEC.md §17](SPEC.md)
 - **Done, unverified:** implemented, but it needs manual or external verification that has not happened yet.
 - **Not done:** not implemented.
 
-## Latest verification run (2026-12-06)
+## Latest verification run (2026-12-07)
 
 | Check                                                                        | Result                                                                                                                          |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm lint` (ESLint, 7 packages)                                             | ✅ pass                                                                                                                         |
 | `pnpm typecheck` (strict TypeScript, 7 packages)                             | ✅ pass                                                                                                                         |
-| `pnpm test` (Vitest)                                                         | ✅ 193 passed: server 86, shared 43, extension 16, webrtc 17, web 31                                                            |
+| `pnpm test` (Vitest)                                                         | ✅ 197 passed: server 87, shared 43, extension 16, webrtc 17, web 34                                                            |
 | `pnpm build` (server bundle, Next.js standalone, extension)                  | ✅ pass                                                                                                                         |
 | `pnpm format:check` (Prettier)                                               | ✅ pass                                                                                                                         |
-| Playwright end-to-end (production web build, real server, Chromium)          | ✅ 38 passed: landing 6, room 8, screen sharing 6, sync 3, calls 8, responsive 3, extension 4                                   |
+| Playwright end-to-end (production web build, real server, Chromium)          | ✅ 45 passed: landing 8, room 11, screen sharing 7, sync 3, calls 9, responsive 3, extension 4                                  |
 | Docker image, `linux/arm64`: the same Playwright suite against the container | ⚠️ not re-run since calls were added. Earlier run: 29 passed; `linux/amd64` (emulated): health check and socket smoke test pass |
 | Real Netflix, TURN across networks, real desktop capture and audio, CapRover | ⛔ **not run**; see the [manual checklist](TESTING.md#manual-test-checklist)                                                    |
 
@@ -296,6 +296,21 @@ _Reduce background noise_ in the call's device menu, on by default: RNNoise in a
 - **Done:** `NoiseReducer` (`packages/webrtc`), switched in and out of the call with `replaceTrack` (no renegotiation), surviving microphone switches; falls back to the plain microphone when it cannot run; the choice is remembered; files copied into `public/rnnoise/` at build time; `'wasm-unsafe-eval'` in the CSP.
 - **Tests:** 1 end-to-end test in `call.spec.ts` that measures the noise at the receiving side with the option on, off and on again. Removing `'wasm-unsafe-eval'` from the CSP was checked by hand: the call kept the plain microphone and the option turned off.
 - **Unverified:** real microphones and noise, how natural voices sound with both suppressors, Firefox and Safari ([manual checklist](TESTING.md#calls)).
+
+## Friendlier design (added 2026-12-07)
+
+A warm "movie night" redesign aimed at people who have never used a watch party before ([DECISIONS.md D31](DECISIONS.md#d31-a-warm-plain-language-interface-that-asks-before-it-surprises)).
+
+- **Done:**
+  - warm light and dark themes, display and body fonts, a new logo and icon, and couch illustrations for empty, error and 404 pages;
+  - a landing page that explains the app (how it works, the two ways to watch, privacy), with errors shown next to the field instead of as toasts, and an `/extension` page that says who needs the extension;
+  - an invitation page that says who invited you and what the room is doing (new `room:preview` event), and reports closed, locked or full rooms before asking for a name;
+  - in the room: a welcome card with the link while you are alone; a share picker that recommends a browser tab; quality as three plain choices; Netflix setup steps first until you are ready; a calmer header (people button, more menu with settings, theme and keyboard shortcuts); settings in _You_, _Room_ and _Advanced_ tabs; connection details only on request;
+  - a call lobby with camera preview, microphone meter and device choice, camera off by default;
+  - confirmations before leaving while sharing or in a call, and before switching modes while sharing;
+  - quiet notices for arrivals and departures; toasts only for a call starting or an invitation to share; friendlier error messages everywhere.
+- **Tests:** 1 server test for `room:preview`; 3 web unit tests (avatar colours, people counts, quality choices); 7 new end-to-end tests (name required, extension page, welcome card and notices, leave confirmation, more menu and shortcuts, call lobby, mode-switch confirmation) and the existing ones updated. The end-to-end helpers now close every browser context a test opened; left open, they kept rooms and cameras running and slowed later tests enough to stall video.
+- **Unverified:** screen readers, and the look on real phones and in Safari and Firefox.
 
 ## Remaining work
 

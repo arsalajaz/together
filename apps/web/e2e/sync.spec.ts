@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { newParticipantPage } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { newParticipantPage, test } from "./helpers";
 
 /**
  * Playback sync through the real SyncController, socket client and server, using a local HTML5

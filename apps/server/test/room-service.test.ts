@@ -67,6 +67,37 @@ describe("room creation and joining", () => {
     expect(() => t.resume(grant.roomId, bob.grant.sessionToken)).not.toThrow();
   });
 
+  it("previews a room for its invitation page without changing it", () => {
+    const t = createTestService({ ROOM_MAX_PARTICIPANTS: "3" });
+    const { grant, ctx } = t.create("Alice");
+    t.service.updateSettings(ctx, { maxParticipants: 2 });
+    const revision = t.repository.get(grant.roomId)!.revision;
+    const events = t.sink.events.length;
+    expect(t.service.previewRoom(grant.roomId)).toEqual({
+      hostName: "Alice",
+      participantCount: 1,
+      maxParticipants: 2,
+      mode: "screen",
+      locked: false,
+      full: false,
+      sharing: false,
+      inCall: 0,
+    });
+    expect(t.repository.get(grant.roomId)!.revision).toBe(revision);
+    expect(t.sink.events).toHaveLength(events);
+    const bob = t.join(grant.roomId);
+    expect(t.service.previewRoom(grant.roomId)).toMatchObject({ participantCount: 2, full: true });
+    t.service.setLocked(ctx, true);
+    expect(t.service.previewRoom(grant.roomId).locked).toBe(true);
+    // A place held past the reconnect grace counts as free, as it does when joining.
+    t.service.setLocked(ctx, false);
+    t.service.detachSocket(bob.ctx.socketId);
+    expect(t.service.previewRoom(grant.roomId).full).toBe(true);
+    t.clock.advance(t.config.rooms.participantGraceMs);
+    expect(t.service.previewRoom(grant.roomId)).toMatchObject({ participantCount: 1, full: false });
+    expectCode(() => t.service.previewRoom("AAAAAAAAAAAAAAAAAAAAAA"), "ROOM_NOT_FOUND");
+  });
+
   it("prevents one socket from joining twice", () => {
     const t = createTestService();
     const { grant, ctx } = t.create();

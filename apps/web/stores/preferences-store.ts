@@ -39,7 +39,8 @@ const defaults: Preferences = {
   showDiagnostics: false,
   viewerVolume: 1,
   callMicrophone: true,
-  callCamera: true,
+  // Off until chosen: the call lobby shows a preview before anyone sees you.
+  callCamera: false,
   callNoiseReduction: true,
   microphoneId: null,
   cameraId: null,

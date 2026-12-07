@@ -2,7 +2,7 @@
 
 import { TooltipProvider } from "@together/ui/components/tooltip";
 import { ThemeProvider, useTheme } from "next-themes";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 import { Toaster } from "sonner";
 import type { RuntimeConfig } from "@/lib/config";
 
@@ -14,6 +14,14 @@ export function useRuntimeConfig(): RuntimeConfig {
   return config;
 }
 
+/** Sonner's colours, taken from the design tokens. */
+const TOASTER_STYLE = {
+  "--normal-bg": "var(--popover)",
+  "--normal-text": "var(--popover-foreground)",
+  "--normal-border": "var(--border)",
+  "--border-radius": "var(--radius-xl)",
+} as CSSProperties;
+
 function ThemedToaster() {
   const { resolvedTheme } = useTheme();
   return (
@@ -21,6 +29,13 @@ function ThemedToaster() {
       theme={resolvedTheme === "light" ? "light" : "dark"}
       position="bottom-right"
       closeButton
+      style={TOASTER_STYLE}
+      toastOptions={{
+        classNames: {
+          toast: "font-sans shadow-lg",
+          actionButton: "!bg-primary !text-primary-foreground !font-medium !rounded-md",
+        },
+      }}
     />
   );
 }

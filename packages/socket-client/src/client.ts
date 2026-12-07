@@ -11,6 +11,7 @@ import {
   type ErrorCode,
   type HandshakeAuth,
   type PlaybackState,
+  type RoomPreview,
   type RoomState,
   type ServerToClientEvents,
   type SessionGrant,
@@ -220,6 +221,12 @@ export class TogetherClient {
     }
     if (!result.ok) throw new AppError(result.error.code, result.error.message);
     return result.data;
+  }
+
+  /** A look at a room before joining it: whose it is, whether there is space, what's on. */
+  async previewRoom(roomId: string): Promise<RoomPreview> {
+    await this.waitForConnection();
+    return this.request("room:preview", { roomId });
   }
 
   async createRoom(displayName: string): Promise<SessionGrant> {

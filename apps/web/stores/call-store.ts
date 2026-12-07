@@ -7,6 +7,8 @@ interface CallStore {
   joined: boolean;
   /** Asking for the microphone/camera or joining. */
   joining: boolean;
+  /** The pre-join check (camera preview, microphone level) is open. */
+  lobbyOpen: boolean;
   /** Microphone captured and unmuted. */
   microphoneOn: boolean;
   /** A microphone track exists (muted or not). */
@@ -34,6 +36,7 @@ interface CallStore {
 const idle = {
   joined: false,
   joining: false,
+  lobbyOpen: false,
   microphoneOn: false,
   hasMicrophone: false,
   cameraOn: false,

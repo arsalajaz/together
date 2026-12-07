@@ -21,8 +21,8 @@ import { useSyncExternalStore } from "react";
 import { formatBitrate } from "@/lib/format";
 
 const PRIORITY_LABELS: Record<StreamPriority, string> = {
-  balanced: "Balanced",
-  motion: "Smooth motion (video, games)",
+  balanced: "A bit of both",
+  motion: "Smooth motion (films, games)",
   clarity: "Sharp detail (text, slides)",
 };
 
@@ -60,7 +60,7 @@ export function QualityPicker({ value, onChange, viewers, disabled }: QualityPic
   return (
     <div className="grid gap-3 sm:grid-cols-2" data-testid="quality-picker">
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="quality-preset">Resolution &amp; frame rate</Label>
+        <Label htmlFor="quality-preset">Picture size &amp; smoothness</Label>
         <Select
           value={value.presetId}
           onValueChange={(v) => onChange({ ...value, presetId: v as QualityPresetId })}
@@ -79,7 +79,7 @@ export function QualityPicker({ value, onChange, viewers, disabled }: QualityPic
         </Select>
       </div>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="quality-priority">Optimize for</Label>
+        <Label htmlFor="quality-priority">When the connection struggles, keep</Label>
         <Select
           value={value.priority}
           onValueChange={(v) => onChange({ ...value, priority: v as StreamPriority })}
@@ -98,7 +98,7 @@ export function QualityPicker({ value, onChange, viewers, disabled }: QualityPic
         </Select>
       </div>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="quality-bitrate">Bitrate limit</Label>
+        <Label htmlFor="quality-bitrate">Data limit per viewer</Label>
         <Select
           value={value.maxBitrateKbps === null ? "preset" : String(value.maxBitrateKbps)}
           onValueChange={(v) =>
@@ -110,7 +110,7 @@ export function QualityPicker({ value, onChange, viewers, disabled }: QualityPic
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="preset">Preset ({formatBitrate(presetMax)})</SelectItem>
+            <SelectItem value="preset">No extra limit ({formatBitrate(presetMax)})</SelectItem>
             {BITRATE_CAPS.filter((cap) => cap < presetMax).map((cap) => (
               <SelectItem key={cap} value={String(cap)}>
                 {formatBitrate(cap)}
@@ -139,12 +139,10 @@ export function QualityPicker({ value, onChange, viewers, disabled }: QualityPic
         </Select>
       </div>
       <p className="text-xs text-muted-foreground sm:col-span-2">
-        Up to {formatBitrate(perViewer)} video per viewer
-        {viewers > 1
-          ? `, about ${formatBitrate(total)} upload in total for ${viewers} viewers`
-          : ""}
-        . These are targets: the browser lowers quality when the network, device or capture source
-        can’t keep up.
+        Up to {formatBitrate(perViewer)} per viewer
+        {viewers > 1 ? `, about ${formatBitrate(total)} of upload for ${viewers} viewers` : ""}.
+        These are upper limits: quality drops automatically when the connection or computer can’t
+        keep up.
       </p>
     </div>
   );

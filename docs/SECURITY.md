@@ -80,7 +80,7 @@ Every socket event checks the caller's membership, and these roles:
 - **Message size:** Socket.IO messages are capped at 96 KB, HTTP bodies at 16 KB, SDP at 48,000 characters, ICE candidates at 2,048.
 - **Rate limits:**
   - Per socket (token buckets): general events, signaling, clock pings and status reports.
-  - Per IP: connections, joins and room creation (`apps/server/src/middleware/rate-limiter.ts`).
+  - Per IP: connections, joins (invitation previews count as joins) and room creation (`apps/server/src/middleware/rate-limiter.ts`).
   - `MAX_ROOMS` bounds memory use.
 - **Origin check:** the Socket.IO handshake checks the `Origin` header against `ALLOWED_ORIGINS` and `ALLOWED_EXTENSION_ORIGINS`. Requests with no `Origin` are refused in production unless `ALLOW_MISSING_ORIGIN=true`. CORS allows only those origins, without credentials.
 - **Behind a proxy:** with `TRUST_PROXY=true`, the client IP is the right-most `X-Forwarded-For` entry, so clients cannot spoof it past a single trusted proxy (see [DEPLOYMENT.md](DEPLOYMENT.md#2-configuration)).
@@ -137,7 +137,7 @@ No `tabs`, `scripting`, `webRequest`, `cookies`, `history` or `<all_urls>` permi
 
 ## Known risks and limitations
 
-- **Invitation links are bearer secrets.** Anyone with the link can join until the room is locked or full. Lock the room once everyone is in.
+- **Invitation links are bearer secrets.** Anyone with the link can join until the room is locked or full. Lock the room once everyone is in. Before joining, the link also shows its holder the host's display name, how many people are in the room and what it is doing (`room:preview`), even when the room is locked or full.
 - **IP addresses are visible to peers** during screen sharing and calls (see above).
 - **Single instance, in memory.** A server restart ends all rooms, which is not a data-loss risk but can disrupt sessions.
 - **Display names are not authenticated.** Anyone can choose any name; the owner can remove impostors.

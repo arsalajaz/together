@@ -9,14 +9,15 @@ import { usePeerStore, useScreenStore } from "@/stores/screen-store";
 
 type Level = ConnectionQuality | "connecting" | "offline";
 
+/** Plain words: the numbers are in the diagnostics panel for whoever wants them. */
 const LABELS: Record<Level, string> = {
-  excellent: "Excellent",
-  good: "Good",
-  fair: "Fair",
-  poor: "Poor",
-  reconnecting: "Reconnecting",
+  excellent: "Great connection",
+  good: "Good connection",
+  fair: "Okay connection",
+  poor: "Weak connection",
+  reconnecting: "Reconnecting…",
   disconnected: "Disconnected",
-  connecting: "Connecting",
+  connecting: "Connecting…",
   offline: "Offline",
 };
 
@@ -30,6 +31,9 @@ const DOT: Record<Level, string> = {
   connecting: "bg-warning animate-pulse",
   offline: "bg-destructive",
 };
+
+/** Levels worth saying out loud next to the dot. */
+const NEEDS_ATTENTION = new Set<Level>(["poor", "reconnecting", "disconnected", "offline"]);
 
 const RANK: ConnectionQuality[] = [
   "disconnected",
@@ -57,13 +61,13 @@ export function ConnectionIndicator() {
       .filter((q): q is ConnectionQuality => !!q);
     if (viewing && inbound) {
       level = inbound.quality;
-      detail = "Stream quality";
+      detail = "How well the shared screen is reaching you.";
     } else if (presenting && peerQualities.length > 0) {
       // Worst viewer connection.
       level = peerQualities.reduce((worst, q) =>
         RANK.indexOf(q) < RANK.indexOf(worst) ? q : worst,
       );
-      detail = "Weakest viewer connection";
+      detail = "How well your share is reaching the person with the weakest connection.";
     } else {
       level =
         rtt === null
@@ -75,27 +79,31 @@ export function ConnectionIndicator() {
               : rtt < 500
                 ? "fair"
                 : "poor";
-      detail = rtt === null ? "Connected to the room" : `Server round trip ${Math.round(rtt)} ms`;
+      detail = "Your connection to the room.";
     }
   } else if (status === "connecting" || status === "reconnecting") {
     level = status === "connecting" ? "connecting" : "reconnecting";
-    detail = "Restoring the connection to the room…";
+    detail = "Hang tight, we’re getting you back into the room.";
   } else {
     level = "offline";
-    detail = "Not connected to the room";
+    detail = "You’re not connected to the room. Check your internet connection.";
   }
+  const attention = NEEDS_ATTENTION.has(level);
 
   return (
-    <Tooltip content={detail}>
+    <Tooltip content={`${LABELS[level]}. ${detail}`}>
       <span
-        className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground"
+        className={cn(
+          "flex shrink-0 items-center gap-1.5 rounded-full py-1 text-xs",
+          attention ? "bg-muted px-2 font-medium text-foreground" : "px-1.5 text-muted-foreground",
+        )}
         role="status"
+        tabIndex={0}
         data-testid="connection-indicator"
         data-level={level}
       >
         <span className={cn("size-2 rounded-full", DOT[level])} aria-hidden="true" />
-        <span className="hidden sm:inline">{LABELS[level]}</span>
-        <span className="sr-only sm:hidden">{LABELS[level]}</span>
+        <span className={attention ? "max-sm:sr-only" : "sr-only"}>{LABELS[level]}</span>
       </span>
     </Tooltip>
   );

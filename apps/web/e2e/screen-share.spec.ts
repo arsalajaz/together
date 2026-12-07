@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { createRoom, joinRoom, newParticipantPage } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { createRoom, joinRoom, newParticipantPage, test } from "./helpers";
 
 /** Decoded video frames of the remote stream: proves media actually flows over WebRTC. */
 async function decodedFrames(page: Page): Promise<number> {
@@ -124,10 +124,35 @@ test.describe("screen sharing", () => {
     await startSharing(page);
     await expectReceivingVideo(viewer);
 
+    // The simple choices first; the detailed ones under More options.
+    await page.getByTestId("quality-choice-saver").click();
+    await expect(page.getByTestId("quality-choice-saver")).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("quality-advanced").click();
+    await expect(page.getByTestId("quality-preset")).toContainText("720p · 30 FPS");
+    await page.getByTestId("quality-preset").click();
+    await page.getByRole("option", { name: "1080p · 30 FPS" }).click();
+    await expect(page.getByTestId("quality-choice-saver")).toHaveAttribute("aria-pressed", "false");
     await page.getByTestId("quality-preset").click();
     await page.getByRole("option", { name: "720p · 30 FPS" }).click();
     await expect(page.getByTestId("quality-preset")).toContainText("720p · 30 FPS");
     // The stream keeps flowing after the encoder parameters change.
     await expectReceivingVideo(viewer);
+  });
+  test("switching to Netflix Party while sharing asks first", async ({ page }) => {
+    await createRoom(page, "Alice");
+    await startSharing(page);
+
+    await page.getByTestId("mode-netflix").click();
+    await expect(page.getByTestId("mode-confirm")).toBeVisible();
+    await page.getByRole("button", { name: "Keep sharing" }).click();
+    // Let the dialog finish closing: a click during its exit animation lands on the overlay.
+    await expect(page.getByTestId("mode-confirm")).toBeHidden();
+    await expect(page.getByTestId("room")).toHaveAttribute("data-mode", "screen");
+    await expect(page.getByTestId("presenter-view")).toBeVisible();
+
+    await page.getByTestId("mode-netflix").click();
+    await page.getByTestId("mode-confirm-switch").click();
+    await expect(page.getByTestId("room")).toHaveAttribute("data-mode", "netflix");
+    await expect(page.getByTestId("netflix-setup")).toBeVisible();
   });
 });

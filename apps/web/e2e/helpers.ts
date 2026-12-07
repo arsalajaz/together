@@ -1,4 +1,25 @@
-import { expect, type Browser, type Page } from "@playwright/test";
+import { test as base, expect, type Browser, type Page } from "@playwright/test";
+
+/**
+ * Playwright's `test`, plus closing every browser context a test opened (each extra
+ * participant from `newParticipantPage`) when it ends. Left open, those pages keep their rooms,
+ * calls and cameras running for the rest of the worker's tests and slow everything down.
+ */
+export const test = base.extend<{ closeOpenedContexts: void }>({
+  closeOpenedContexts: [
+    async ({ browser }, use) => {
+      const before = new Set(browser.contexts());
+      await use();
+      await Promise.all(
+        browser
+          .contexts()
+          .filter((context) => !before.has(context))
+          .map((context) => context.close()),
+      );
+    },
+    { auto: true },
+  ],
+});
 
 /** Creates a room from the landing page and returns its id. */
 export async function createRoom(page: Page, name: string): Promise<string> {
@@ -29,4 +50,22 @@ export async function newParticipantPage(browser: Browser): Promise<Page> {
 
 export function participants(page: Page) {
   return page.getByTestId("sidebar").getByTestId("participant");
+}
+
+/** Opens Settings from the room's "more" menu, on a tab ("you", "room" or "advanced"). */
+export async function openSettings(page: Page, tab?: "you" | "room" | "advanced"): Promise<void> {
+  await page.getByTestId("room-menu").click();
+  await page.getByTestId("settings-button").click();
+  await expect(page.getByTestId("settings-dialog")).toBeVisible();
+  if (tab) await page.getByTestId(`settings-tab-${tab}`).click();
+}
+
+/** Opens the call lobby, turns the camera on (it starts off) and joins. */
+export async function joinCallFromLobby(page: Page): Promise<void> {
+  await page.getByTestId("join-call").click();
+  const camera = page.getByTestId("call-lobby-camera");
+  await expect(page.getByTestId("call-lobby-mic")).toHaveAttribute("data-on", "true");
+  if ((await camera.getAttribute("data-on")) !== "true") await camera.click();
+  await expect(camera).toHaveAttribute("data-on", "true");
+  await page.getByTestId("call-lobby-join").click();
 }

@@ -4,7 +4,7 @@ import { cn } from "@together/ui/lib/utils";
 import type { CallPeerState } from "@together/webrtc";
 import { LoaderCircleIcon, MicOffIcon } from "lucide-react";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { initials } from "@/lib/format";
+import { Avatar } from "@/components/avatar";
 import { useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
@@ -105,15 +105,7 @@ export function PersonTile({
       {showVideo ? (
         <TileVideo stream={stream} mirrored={self} fit={main ? "contain" : "cover"} />
       ) : (
-        <span
-          className={cn(
-            "flex items-center justify-center rounded-full bg-background/60 font-semibold",
-            AVATAR_SIZES[slot],
-          )}
-          aria-hidden="true"
-        >
-          {initials(name)}
-        </span>
+        <Avatar name={name} className={AVATAR_SIZES[slot]} />
       )}
       <span
         className={cn(

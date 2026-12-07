@@ -25,6 +25,9 @@ export const createRoomRequestSchema = z.object({
   client: clientKindSchema,
 });
 
+/** A look at a room before joining it (the invitation page). */
+export const roomPreviewRequestSchema = z.object({ roomId: roomIdSchema });
+
 export const joinRoomRequestSchema = z.object({
   roomId: roomIdSchema,
   displayName: displayNameSchema,

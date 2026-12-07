@@ -3,12 +3,14 @@ import { AppError, defaultErrorMessage, type ErrorCode } from "@together/shared"
 export function errorMessage(error: unknown): string {
   if (error instanceof AppError) return error.message;
   if (error instanceof DOMException) {
-    if (error.name === "NotAllowedError") return "Permission was denied or the picker was closed.";
-    if (error.name === "NotFoundError") return "No capture source was found.";
-    if (error.name === "NotReadableError") return "The selected source could not be captured.";
+    if (error.name === "NotAllowedError")
+      return "Your browser didn’t allow it. Check the permission next to the address bar.";
+    if (error.name === "NotFoundError") return "There was nothing to share.";
+    if (error.name === "NotReadableError")
+      return "That couldn’t be shared. Another app may be using it.";
   }
   if (error instanceof Error) return error.message;
-  return "Something went wrong.";
+  return "Something went wrong. Try again in a moment.";
 }
 
 export function errorCode(error: unknown): ErrorCode | null {
@@ -21,10 +23,12 @@ export { defaultErrorMessage };
 export function deviceErrorMessage(error: unknown): string {
   if (error instanceof DOMException) {
     if (error.name === "NotAllowedError")
-      return "Permission was denied. Allow it from the address bar and try again.";
-    if (error.name === "NotFoundError") return "No device was found.";
-    if (error.name === "NotReadableError") return "It may be in use by another app.";
-    if (error.name === "OverconstrainedError") return "The selected device is not available.";
+      return "Your browser blocked it. Click the icon at the left of the address bar, choose Allow, then try again.";
+    if (error.name === "NotFoundError") return "We couldn’t find one. Is it plugged in?";
+    if (error.name === "NotReadableError")
+      return "Another app may be using it. Close that app, then try again.";
+    if (error.name === "OverconstrainedError")
+      return "That device isn’t available any more. Pick another one.";
   }
   return errorMessage(error);
 }

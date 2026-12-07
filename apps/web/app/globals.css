@@ -2,3 +2,10 @@
 
 @source "../components";
 @source "../app";
+
+/* Fraunces' soft, rounded terminals: friendlier headings. */
+.font-display {
+  font-variation-settings:
+    "SOFT" 100,
+    "WONK" 0;
+}

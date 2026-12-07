@@ -3,10 +3,9 @@
 import { Button } from "@together/ui/components/button";
 import { Input } from "@together/ui/components/input";
 import { Label } from "@together/ui/components/label";
-import { Separator } from "@together/ui/components/separator";
-import { ArrowRightIcon, LoaderCircleIcon, PlusIcon } from "lucide-react";
+import { ArrowRightIcon, LoaderCircleIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useRuntimeConfig } from "@/components/providers";
 import { errorMessage } from "@/lib/errors";
@@ -22,13 +21,17 @@ export function StartPanel() {
   const [name, setName] = useState<string | null>(null);
   const [link, setLink] = useState("");
   const [creating, setCreating] = useState(false);
+  const [nameError, setNameError] = useState(false);
+  const [linkError, setLinkError] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
   const displayName = name ?? savedName;
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
     const trimmed = displayName.trim();
     if (!trimmed) {
-      toast.error("Enter a display name first.");
+      setNameError(true);
+      nameRef.current?.focus();
       return;
     }
     setCreating(true);
@@ -36,7 +39,7 @@ export function StartPanel() {
       const roomId = await createRoom(getTogetherClient(config.socketUrl), trimmed);
       router.push(`/room/${roomId}`);
     } catch (error) {
-      toast.error(errorMessage(error));
+      toast.error("Couldn’t make a room just now", { description: errorMessage(error) });
       setCreating(false);
     }
   }
@@ -45,49 +48,77 @@ export function StartPanel() {
     event.preventDefault();
     const roomId = parseRoomInput(link);
     if (!roomId) {
-      toast.error("That doesn’t look like a Together invitation link.");
+      setLinkError(true);
       return;
     }
     router.push(`/room/${roomId}`);
   }
 
   return (
-    <div className="flex w-full flex-col gap-5 rounded-xl border bg-card p-5 sm:p-6">
-      <form onSubmit={onCreate} className="flex flex-col gap-3">
+    <div className="flex w-full max-w-xl flex-col gap-4 rounded-2xl border bg-card/80 p-4 shadow-xl shadow-black/5 backdrop-blur sm:p-5">
+      <form onSubmit={onCreate} noValidate className="flex flex-col gap-2">
         <Label htmlFor="display-name">Your name</Label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
+            ref={nameRef}
             id="display-name"
             data-testid="display-name-input"
-            placeholder="e.g. Sam"
+            className="h-11 text-base md:text-base"
+            placeholder="What should friends call you?"
             autoComplete="nickname"
             maxLength={32}
             value={displayName}
-            onChange={(e) => setName(e.target.value)}
+            aria-invalid={nameError}
+            aria-describedby={nameError ? "display-name-error" : undefined}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (e.target.value.trim()) setNameError(false);
+            }}
           />
-          <Button type="submit" data-testid="create-room" disabled={creating} className="sm:w-40">
-            {creating ? <LoaderCircleIcon className="animate-spin" /> : <PlusIcon />}
-            Create room
+          <Button type="submit" size="lg" data-testid="create-room" disabled={creating}>
+            {creating ? <LoaderCircleIcon className="animate-spin" /> : null}
+            Start a watch party
+            {!creating && <ArrowRightIcon />}
           </Button>
         </div>
+        {nameError && (
+          <p id="display-name-error" role="alert" className="text-sm text-destructive">
+            Add your name first. It’s how your friends will see you.
+          </p>
+        )}
       </form>
+
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <Separator className="flex-1" />
-        or join with a link
-        <Separator className="flex-1" />
+        <span className="h-px flex-1 bg-border" />
+        or join a friend
+        <span className="h-px flex-1 bg-border" />
       </div>
-      <form onSubmit={onJoin} className="flex flex-col gap-2 sm:flex-row">
-        <Input
-          aria-label="Invitation link"
-          data-testid="join-input"
-          placeholder={`${config.webUrl}/room/…`}
-          value={link}
-          onChange={(e) => setLink(e.target.value)}
-        />
-        <Button type="submit" variant="secondary" className="sm:w-40" data-testid="join-room">
-          Join room
-          <ArrowRightIcon />
-        </Button>
+
+      <form onSubmit={onJoin} noValidate className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input
+            aria-label="Invitation link"
+            data-testid="join-input"
+            className="h-10"
+            placeholder="Got an invite? Paste the link here"
+            value={link}
+            aria-invalid={linkError}
+            aria-describedby={linkError ? "join-link-error" : undefined}
+            onChange={(e) => {
+              setLink(e.target.value);
+              setLinkError(false);
+            }}
+          />
+          <Button type="submit" variant="outline" className="h-10 sm:w-32" data-testid="join-room">
+            Join
+            <ArrowRightIcon />
+          </Button>
+        </div>
+        {linkError && (
+          <p id="join-link-error" role="alert" className="text-sm text-destructive">
+            That doesn’t look like a Together invitation link. Check you copied all of it.
+          </p>
+        )}
       </form>
     </div>
   );

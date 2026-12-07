@@ -19,6 +19,7 @@ import type {
   presenterChangeRequestSchema,
   rateChangeRequestSchema,
   resumeRoomRequestSchema,
+  roomPreviewRequestSchema,
   screenQualityUpdateRequestSchema,
   screenStartRequestSchema,
   screenStopRequestSchema,
@@ -27,7 +28,14 @@ import type {
   syncRequestSchema,
 } from "./schemas/payloads";
 import type { ParticipantPlaybackStatus, PlaybackOrigin, PlaybackState } from "./schemas/playback";
-import type { CallState, Participant, RoomState, ScreenState, SessionGrant } from "./schemas/room";
+import type {
+  CallState,
+  Participant,
+  RoomPreview,
+  RoomState,
+  ScreenState,
+  SessionGrant,
+} from "./schemas/room";
 import type {
   AnswerMessage,
   AnswerRequest,
@@ -64,6 +72,7 @@ export interface SessionRefreshResponse {
 
 /** Events emitted by clients and handled by the server. */
 export interface ClientToServerEvents {
+  "room:preview": (payload: In<typeof roomPreviewRequestSchema>, ack: Ack<RoomPreview>) => void;
   "room:create": (payload: In<typeof createRoomRequestSchema>, ack: Ack<SessionGrant>) => void;
   "room:join": (payload: In<typeof joinRoomRequestSchema>, ack: Ack<SessionGrant>) => void;
   "room:resume": (payload: In<typeof resumeRoomRequestSchema>, ack: Ack<SessionGrant>) => void;

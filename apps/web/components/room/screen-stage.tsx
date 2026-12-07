@@ -1,16 +1,21 @@
 "use client";
 
+import { Badge } from "@together/ui/components/badge";
 import { Button } from "@together/ui/components/button";
 import { isDisplayCaptureSupported } from "@together/webrtc";
-import { MonitorOffIcon } from "lucide-react";
+import { MonitorOffIcon, VolumeXIcon } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useIsOwner, useRoomClient } from "@/hooks/use-room";
+import { Avatar } from "@/components/avatar";
+import { CouchScene } from "@/components/illustrations";
+import { useAlone, useIsOwner, useRoomClient } from "@/hooks/use-room";
 import { errorMessage } from "@/lib/errors";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useDiagnosticsStore } from "@/stores/diagnostics-store";
+import { usePreferencesStore } from "@/stores/preferences-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
+import { InviteCard } from "./invite-card";
 import { PresenterView } from "./presenter-view";
 import { SharePicker } from "./share-picker";
 import { StreamViewer } from "./stream-viewer";
@@ -30,6 +35,7 @@ export function ScreenStage() {
   const me = useConnectionStore((s) => s.participantId);
   const presentingHere = useScreenStore((s) => s.presenting || s.starting);
   const isOwner = useIsOwner();
+  const alone = useAlone();
   const presenterName = useParticipantStore(
     (s) => s.participants.find((p) => p.id === screen?.presenterId)?.displayName ?? "Someone",
   );
@@ -58,13 +64,14 @@ export function ScreenStage() {
   if (mine && screen.presenterClient === "extension") {
     return (
       <Centered>
-        <h2 className="text-lg font-semibold">You’re sharing from the extension</h2>
-        <p className="max-w-md text-sm text-muted-foreground">
-          Your browser tab is being shared through the Together extension. Use the extension popup
-          to change it.
+        <CouchScene className="max-w-56" />
+        <h2 className="font-display text-2xl font-semibold">You’re sharing a tab</h2>
+        <p className="max-w-md text-muted-foreground">
+          Everyone is watching the tab you shared with the Together extension. To share a different
+          tab, use the extension’s button in your browser toolbar.
         </p>
         <Button variant="destructive" onClick={() => void stopRemoteShare()}>
-          Stop sharing
+          <MonitorOffIcon /> Stop sharing
         </Button>
       </Centered>
     );
@@ -74,15 +81,26 @@ export function ScreenStage() {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="viewer-stage">
         <div className="flex items-center justify-between gap-2 text-sm">
-          <span className="truncate text-muted-foreground" data-testid="presenter-label">
-            <span className="font-medium text-foreground">{presenterName}</span> is sharing{" "}
-            {SOURCE_LABELS[screen.source ?? "unknown"]}
-            {!screen.audio && " (no audio)"}
+          <span
+            className="flex min-w-0 items-center gap-2 text-muted-foreground"
+            data-testid="presenter-label"
+          >
+            <Avatar name={presenterName} className="size-6 text-[10px]" />
+            <span className="truncate">
+              <span className="font-medium text-foreground">{presenterName}</span> is sharing{" "}
+              {SOURCE_LABELS[screen.source ?? "unknown"]}
+            </span>
+            {!screen.audio && (
+              <Badge variant="secondary" className="shrink-0">
+                <VolumeXIcon /> No sound
+              </Badge>
+            )}
           </span>
           <LiveQuality />
           {isOwner && (
             <Button variant="ghost" size="sm" onClick={() => void stopRemoteShare()}>
-              <MonitorOffIcon /> End share
+              <MonitorOffIcon /> <span className="max-sm:hidden">Stop their share</span>
+              <span className="sr-only sm:hidden">Stop their share</span>
             </Button>
           )}
         </div>
@@ -93,23 +111,28 @@ export function ScreenStage() {
 
   if (!captureSupported) {
     return (
-      <Centered>
-        <h2 className="text-lg font-semibold">Nothing is being shared yet</h2>
-        <p className="max-w-md text-sm text-muted-foreground">
-          This browser can’t share its screen, but you can watch when someone else shares. Screen
-          sharing works in desktop Chrome, Edge and Firefox.
-        </p>
-      </Centered>
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6">
+        {alone && <InviteCard />}
+        <Centered>
+          <CouchScene variant={alone ? "empty" : "together"} className="max-w-56" />
+          <h2 className="font-display text-2xl font-semibold">Nothing’s on yet</h2>
+          <p className="max-w-md text-muted-foreground">
+            As soon as someone shares their screen, it shows up right here. Sharing needs a
+            computer, but you can watch and talk from this device.
+          </p>
+        </Centered>
+      </div>
     );
   }
 
   return <SharePicker />;
 }
 
-/** Actual received resolution and frame rate (from getStats). */
+/** Actual received resolution and frame rate (from getStats), with connection details on. */
 function LiveQuality() {
   const video = useDiagnosticsStore((s) => s.inbound?.video);
-  if (!video?.height) return null;
+  const details = usePreferencesStore((s) => s.showDiagnostics);
+  if (!details || !video?.height) return null;
   return (
     <span
       className="ml-auto shrink-0 font-mono text-xs text-muted-foreground tabular-nums"

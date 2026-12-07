@@ -6,36 +6,67 @@ import { Badge } from "@together/ui/components/badge";
 import { Button } from "@together/ui/components/button";
 import { cn } from "@together/ui/lib/utils";
 import {
+  ArrowRightIcon,
   CheckCircle2Icon,
-  CircleIcon,
+  ChevronDownIcon,
   ExternalLinkIcon,
   PauseIcon,
   PlayIcon,
   RefreshCwIcon,
 } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { useCanControl, useMe, useRoomClient } from "@/hooks/use-room";
+import { Avatar } from "@/components/avatar";
+import { useAlone, useCanControl, useMe, useRoomClient } from "@/hooks/use-room";
 import { useExpectedPosition } from "@/hooks/use-server-clock";
 import { defaultErrorMessage, errorMessage } from "@/lib/errors";
 import { formatDrift, formatTimecode } from "@/lib/format";
 import { openNetflix } from "@/services/extension-service";
 import { roomActions } from "@/services/room-service";
 import { useExtensionStore } from "@/stores/extension-store";
+import { usePreferencesStore } from "@/stores/preferences-store";
 import { useParticipantStore, usePlaybackStore } from "@/stores/room-store";
+import { InviteCard } from "./invite-card";
+import { useModeChange } from "./mode-switch";
+import { IN_SYNC_MS } from "./participant-list";
 
 export function NetflixPanel() {
   const playback = usePlaybackStore((s) => s.playback);
+  const ready = useMe()?.playback.ready ?? false;
+  const alone = useAlone();
+  const canControl = useCanControl();
+  const { changeMode, dialog } = useModeChange();
   if (!playback) return null;
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 py-2" data-testid="netflix-panel">
+    <div
+      className="mx-auto flex w-full max-w-3xl flex-col gap-5 py-2 sm:py-4"
+      data-testid="netflix-panel"
+    >
+      {alone && <InviteCard />}
+      {/* Until this person is set up, getting set up comes first. */}
+      {!ready && <SetupChecklist ready={false} />}
       <NowPlaying playback={playback} />
       <Readiness />
-      <SetupChecklist />
-      <p className="text-xs text-muted-foreground">
-        Everyone watches on their own Netflix account in their own browser tab. Together only keeps
-        play, pause and position in sync: it never sees your Netflix login or the video itself.
+      {ready && <SetupChecklist ready />}
+      <p className="text-sm text-muted-foreground">
+        Everyone watches on their own Netflix account. Together just keeps you in step: it never
+        sees your Netflix login or the video.
+        {canControl && (
+          <>
+            {" "}
+            <Button
+              variant="link"
+              className="h-auto p-0"
+              onClick={() => changeMode("screen")}
+              data-testid="switch-to-screen"
+            >
+              Share a tab instead
+            </Button>
+          </>
+        )}
       </p>
+      {dialog}
     </div>
   );
 }
@@ -66,7 +97,7 @@ function NowPlaying({ playback }: { playback: PlaybackState }) {
   async function resync() {
     try {
       await roomActions.resyncEveryone(client);
-      toast.success("Asked everyone to resync");
+      toast.success("Bringing everyone back in step");
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -76,54 +107,57 @@ function NowPlaying({ playback }: { playback: PlaybackState }) {
 
   return (
     <section
-      className="flex flex-col gap-4 rounded-xl border bg-card p-5"
+      className="relative flex flex-col gap-5 overflow-hidden rounded-3xl border bg-card p-5 sm:p-6"
       aria-labelledby="now-playing-heading"
     >
-      <div className="flex items-start justify-between gap-4">
+      <div className="absolute inset-0 bg-glow opacity-60" aria-hidden="true" />
+      <div className="relative flex items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          <span className="text-xs font-semibold tracking-wider text-primary uppercase">
             Now playing
           </span>
           <h2
             id="now-playing-heading"
-            className="truncate text-lg font-semibold"
+            className="truncate font-display text-2xl font-semibold"
             data-testid="netflix-title"
           >
-            {playback.mediaId ? (playback.title ?? "Netflix title") : "Nothing selected yet"}
+            {playback.mediaId ? (playback.title ?? "Something on Netflix") : "Nothing picked yet"}
           </h2>
           {!playback.mediaId && (
-            <p className="text-sm text-muted-foreground">
-              Open a title on Netflix with the extension installed, and the room follows it.
+            <p className="text-muted-foreground">
+              Open Netflix and start something. The whole room follows along.
             </p>
           )}
         </div>
-        <Badge
-          variant={
-            status === "playing" ? "success" : status === "waiting" ? "warning" : "secondary"
-          }
-          data-testid="netflix-status"
-        >
-          {status === "playing" ? "Playing" : status === "waiting" ? "Waiting" : "Paused"}
-        </Badge>
+        {playback.mediaId && (
+          <Badge
+            variant={
+              status === "playing" ? "success" : status === "waiting" ? "warning" : "secondary"
+            }
+            data-testid="netflix-status"
+          >
+            {status === "playing" ? "Playing" : status === "waiting" ? "Waiting" : "Paused"}
+          </Badge>
+        )}
       </div>
 
       {playback.mediaId && (
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="font-mono text-2xl tabular-nums" data-testid="netflix-position">
+        <div className="relative flex flex-wrap items-center gap-3">
+          <span className="font-mono text-3xl tabular-nums" data-testid="netflix-position">
             {formatTimecode(position)}
           </span>
           {playback.playbackRate !== 1 && <Badge variant="outline">{playback.playbackRate}×</Badge>}
           {holders.length > 0 && (
             <span className="text-sm text-muted-foreground">
-              Waiting for {holders.join(", ")} to finish buffering…
+              Waiting for {holders.join(", ")} to catch up…
             </span>
           )}
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="relative flex flex-wrap items-center gap-2">
         <Button onClick={() => void openNetflix(playback.mediaUrl)} data-testid="open-netflix">
-          <ExternalLinkIcon /> {playback.mediaUrl ? "Open on Netflix" : "Open Netflix"}
+          <ExternalLinkIcon /> {playback.mediaUrl ? "Open it on Netflix" : "Open Netflix"}
         </Button>
         {playback.mediaId && canControl && (
           <>
@@ -145,7 +179,7 @@ function NowPlaying({ playback }: { playback: PlaybackState }) {
               </Button>
             )}
             <Button variant="ghost" onClick={() => void resync()} data-testid="netflix-resync">
-              <RefreshCwIcon /> Resync everyone
+              <RefreshCwIcon /> Get everyone in step
             </Button>
           </>
         )}
@@ -162,34 +196,39 @@ function NowPlaying({ playback }: { playback: PlaybackState }) {
 /** Each participant's player state (also shown in the side panel, which is hidden on phones). */
 function Readiness() {
   const participants = useParticipantStore((s) => s.participants);
+  const details = usePreferencesStore((s) => s.showDiagnostics);
   return (
     <section
-      className="flex flex-col gap-2 rounded-xl border p-5"
+      className="flex flex-col gap-3 rounded-2xl border p-5"
       aria-labelledby="readiness-heading"
     >
       <h3 id="readiness-heading" className="text-sm font-semibold">
-        Everyone
+        Who’s ready
       </h3>
-      <ul className="flex flex-col gap-1.5" data-testid="netflix-readiness">
+      <ul className="flex flex-col gap-2" data-testid="netflix-readiness">
         {participants.map((p) => {
           const pb = p.playback;
+          const behind = pb.driftMs !== null && Math.abs(pb.driftMs) > IN_SYNC_MS;
           const label =
             p.status !== "connected"
               ? "Reconnecting…"
               : !pb.available
-                ? "Netflix not open"
+                ? "Hasn’t opened Netflix yet"
                 : pb.buffering
-                  ? "Buffering"
+                  ? "Loading video…"
                   : pb.ready
-                    ? `Ready${pb.driftMs !== null ? ` · ${formatDrift(pb.driftMs)}` : ""}`
-                    : "Loading…";
+                    ? `${behind ? "Catching up" : "In sync"}${details && pb.driftMs !== null ? ` · ${formatDrift(pb.driftMs)}` : ""}`
+                    : "Getting ready…";
           return (
             <li key={p.id} className="flex items-center justify-between gap-3 text-sm">
-              <span className="truncate">{p.displayName}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                <Avatar name={p.displayName} className="size-6 text-[10px]" />
+                <span className="truncate">{p.displayName}</span>
+              </span>
               <span
                 className={cn(
                   "shrink-0 text-xs tabular-nums",
-                  pb.buffering
+                  pb.buffering || (pb.ready && behind)
                     ? "text-warning"
                     : pb.ready
                       ? "text-success"
@@ -206,58 +245,85 @@ function Readiness() {
   );
 }
 
-function SetupChecklist() {
+/** This person's steps to join in. Collapsed to one line once they're done. */
+function SetupChecklist({ ready }: { ready: boolean }) {
   const me = useMe();
   const installed = useExtensionStore((s) => s.installed);
   const extensionStatus = useExtensionStore((s) => s.status);
   const extensionConnected = me?.clients.includes("extension") ?? false;
   const netflixOpen = me?.playback.available ?? false;
-  const ready = me?.playback.ready ?? false;
 
+  const steps = (
+    <ol className="flex flex-col gap-3">
+      <Step done={installed === true} label="Get the Together extension" testId="step-extension">
+        {installed === false && (
+          <>
+            Netflix Party needs a small Chrome extension.{" "}
+            <Link
+              href="/extension"
+              className="inline-flex items-center gap-0.5 font-medium text-primary underline-offset-4 hover:underline"
+            >
+              How to get it <ArrowRightIcon className="size-3" />
+            </Link>{" "}
+            Reload this page once it’s installed.
+          </>
+        )}
+      </Step>
+      <Step
+        done={extensionConnected}
+        label="Extension connected to this room"
+        testId="step-connected"
+      >
+        {installed && !extensionConnected && (
+          <>
+            {extensionStatus?.connection === "error"
+              ? "The extension couldn’t connect. Click its button in the browser toolbar to see why."
+              : "This happens by itself in a moment. If it doesn’t turn green, click the extension’s button in the toolbar."}
+          </>
+        )}
+      </Step>
+      <Step done={netflixOpen} label="Netflix open in a tab" testId="step-netflix">
+        {extensionConnected &&
+          !netflixOpen &&
+          "Open Netflix with your own account and pick something to watch."}
+      </Step>
+      <Step done={ready} label="Ready to watch together" testId="step-ready">
+        {netflixOpen && !ready && "Waiting for Netflix’s player to load…"}
+      </Step>
+    </ol>
+  );
+
+  if (ready) {
+    return (
+      <details className="group rounded-2xl border p-4" data-testid="netflix-setup">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
+          <span className="flex items-center gap-2 text-success">
+            <CheckCircle2Icon className="size-4" aria-hidden="true" /> You’re all set
+          </span>
+          <ChevronDownIcon
+            className="size-4 text-muted-foreground transition-transform group-open:rotate-180"
+            aria-hidden="true"
+          />
+        </summary>
+        <div className="pt-4">{steps}</div>
+      </details>
+    );
+  }
   return (
     <section
-      className="flex flex-col gap-3 rounded-xl border p-5"
+      className="flex flex-col gap-4 rounded-3xl border border-primary/40 bg-primary/5 p-5 sm:p-6"
       aria-labelledby="setup-heading"
       data-testid="netflix-setup"
     >
-      <h3 id="setup-heading" className="text-sm font-semibold">
-        Your setup
-      </h3>
-      <ol className="flex flex-col gap-2.5">
-        <Step
-          done={installed === true}
-          label="Install the Together extension"
-          testId="step-extension"
-        >
-          {installed === false && (
-            <>
-              Netflix Party needs the Chrome extension. Load it from the project’s extension build
-              (see the setup guide), then reload this page.
-            </>
-          )}
-        </Step>
-        <Step
-          done={extensionConnected}
-          label="Extension connected to this room"
-          testId="step-connected"
-        >
-          {installed && !extensionConnected && (
-            <>
-              {extensionStatus?.connection === "error"
-                ? "The extension couldn’t connect. Open its popup for details."
-                : "The extension joins as you automatically. If this doesn’t turn green, open the extension popup."}
-            </>
-          )}
-        </Step>
-        <Step done={netflixOpen} label="Netflix open in a tab" testId="step-netflix">
-          {extensionConnected &&
-            !netflixOpen &&
-            "Open Netflix and start a title, using your own account."}
-        </Step>
-        <Step done={ready} label="Player ready and in sync" testId="step-ready">
-          {netflixOpen && !ready && "Waiting for the Netflix player to load…"}
-        </Step>
-      </ol>
+      <div className="flex flex-col gap-1">
+        <h2 id="setup-heading" className="font-display text-xl font-semibold">
+          Get set up for Netflix Party
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          A few quick steps, and you’ll be watching in step with everyone.
+        </p>
+      </div>
+      {steps}
     </section>
   );
 }
@@ -276,13 +342,18 @@ function Step({
   return (
     <li className="flex gap-3" data-testid={testId} data-done={done}>
       {done ? (
-        <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success" />
+        <CheckCircle2Icon className="mt-0.5 size-5 shrink-0 text-success" aria-label="Done" />
       ) : (
-        <CircleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <span
+          className="mt-0.5 size-5 shrink-0 rounded-full border-2 border-muted-foreground/40"
+          aria-label="Not done yet"
+        />
       )}
       <div className="flex flex-col gap-0.5">
-        <span className={cn("text-sm", done ? "text-foreground" : "font-medium")}>{label}</span>
-        {children && <span className="text-xs text-muted-foreground">{children}</span>}
+        <span className={cn("text-sm", done ? "text-muted-foreground" : "font-medium")}>
+          {label}
+        </span>
+        {children && <span className="text-sm text-muted-foreground">{children}</span>}
       </div>
     </li>
   );

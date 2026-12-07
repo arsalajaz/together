@@ -20,10 +20,13 @@ import {
 import { Label } from "@together/ui/components/label";
 import { Switch } from "@together/ui/components/switch";
 import {
+  AppWindowIcon,
   EyeIcon,
   EyeOffIcon,
   LoaderCircleIcon,
+  MonitorIcon,
   MonitorOffIcon,
+  PanelTopIcon,
   RefreshCwIcon,
   Settings2Icon,
 } from "lucide-react";
@@ -38,10 +41,11 @@ import {
   updateQuality,
 } from "@/services/screen-share-service";
 import { usePreferencesStore } from "@/stores/preferences-store";
+import { Avatar } from "@/components/avatar";
 import { useParticipantStore } from "@/stores/room-store";
 import { usePeerStore, useScreenStore } from "@/stores/screen-store";
 import { useCallStage } from "./call/use-stage";
-import { QualityPicker } from "./quality-picker";
+import { QualityChoice } from "./quality-choice";
 
 const SOURCE_LABELS = {
   tab: "a browser tab",
@@ -51,12 +55,12 @@ const SOURCE_LABELS = {
 } as const;
 
 const PEER_STATE_LABELS: Record<RTCPeerConnectionState, string> = {
-  new: "Connecting",
-  connecting: "Connecting",
+  new: "Connecting…",
+  connecting: "Connecting…",
   connected: "Watching",
-  disconnected: "Reconnecting",
-  failed: "Connection failed",
-  closed: "Disconnected",
+  disconnected: "Reconnecting…",
+  failed: "Can’t connect",
+  closed: "Left",
 };
 
 async function run(action: () => Promise<unknown>) {
@@ -92,8 +96,8 @@ export function PresenterView() {
         className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
         data-testid="presenter-starting"
       >
-        <LoaderCircleIcon className="size-4 animate-spin" /> Waiting for you to choose what to
-        share…
+        <LoaderCircleIcon className="size-4 animate-spin" /> Choose what to share in the window your
+        browser opened…
       </div>
     );
   }
@@ -102,7 +106,8 @@ export function PresenterView() {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
         <Badge variant="destructive" className="gap-1.5">
-          <span className="size-1.5 animate-pulse rounded-full bg-white" aria-hidden="true" /> Live
+          <span className="size-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />{" "}
+          Live
         </Badge>
         <span className="truncate text-sm">
           You’re sharing {SOURCE_LABELS[source ?? "unknown"]}
@@ -113,18 +118,18 @@ export function PresenterView() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" data-testid="change-source">
-              <RefreshCwIcon /> Change source
+              <RefreshCwIcon /> Share something else
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => void run(() => changeSource({ surface: "browser" }))}>
-              Browser tab
+              <PanelTopIcon /> A browser tab
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void run(() => changeSource({ surface: "window" }))}>
-              Window
+              <AppWindowIcon /> A window
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void run(() => changeSource({ surface: "monitor" }))}>
-              Entire screen
+              <MonitorIcon /> Your whole screen
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -172,7 +177,9 @@ export function PresenterView() {
               data-testid="local-preview"
             />
           ) : (
-            <span className="text-sm text-white/60">Preview hidden</span>
+            <span className="text-sm text-white/60">
+              Preview hidden. Everyone else still sees your share.
+            </span>
           )}
           {previewToggle}
         </div>
@@ -199,7 +206,7 @@ export function PresenterView() {
           />
         ) : (
           <div className="flex aspect-video items-center justify-center text-sm text-white/60">
-            Preview hidden
+            Preview hidden. Everyone else still sees your share.
           </div>
         )}
         {previewToggle}
@@ -218,13 +225,13 @@ function SettingsDialog() {
     <Dialog>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" data-testid="stream-settings">
-          <Settings2Icon /> Settings
+          <Settings2Icon /> Sound &amp; quality
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-2xl" data-testid="stream-settings-dialog">
         <DialogHeader>
-          <DialogTitle>Stream settings</DialogTitle>
-          <DialogDescription>Changes apply to the live stream right away.</DialogDescription>
+          <DialogTitle>Sound &amp; quality</DialogTitle>
+          <DialogDescription>Changes reach everyone watching straight away.</DialogDescription>
         </DialogHeader>
         <StreamSettings />
         <ViewerList />
@@ -240,18 +247,18 @@ function StreamSettings() {
   const quality = usePreferencesStore((s) => s.quality);
   const viewers = usePeerStore((s) => s.peers.length);
   return (
-    <section className="flex flex-col gap-4 rounded-lg border p-4" aria-label="Stream settings">
+    <section className="flex flex-col gap-4 rounded-2xl border p-4" aria-label="Sound and quality">
       <div className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <Label htmlFor="presenter-audio">Share audio</Label>
+          <Label htmlFor="presenter-audio">Include sound</Label>
           <p className="text-xs text-muted-foreground" data-testid="audio-status">
             {hasAudio
               ? audioEnabled
-                ? "Viewers hear the shared audio."
-                : "Audio is muted for viewers."
+                ? "Everyone hears the sound from what you’re sharing."
+                : "The sound is muted for everyone watching."
               : shareAudioPref
-                ? "No audio was captured. To include it, share a tab and keep “Share tab audio” on in the picker."
-                : "Audio sharing is off. Turn it on, then change the source to capture audio."}
+                ? "No sound came through. Share a browser tab and keep “Also share tab audio” ticked in the browser’s window."
+                : "Sound is off. Turn it on, then share again to include it."}
           </p>
         </div>
         <Switch
@@ -261,11 +268,14 @@ function StreamSettings() {
           data-testid="presenter-audio"
         />
       </div>
-      <QualityPicker
-        value={quality}
-        onChange={(q: QualitySettings) => void run(() => updateQuality(q))}
-        viewers={viewers}
-      />
+      <div className="flex flex-col gap-2">
+        <span className="text-sm font-medium">Picture quality</span>
+        <QualityChoice
+          value={quality}
+          onChange={(q: QualitySettings) => void run(() => updateQuality(q))}
+          viewers={viewers}
+        />
+      </div>
     </section>
   );
 }
@@ -273,17 +283,18 @@ function StreamSettings() {
 function ViewerList() {
   const peers = usePeerStore((s) => s.peers);
   const participants = useParticipantStore((s) => s.participants);
+  const details = usePreferencesStore((s) => s.showDiagnostics);
   return (
     <section
-      className="flex flex-col gap-2 rounded-lg border p-4"
+      className="flex flex-col gap-2 rounded-2xl border p-4"
       aria-labelledby="viewers-heading"
     >
       <h3 id="viewers-heading" className="text-sm font-semibold">
-        Viewers
+        Who’s watching
       </h3>
       {peers.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          Nobody else is here yet. Invite someone to start watching.
+          Nobody else is here yet. Send your friends the invite link.
         </p>
       ) : (
         <ul className="flex flex-col gap-2" data-testid="viewer-list">
@@ -300,12 +311,21 @@ function ViewerList() {
                 data-state={peer.state}
               >
                 <span className="flex items-center justify-between gap-2">
-                  <span className="truncate font-medium">{name}</span>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Avatar name={name} className="size-6 text-[10px]" />
+                    <span className="truncate font-medium">{name}</span>
+                  </span>
+                  <span
+                    className={
+                      peer.state === "connected"
+                        ? "text-xs text-success"
+                        : "text-xs text-muted-foreground"
+                    }
+                  >
                     {PEER_STATE_LABELS[peer.state]}
                   </span>
                 </span>
-                {peer.state === "connected" && video && (
+                {details && peer.state === "connected" && video && (
                   <span className="text-xs text-muted-foreground tabular-nums">
                     {video.width && video.height ? `${video.height}p` : "—"} ·{" "}
                     {video.fps != null ? `${Math.round(video.fps)} FPS` : "—"} ·{" "}
