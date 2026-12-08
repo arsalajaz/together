@@ -20,13 +20,8 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: repoRoot,
   poweredByHeader: false,
   reactStrictMode: true,
-  transpilePackages: [
-    "@together/shared",
-    "@together/socket-client",
-    "@together/ui",
-    "@together/webrtc",
-  ],
-  // `/socket.io` is SOCKET_PATH in @together/shared (not imported: this file runs before the
+  transpilePackages: ["@vibe/shared", "@vibe/socket-client", "@vibe/ui", "@vibe/webrtc"],
+  // `/socket.io` is SOCKET_PATH in @vibe/shared (not imported: this file runs before the
   // workspace packages are transpiled). Clients request it without a trailing slash.
   async rewrites() {
     return [{ source: "/socket.io", destination: `${socketUpstream}/socket.io` }];

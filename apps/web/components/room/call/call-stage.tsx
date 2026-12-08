@@ -1,7 +1,7 @@
 "use client";
 
-import { PortalContainer } from "@together/ui/components/portal-container";
-import { cn } from "@together/ui/lib/utils";
+import { PortalContainer } from "@vibe/ui/components/portal-container";
+import { cn } from "@vibe/ui/lib/utils";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { resolveCallLayout } from "@/lib/call-layout";
@@ -18,7 +18,7 @@ import { CallStageContext, useLayoutInput, useStageContent } from "./use-stage";
  * by lib/call-layout.ts, with the call's controls. It is also what goes full screen, so the
  * layout (cameras beside a shared screen, a floating self view) stays in full screen.
  */
-export function CallStage({ content }: { content: ReactNode }) {
+export function CallStage({ content, resting = false }: { content: ReactNode; resting?: boolean }) {
   const stageContent = useStageContent();
   const input = useLayoutInput(stageContent !== null);
   const preferredPlacement = usePreferencesStore((s) => s.callStripPlacement);
@@ -64,7 +64,7 @@ export function CallStage({ content }: { content: ReactNode }) {
         <section
           ref={setStage}
           aria-label="Call"
-          className={cn("flex min-h-80 flex-1 flex-col gap-2", fullscreen && "bg-background p-3")}
+          className={cn("flex min-h-80 flex-1 flex-col gap-3", fullscreen && "bg-background p-3")}
           data-testid="call-stage"
           data-fullscreen={fullscreen}
         >
@@ -75,7 +75,7 @@ export function CallStage({ content }: { content: ReactNode }) {
             variant="page"
             content={content}
           />
-          <CallControls variant="page" />
+          <CallControls variant="page" className={cn(resting && "opacity-0")} />
         </section>
       </PortalContainer>
       {stageContent === "viewing" && !contentShown && <ShareAudio />}

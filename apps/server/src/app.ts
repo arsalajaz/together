@@ -1,7 +1,7 @@
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
-import { LIMITS, SOCKET_PATH } from "@together/shared";
+import { LIMITS, SOCKET_PATH } from "@vibe/shared";
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import { Server } from "socket.io";
 import type { ServerConfig } from "./config/env";
@@ -17,7 +17,7 @@ import {
 import { SessionTokenService } from "./participants/session-tokens";
 import { InMemoryRoomRepository, type RoomRepository } from "./rooms/room-repository";
 import { RoomService } from "./rooms/room-service";
-import { attachGateway, createSink, type TogetherServer } from "./socket/gateway";
+import { attachGateway, createSink, type VibeServer } from "./socket/gateway";
 
 export interface AppOptions {
   config: ServerConfig;
@@ -28,15 +28,15 @@ export interface AppOptions {
   prettyLogs?: boolean;
 }
 
-export interface TogetherApp {
+export interface VibeApp {
   fastify: FastifyInstance;
-  io: TogetherServer;
+  io: VibeServer;
   service: RoomService;
   listen(): Promise<string>;
   close(): Promise<void>;
 }
 
-export async function buildApp(options: AppOptions): Promise<TogetherApp> {
+export async function buildApp(options: AppOptions): Promise<VibeApp> {
   const { config } = options;
   const clock = options.clock ?? systemClock;
 
@@ -57,7 +57,7 @@ export async function buildApp(options: AppOptions): Promise<TogetherApp> {
   await fastify.register(cors, { origin: config.allowedOrigins, credentials: false });
   await fastify.register(rateLimit, { max: 120, timeWindow: "1 minute" });
 
-  const io: TogetherServer = new Server(fastify.server, {
+  const io: VibeServer = new Server(fastify.server, {
     path: SOCKET_PATH,
     // Match `/socket.io` with or without a trailing slash: current clients omit it so the request
     // can pass through the web app's rewrite (see packages/socket-client).

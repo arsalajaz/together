@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Figtree, Fraunces } from "next/font/google";
+import { Inter } from "next/font/google";
 import { headers } from "next/headers";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
@@ -7,27 +7,27 @@ import { Providers } from "@/components/providers";
 import { readRuntimeConfig } from "@/lib/config";
 import "./globals.css";
 
-// Downloaded at build time and served from this app: no requests to Google at runtime.
-const heading = Fraunces({
+// The fallback after the system font (SF Pro on Apple devices): downloaded at build time and
+// served from this app, never from Google. Not preloaded, so devices with SF Pro never fetch it.
+const body = Inter({
   subsets: ["latin"],
-  axes: ["SOFT", "opsz"],
-  variable: "--font-heading",
+  variable: "--font-body",
   display: "swap",
+  preload: false,
 });
-const body = Figtree({ subsets: ["latin"], variable: "--font-body", display: "swap" });
 
 export const metadata: Metadata = {
-  title: { default: "Together", template: "%s · Together" },
+  title: { default: "Vibe", template: "%s · Vibe" },
   description:
-    "Movie night with friends, wherever they are: a private room to share a screen or sync Netflix, and talk while you watch.",
+    "Your living room, wherever you are: a private room to watch something with friends, share a screen or sync Netflix, and talk while you watch.",
   referrer: "no-referrer",
 };
 
 export const viewport: Viewport = {
   colorScheme: "dark light",
   themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#140e0b" },
-    { media: "(prefers-color-scheme: light)", color: "#fbf6ee" },
+    { media: "(prefers-color-scheme: dark)", color: "#101012" },
+    { media: "(prefers-color-scheme: light)", color: "#faf6f4" },
   ],
 };
 
@@ -37,7 +37,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const nonce = (await headers()).get("x-nonce") ?? undefined;
   const config = readRuntimeConfig();
   return (
-    <html lang="en" className={`${heading.variable} ${body.variable}`} suppressHydrationWarning>
+    <html lang="en" className={body.variable} suppressHydrationWarning>
       <body className="min-h-dvh font-sans">
         <Providers config={config} nonce={nonce}>
           {children}

@@ -1,4 +1,4 @@
-import type { QualityPreset, VideoCodecPreference } from "@together/shared";
+import type { QualityPreset, VideoCodecPreference } from "@vibe/shared";
 
 export interface CodecLike {
   mimeType: string;

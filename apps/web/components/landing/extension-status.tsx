@@ -14,11 +14,11 @@ export function ExtensionStatus() {
   if (!installed) return null;
   return (
     <p
-      className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/10 px-4 py-3 text-sm font-medium text-success"
+      className="flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-3 text-sm font-medium text-success"
       data-testid="extension-installed"
     >
-      <CheckCircle2Icon className="size-4 shrink-0" /> You already have the Together extension in
-      this browser. You’re all set.
+      <CheckCircle2Icon className="size-4 shrink-0" /> You already have the Vibe extension in this
+      browser. You’re all set.
     </p>
   );
 }

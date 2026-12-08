@@ -9,7 +9,7 @@ import {
   type RoomState,
   type ScreenState,
   type ViewingMode,
-} from "@together/shared";
+} from "@vibe/shared";
 
 export interface ConnectionRecord {
   socketId: string;

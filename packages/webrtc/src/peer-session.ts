@@ -1,4 +1,4 @@
-import { SerialQueue } from "@together/shared/playback";
+import { SerialQueue } from "@vibe/shared/playback";
 import { enableOpusStereo } from "./sdp";
 
 export type SignalMessage =
@@ -98,7 +98,7 @@ export class PeerSession {
             break;
         }
       } catch (error) {
-        this.options.logger?.warn("[together] signaling error", error);
+        this.options.logger?.warn("[vibe] signaling error", error);
       }
     });
   }
@@ -173,7 +173,7 @@ export class PeerSession {
         });
       }
     } catch (error) {
-      this.options.logger?.warn("[together] negotiation failed", error);
+      this.options.logger?.warn("[vibe] negotiation failed", error);
     } finally {
       this.makingOffer = false;
       this.flushRenegotiation();
@@ -235,7 +235,7 @@ export class PeerSession {
       try {
         await this.pc.addIceCandidate(candidate);
       } catch (error) {
-        this.options.logger?.debug("[together] dropped stale ICE candidate", error);
+        this.options.logger?.debug("[vibe] dropped stale ICE candidate", error);
       }
     }
   }

@@ -1,4 +1,4 @@
-import { AppError, DEFAULT_QUALITY_SETTINGS } from "@together/shared";
+import { AppError, DEFAULT_QUALITY_SETTINGS } from "@vibe/shared";
 import { describe, expect, it } from "vitest";
 import { readRuntimeConfig } from "@/lib/config";
 import { errorMessage } from "@/lib/errors";
@@ -8,8 +8,10 @@ import {
   formatDrift,
   formatTimecode,
   initials,
+  joinNames,
   parseRoomInput,
   peopleCount,
+  roomTitle,
 } from "@/lib/format";
 import { QUALITY_CHOICES, matchQualityChoice } from "@/lib/quality-choices";
 import { createSilentWav } from "@/lib/wav";
@@ -36,7 +38,7 @@ describe("readRuntimeConfig", () => {
 describe("parseRoomInput", () => {
   it("accepts bare room ids and invitation links", () => {
     expect(parseRoomInput(ROOM_ID)).toBe(ROOM_ID);
-    expect(parseRoomInput(`  https://together.example.com/room/${ROOM_ID}  `)).toBe(ROOM_ID);
+    expect(parseRoomInput(`  https://vibe.example.com/room/${ROOM_ID}  `)).toBe(ROOM_ID);
     expect(parseRoomInput(`http://localhost:3000/room/${ROOM_ID}?ref=x#top`)).toBe(ROOM_ID);
   });
 
@@ -44,7 +46,7 @@ describe("parseRoomInput", () => {
     expect(parseRoomInput("")).toBeNull();
     expect(parseRoomInput("short")).toBeNull();
     expect(parseRoomInput(`${ROOM_ID}x`)).toBeNull();
-    expect(parseRoomInput("https://together.example.com/room/not a room id!!")).toBeNull();
+    expect(parseRoomInput("https://vibe.example.com/room/not a room id!!")).toBeNull();
   });
 });
 
@@ -73,6 +75,7 @@ describe("formatting", () => {
     expect(initials("Ada Lovelace")).toBe("AL");
     expect(initials("  grace  brewster  hopper ")).toBe("GH");
     expect(initials("x")).toBe("X");
+    expect(initials("Sarah")).toBe("S");
     expect(initials("   ")).toBe("?");
   });
 });
@@ -115,6 +118,24 @@ describe("avatars and counts", () => {
   it("says person or people", () => {
     expect(peopleCount(1)).toBe("1 person");
     expect(peopleCount(3)).toBe("3 people");
+  });
+});
+
+describe("names in sentences", () => {
+  it("joins names with commas and “and”, then counts the rest", () => {
+    expect(joinNames([])).toBe("");
+    expect(joinNames(["Sarah"])).toBe("Sarah");
+    expect(joinNames(["Sarah", "Sam"])).toBe("Sarah and Sam");
+    expect(joinNames(["Sarah", "Sam", "Jo"])).toBe("Sarah, Sam and 1 other");
+    expect(joinNames(["Sarah", "Sam", "Jo", "Kim"])).toBe("Sarah, Sam and 2 others");
+    expect(joinNames(["Sarah", "Sam", "Jo"], 3)).toBe("Sarah, Sam and Jo");
+  });
+
+  it("names the room after the host, and the two of you when there are two", () => {
+    expect(roomTitle(undefined, [])).toBe("Watch room");
+    expect(roomTitle("Arsal", [])).toBe("Arsal’s room");
+    expect(roomTitle("Arsal", ["Sarah"])).toBe("Arsal & Sarah’s room");
+    expect(roomTitle("Arsal", ["Sarah", "Sam"])).toBe("Arsal’s room");
   });
 });
 

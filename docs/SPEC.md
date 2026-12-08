@@ -1,8 +1,8 @@
-# Together — AI Development Agent Instructions
+# Vibe — AI Development Agent Instructions
 
 ## 1. Project objective
 
-Build a production-quality, self-hosted watch-party application called **Together** that allows two or more users to watch content together remotely.
+Build a production-quality, self-hosted watch-party application called **Vibe** that allows two or more users to watch content together remotely.
 
 The application must support two primary modes:
 
@@ -48,7 +48,7 @@ Avoid introducing unnecessary third-party services, paid APIs, or proprietary de
 Organize the application as a monorepo:
 
 ```text
-together/
+vibe/
 ├── apps/
 │   ├── web/
 │   │   ├── app/
@@ -167,7 +167,7 @@ Users must be able to:
 Example invitation URL:
 
 ```text
-https://together.example.com/room/{roomId}
+https://vibe.example.com/room/{roomId}
 ```
 
 Use cryptographically secure, non-guessable room identifiers and authorized participant sessions.
@@ -686,7 +686,7 @@ Provide documentation for:
 
 Provide a simple, polished landing page containing:
 
-- Together branding.
+- Vibe branding.
 - Create room button.
 - Join room input.
 - Netflix Party introduction.

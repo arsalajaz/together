@@ -12,7 +12,7 @@ umask 077
 config=/tmp/turnserver.conf
 cp /etc/coturn/turnserver.base.conf "$config"
 printf 'static-auth-secret=%s\n' "$TURN_SHARED_SECRET" >> "$config"
-printf 'realm=%s\n' "${TURN_REALM:-together}" >> "$config"
+printf 'realm=%s\n' "${TURN_REALM:-vibe}" >> "$config"
 if [ -n "${TURN_EXTERNAL_IP:-}" ]; then
   printf 'external-ip=%s\n' "$TURN_EXTERNAL_IP" >> "$config"
 fi

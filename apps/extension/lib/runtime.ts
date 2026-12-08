@@ -25,7 +25,7 @@ export async function request<T = unknown>(to: Target, message: unknown): Promis
 export function notify(to: Target, message: unknown): void {
   browser.runtime.sendMessage(envelope(to, message)).catch((error: unknown) => {
     if (!NO_RECEIVER.test(errorText(error)))
-      console.warn("[together] message failed", errorText(error));
+      console.warn("[vibe] message failed", errorText(error));
   });
 }
 
@@ -35,7 +35,7 @@ export async function notifyTab(tabId: number, to: Target, message: unknown): Pr
     await browser.tabs.sendMessage(tabId, envelope(to, message));
   } catch (error) {
     if (!NO_RECEIVER.test(errorText(error)))
-      console.warn("[together] tab message failed", errorText(error));
+      console.warn("[vibe] tab message failed", errorText(error));
   }
 }
 

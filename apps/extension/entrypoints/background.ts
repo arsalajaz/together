@@ -1,5 +1,5 @@
-import { DEFAULT_QUALITY_SETTINGS } from "@together/shared";
-import type { PageRequest } from "@together/shared/extension-protocol";
+import { DEFAULT_QUALITY_SETTINGS } from "@vibe/shared";
+import type { PageRequest } from "@vibe/shared/extension-protocol";
 import { browser, type Browser } from "wxt/browser";
 import { WEB_ORIGIN, WEB_URL, roomUrl } from "@/lib/config";
 import {
@@ -309,7 +309,7 @@ export default defineBackground(() => {
 
   serve("background", backgroundRequestSchema, (message, sender) =>
     handle(message, sender).catch((error: unknown) => {
-      console.warn("[together]", message.type, errorText(error));
+      console.warn("[vibe]", message.type, errorText(error));
       throw error;
     }),
   );
@@ -358,5 +358,5 @@ export default defineBackground(() => {
   void (async () => {
     const persisted = await loadPersisted();
     if (persisted.session && !(await hasOffscreen())) await ensureOffscreen();
-  })().catch((error: unknown) => console.warn("[together] restore failed", errorText(error)));
+  })().catch((error: unknown) => console.warn("[vibe] restore failed", errorText(error)));
 });

@@ -1,4 +1,4 @@
-import type { ExtensionStatus } from "@together/shared/extension-protocol";
+import type { ExtensionStatus } from "@vibe/shared/extension-protocol";
 import { create } from "zustand";
 
 interface ExtensionStore {

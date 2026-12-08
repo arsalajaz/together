@@ -1,7 +1,7 @@
 "use client";
 
-import type { ViewingMode } from "@together/shared";
-import { Button } from "@together/ui/components/button";
+import type { ViewingMode } from "@vibe/shared";
+import { Button } from "@vibe/ui/components/button";
 import {
   Dialog,
   DialogContent,
@@ -9,23 +9,19 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@together/ui/components/dialog";
-import { Tabs, TabsList, TabsTrigger } from "@together/ui/components/tabs";
-import { Tooltip } from "@together/ui/components/tooltip";
-import { cn } from "@together/ui/lib/utils";
-import { MonitorPlayIcon, TvMinimalPlayIcon } from "lucide-react";
+} from "@vibe/ui/components/dialog";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useCanControl, useRoomClient } from "@/hooks/use-room";
+import { useRoomClient } from "@/hooks/use-room";
 import { errorMessage } from "@/lib/errors";
 import { roomActions } from "@/services/room-service";
 import { stopSharing } from "@/services/screen-share-service";
-import { useParticipantStore, useRoomStore } from "@/stores/room-store";
+import { useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
 
 export const MODE_NAMES: Record<ViewingMode, string> = {
   screen: "screen sharing",
-  netflix: "Netflix Party",
+  netflix: "Netflix",
 };
 
 /**
@@ -65,7 +61,7 @@ export function useModeChange(): { changeMode: (mode: ViewingMode) => void; dial
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setPending(null)}>
+          <Button variant="secondary" onClick={() => setPending(null)}>
             Keep sharing
           </Button>
           <Button
@@ -84,58 +80,4 @@ export function useModeChange(): { changeMode: (mode: ViewingMode) => void; dial
   );
 
   return { changeMode, dialog };
-}
-
-/** The header's switch between screen sharing and Netflix Party. */
-export function ModeSwitch({ className }: { className?: string }) {
-  const mode = useRoomStore((s) => s.room?.mode ?? "screen");
-  const ownerId = useRoomStore((s) => s.room?.ownerId);
-  const ownerName = useParticipantStore(
-    (s) => s.participants.find((p) => p.id === ownerId)?.displayName,
-  );
-  const canControl = useCanControl();
-  const { changeMode, dialog } = useModeChange();
-
-  const tabs = (
-    // Manual activation: switching changes what everyone watches, so it takes a click (or Enter),
-    // never just focus. Focus returning to a tab after the confirm dialog must not re-ask.
-    <Tabs value={mode} onValueChange={(v) => changeMode(v as ViewingMode)} activationMode="manual">
-      <TabsList aria-label="What the room is watching">
-        <TabsTrigger
-          value="screen"
-          disabled={!canControl}
-          className="max-sm:px-2"
-          data-testid="mode-screen"
-        >
-          <MonitorPlayIcon /> <span className="hidden md:inline">Screen share</span>
-          <span className="sr-only md:hidden">Screen share</span>
-        </TabsTrigger>
-        <TabsTrigger
-          value="netflix"
-          disabled={!canControl}
-          className="max-sm:px-2"
-          data-testid="mode-netflix"
-        >
-          <TvMinimalPlayIcon /> <span className="hidden md:inline">Netflix</span>
-          <span className="sr-only md:hidden">Netflix</span>
-        </TabsTrigger>
-      </TabsList>
-    </Tabs>
-  );
-
-  return (
-    <>
-      {canControl ? (
-        <div className={className}>{tabs}</div>
-      ) : (
-        <Tooltip content={`Only ${ownerName ?? "the host"} can switch what you’re watching`}>
-          {/* Disabled tabs don't get pointer events: the wrapper shows why. */}
-          <div className={cn("rounded-lg", className)} tabIndex={0}>
-            {tabs}
-          </div>
-        </Tooltip>
-      )}
-      {dialog}
-    </>
-  );
 }

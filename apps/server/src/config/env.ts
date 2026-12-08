@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { DEFAULTS, LIMITS } from "@together/shared";
+import { DEFAULTS, LIMITS } from "@vibe/shared";
 import { z } from "zod";
 
 const csv = z

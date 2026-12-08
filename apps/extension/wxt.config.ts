@@ -25,14 +25,14 @@ export default defineConfig({
   modules: ["@wxt-dev/module-react"],
   manifestVersion: 3,
   manifest: () => ({
-    name: "Together",
-    description: "Watch Netflix in sync with friends and share browser tabs to a Together room.",
+    name: "Vibe",
+    description: "Watch Netflix in sync with friends and share browser tabs to a Vibe room.",
     minimum_chrome_version: "116",
     // storage: session metadata; offscreen: socket, capture and WebRTC host;
     // tabCapture + activeTab: share the tab the popup was opened on, after a click.
     permissions: ["storage", "offscreen", "tabCapture", "activeTab"],
     host_permissions: ["https://www.netflix.com/*"],
-    action: { default_title: "Together" },
+    action: { default_title: "Vibe" },
     // Optional fixed key for a stable extension id (see docs/DEPLOYMENT.md).
     ...(process.env.WXT_EXTENSION_KEY ? { key: process.env.WXT_EXTENSION_KEY } : {}),
   }),

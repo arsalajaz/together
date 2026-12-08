@@ -1,6 +1,6 @@
 # Audio and video calls (WebRTC)
 
-Everyone in a room can join its call: voice and camera, alongside either viewing mode. Calls use native WebRTC, peer to peer, the same way as screen sharing ([WEBRTC.md](WEBRTC.md)). The Together server only keeps track of who is in the call and relays signaling. **It never receives, proxies or records media.**
+Everyone in a room can join its call: voice and camera, alongside either viewing mode. Calls use native WebRTC, peer to peer, the same way as screen sharing ([WEBRTC.md](WEBRTC.md)). The Vibe server only keeps track of who is in the call and relays signaling. **It never receives, proxies or records media.**
 
 > **Verification status:**
 >
@@ -48,7 +48,7 @@ The stage has three parts: a **main area**, a **strip** of smaller tiles beside 
 - **Full screen** puts the **whole stage** in full screen, so the strip, the floating tile and the controls stay where they are. Use the button in the controls, the button on the big tile, a double-click on the big tile, or the shared screen's own full-screen button and `f` key. To show only one camera in full screen, make it big and hide the strip.
 - **Picture-in-picture** opens the people (not the content) in a small window that stays on top of other tabs and apps, with mute, camera, back to the tab and leave. It is meant for Netflix mode, where the show plays in another tab. It uses Document Picture-in-Picture, so it is available in Chrome and Edge 116+ only. Where the browser offers it (Chrome's automatic picture-in-picture for video calls), switching to another tab during the call opens the window automatically.
 - **Presenting during a call:** your share on the stage shows its preview filling the space, with _Settings_ (share audio, quality and viewers, in a dialog), _Change source_ and _Stop sharing_ above it.
-- **Theater mode** (from the shared screen's controls) hides the room's header and side panel; the stage and its controls stay.
+- **Theater mode** (from the shared screen's controls) hides the room's header and the people panel; the stage and its controls stay.
 - **Sound:** a shared screen's sound keeps playing at your volume while its viewer is not on the stage (a person is shown big, or the share is a grid tile).
 
 The rules live in one pure function, `resolveCallLayout()` in `apps/web/lib/call-layout.ts`. It takes the call's members, whether there is content, the layout, the pin, your video setting and the last speaker, and returns what is big, what is in the strip and who floats. The components only draw the result.

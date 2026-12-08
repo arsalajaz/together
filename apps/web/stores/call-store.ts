@@ -1,4 +1,4 @@
-import type { CallPeerInfo } from "@together/webrtc";
+import type { CallPeerInfo } from "@vibe/webrtc";
 import { create } from "zustand";
 import type { StageItem } from "@/lib/call-layout";
 

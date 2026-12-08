@@ -10,9 +10,9 @@ import {
   type RoomState,
   type ScreenState,
   type VideoCodecPreference,
-} from "@together/shared";
-import type { TogetherClient } from "@together/socket-client";
-import { TypedEmitter } from "@together/socket-client";
+} from "@vibe/shared";
+import type { VibeClient } from "@vibe/socket-client";
+import { TypedEmitter } from "@vibe/socket-client";
 import { applyCodecPreferences, rankCodecsForHardware } from "./codecs";
 import { PeerSession } from "./peer-session";
 import {
@@ -52,7 +52,7 @@ type PresenterEvents = {
 };
 
 export interface PresenterOptions {
-  client: TogetherClient;
+  client: VibeClient;
   stream: MediaStream;
   source: CaptureSource;
   quality: QualitySettings;
@@ -66,7 +66,7 @@ export interface PresenterOptions {
  */
 export class PresenterSession {
   readonly events = new TypedEmitter<PresenterEvents>();
-  private readonly client: TogetherClient;
+  private readonly client: VibeClient;
   private readonly ice: IceServerCache;
   private readonly peers = new Map<string, PresenterPeer>();
   private readonly offs: Array<() => void> = [];
@@ -244,7 +244,7 @@ export class PresenterSession {
     } catch (error) {
       // Not fatal (the stream keeps the browser's defaults), but quality settings then have
       // no effect on this viewer, so say so.
-      this.logger?.warn("[together] could not apply video quality settings", error);
+      this.logger?.warn("[vibe] could not apply video quality settings", error);
     }
   }
 
@@ -435,7 +435,7 @@ type ViewerEvents = {
 };
 
 export interface ViewerOptions {
-  client: TogetherClient;
+  client: VibeClient;
   sessionId: string;
   presenter: PeerAddress;
   /** Expected frame rate (for quality classification). */
@@ -449,7 +449,7 @@ export interface ViewerOptions {
  */
 export class ViewerSession {
   readonly events = new TypedEmitter<ViewerEvents>();
-  private readonly client: TogetherClient;
+  private readonly client: VibeClient;
   private readonly ice: IceServerCache;
   private readonly sessionIdValue: string;
   private readonly presenter: PeerAddress;

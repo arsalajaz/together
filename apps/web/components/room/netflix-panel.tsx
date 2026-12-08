@@ -1,10 +1,10 @@
 "use client";
 
-import { createCommandId, expectedPosition, type PlaybackState } from "@together/shared";
-import { sendPlaybackCommand } from "@together/socket-client";
-import { Badge } from "@together/ui/components/badge";
-import { Button } from "@together/ui/components/button";
-import { cn } from "@together/ui/lib/utils";
+import { createCommandId, expectedPosition, type PlaybackState } from "@vibe/shared";
+import { sendPlaybackCommand } from "@vibe/socket-client";
+import { Badge } from "@vibe/ui/components/badge";
+import { Button } from "@vibe/ui/components/button";
+import { cn } from "@vibe/ui/lib/utils";
 import {
   ArrowRightIcon,
   CheckCircle2Icon,
@@ -30,6 +30,7 @@ import { useParticipantStore, usePlaybackStore } from "@/stores/room-store";
 import { InviteCard } from "./invite-card";
 import { useModeChange } from "./mode-switch";
 import { IN_SYNC_MS } from "./participant-list";
+import { Greeting } from "./share-picker";
 
 export function NetflixPanel() {
   const playback = usePlaybackStore((s) => s.playback);
@@ -40,18 +41,23 @@ export function NetflixPanel() {
   if (!playback) return null;
   return (
     <div
-      className="mx-auto flex w-full max-w-3xl flex-col gap-5 py-2 sm:py-4"
+      className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-end gap-4 pt-[18dvh] sm:pt-[26dvh]"
       data-testid="netflix-panel"
     >
-      {alone && <InviteCard />}
+      <div className="flex flex-col items-center gap-5 pb-2 text-center">
+        <Greeting
+          title="Netflix night."
+          text="Everyone watches on their own account. Vibe keeps play, pause and skipping in step."
+        />
+        {alone && <InviteCard />}
+      </div>
       {/* Until this person is set up, getting set up comes first. */}
       {!ready && <SetupChecklist ready={false} />}
       <NowPlaying playback={playback} />
       <Readiness />
       {ready && <SetupChecklist ready />}
-      <p className="text-sm text-muted-foreground">
-        Everyone watches on their own Netflix account. Together just keeps you in step: it never
-        sees your Netflix login or the video.
+      <p className="text-center text-sm text-muted-foreground">
+        Vibe never sees your Netflix login or the video.
         {canControl && (
           <>
             {" "}
@@ -61,7 +67,7 @@ export function NetflixPanel() {
               onClick={() => changeMode("screen")}
               data-testid="switch-to-screen"
             >
-              Share a tab instead
+              Share your screen instead
             </Button>
           </>
         )}
@@ -107,18 +113,15 @@ function NowPlaying({ playback }: { playback: PlaybackState }) {
 
   return (
     <section
-      className="relative flex flex-col gap-5 overflow-hidden rounded-3xl border bg-card p-5 sm:p-6"
+      className="glass relative flex flex-col gap-5 overflow-hidden rounded-3xl p-5 sm:p-6"
       aria-labelledby="now-playing-heading"
     >
-      <div className="absolute inset-0 bg-glow opacity-60" aria-hidden="true" />
       <div className="relative flex items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-xs font-semibold tracking-wider text-primary uppercase">
-            Now playing
-          </span>
+          <span className="text-xs font-semibold text-muted-foreground">Now playing</span>
           <h2
             id="now-playing-heading"
-            className="truncate font-display text-2xl font-semibold"
+            className="truncate font-display text-2xl font-bold"
             data-testid="netflix-title"
           >
             {playback.mediaId ? (playback.title ?? "Something on Netflix") : "Nothing picked yet"}
@@ -199,7 +202,7 @@ function Readiness() {
   const details = usePreferencesStore((s) => s.showDiagnostics);
   return (
     <section
-      className="flex flex-col gap-3 rounded-2xl border p-5"
+      className="glass flex flex-col gap-3 rounded-2xl p-5"
       aria-labelledby="readiness-heading"
     >
       <h3 id="readiness-heading" className="text-sm font-semibold">
@@ -255,10 +258,10 @@ function SetupChecklist({ ready }: { ready: boolean }) {
 
   const steps = (
     <ol className="flex flex-col gap-3">
-      <Step done={installed === true} label="Get the Together extension" testId="step-extension">
+      <Step done={installed === true} label="Get the Vibe extension" testId="step-extension">
         {installed === false && (
           <>
-            Netflix Party needs a small Chrome extension.{" "}
+            Watching Netflix together needs a small Chrome extension.{" "}
             <Link
               href="/extension"
               className="inline-flex items-center gap-0.5 font-medium text-primary underline-offset-4 hover:underline"
@@ -295,7 +298,7 @@ function SetupChecklist({ ready }: { ready: boolean }) {
 
   if (ready) {
     return (
-      <details className="group rounded-2xl border p-4" data-testid="netflix-setup">
+      <details className="glass group rounded-2xl p-4" data-testid="netflix-setup">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
           <span className="flex items-center gap-2 text-success">
             <CheckCircle2Icon className="size-4" aria-hidden="true" /> You’re all set
@@ -311,13 +314,13 @@ function SetupChecklist({ ready }: { ready: boolean }) {
   }
   return (
     <section
-      className="flex flex-col gap-4 rounded-3xl border border-primary/40 bg-primary/5 p-5 sm:p-6"
+      className="glass flex flex-col gap-4 rounded-3xl p-5 ring-2 ring-primary/25 sm:p-6"
       aria-labelledby="setup-heading"
       data-testid="netflix-setup"
     >
       <div className="flex flex-col gap-1">
-        <h2 id="setup-heading" className="font-display text-xl font-semibold">
-          Get set up for Netflix Party
+        <h2 id="setup-heading" className="font-display text-xl font-bold">
+          Get set up for Netflix
         </h2>
         <p className="text-sm text-muted-foreground">
           A few quick steps, and you’ll be watching in step with everyone.

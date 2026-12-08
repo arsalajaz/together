@@ -1,6 +1,6 @@
 name: Deploy (CapRover)
 
-# Builds the single Together image (web app + signaling server), pushes it to GHCR and deploys it
+# Builds the single Vibe image (web app + signaling server), pushes it to GHCR and deploys it
 # to one CapRover app. A deployment restarts the container, which ends every active room.
 # Runs on every push to main, and can also be started by hand to pick the platform.
 on:
@@ -84,7 +84,7 @@ jobs:
       - name: Set image names
         id: vars
         run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/together"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/vibe"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
           echo "image-url=${IMAGE}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           echo "Deploying ${IMAGE}:${GITHUB_SHA} (${PLATFORM})"

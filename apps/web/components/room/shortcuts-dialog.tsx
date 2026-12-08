@@ -6,7 +6,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "@together/ui/components/dialog";
+} from "@vibe/ui/components/dialog";
 import { Fragment, useEffect } from "react";
 import { useRoomUiStore } from "@/stores/room-ui-store";
 

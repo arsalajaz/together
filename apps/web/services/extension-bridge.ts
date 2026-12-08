@@ -4,7 +4,7 @@ import {
   extensionEnvelopeSchema,
   type ExtensionStatus,
   type PageRequest,
-} from "@together/shared/extension-protocol";
+} from "@vibe/shared/extension-protocol";
 
 type Pending = {
   resolve: (value: unknown) => void;
@@ -13,8 +13,8 @@ type Pending = {
 };
 
 /**
- * Talks to the Together extension through window.postMessage. The extension's bridge content
- * script only runs on trusted Together origins and validates every message.
+ * Talks to the Vibe extension through window.postMessage. The extension's bridge content
+ * script only runs on trusted Vibe origins and validates every message.
  */
 class ExtensionBridge {
   private readonly pending = new Map<string, Pending>();

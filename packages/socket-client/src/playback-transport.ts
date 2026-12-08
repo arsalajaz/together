@@ -1,15 +1,15 @@
-import { AppError, type ErrorCode, type PlaybackReadyRequest } from "@together/shared";
+import { AppError, type ErrorCode, type PlaybackReadyRequest } from "@vibe/shared";
 import type {
   CommandOutcome,
   PlaybackCommand,
   SyncController,
   SyncTransport,
-} from "@together/shared/sync-controller";
-import type { TogetherClient } from "./client";
+} from "@vibe/shared/sync-controller";
+import type { VibeClient } from "./client";
 
 /** Sends a playback command over the socket and normalises the outcome. */
 export async function sendPlaybackCommand(
-  client: TogetherClient,
+  client: VibeClient,
   command: PlaybackCommand,
 ): Promise<CommandOutcome> {
   try {
@@ -63,8 +63,8 @@ export async function sendPlaybackCommand(
   }
 }
 
-/** SyncTransport backed directly by a TogetherClient (web app harness, extension host). */
-export function createSocketSyncTransport(client: TogetherClient): SyncTransport {
+/** SyncTransport backed directly by a VibeClient (web app harness, extension host). */
+export function createSocketSyncTransport(client: VibeClient): SyncTransport {
   return {
     sendCommand: (command) => sendPlaybackCommand(client, command),
     reportStatus: (status: PlaybackReadyRequest) => {
@@ -82,11 +82,11 @@ export function createSocketSyncTransport(client: TogetherClient): SyncTransport
 }
 
 /**
- * Feeds a SyncController with the room's authoritative playback state from a TogetherClient:
+ * Feeds a SyncController with the room's authoritative playback state from a VibeClient:
  * broadcasts, resync requests, full snapshots (after reconnecting) and room settings.
  */
 export function bindSyncController(
-  client: TogetherClient,
+  client: VibeClient,
   controller: Pick<SyncController, "applyRemoteState" | "forceResync" | "setAutoSync">,
 ): () => void {
   const offs = [
@@ -108,7 +108,7 @@ export function bindSyncController(
 }
 
 /** Whether this client's participant may control playback under the room's settings. */
-export function canControlPlayback(client: TogetherClient): boolean {
+export function canControlPlayback(client: VibeClient): boolean {
   const room = client.room;
   if (!room || !client.participantId) return false;
   return !room.settings.hostOnlyControls || room.ownerId === client.participantId;

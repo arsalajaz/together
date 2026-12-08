@@ -1,6 +1,6 @@
 // Copies RNNoise's AudioWorklet and WebAssembly builds (background noise reduction in calls) into
 // public/rnnoise, where the browser loads them. Runs before `next dev` and `next build`; the copies
-// are not committed. They are resolved through @together/webrtc, which depends on the library,
+// are not committed. They are resolved through @vibe/webrtc, which depends on the library,
 // so the files always match the version its code was written for.
 import { copyFileSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";

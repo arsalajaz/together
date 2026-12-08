@@ -1,4 +1,4 @@
-import type { StreamStats } from "@together/webrtc";
+import type { StreamStats } from "@vibe/webrtc";
 import { create } from "zustand";
 
 interface DiagnosticsStore {

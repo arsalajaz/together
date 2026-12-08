@@ -1,82 +1,84 @@
 "use client";
 
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@together/ui/components/sheet";
-import { cn } from "@together/ui/lib/utils";
-import { useState } from "react";
+import { cn } from "@vibe/ui/lib/utils";
+import { useEffect } from "react";
+import { LivingRoom } from "@/components/living-room";
+import { useIdle } from "@/hooks/use-idle";
+import { useFocusMode } from "@/hooks/use-room";
 import { useCallStore } from "@/stores/call-store";
-import { usePreferencesStore } from "@/stores/preferences-store";
 import { useRoomStore } from "@/stores/room-store";
+import { useRoomUiStore } from "@/stores/room-ui-store";
 import { useScreenStore } from "@/stores/screen-store";
 import { CallAudio } from "./call-audio";
 import { CallLobby } from "./call/call-lobby";
 import { CallStage } from "./call/call-stage";
-import { DiagnosticsPanel } from "./diagnostics-panel";
+import { InviteDialog } from "./invite-dialog";
 import { NetflixPanel } from "./netflix-panel";
-import { ParticipantList } from "./participant-list";
+import { PeoplePanel } from "./people-panel";
 import { PresenceTicker } from "./presence-ticker";
+import { RoomDock } from "./room-dock";
 import { RoomHeader } from "./room-header";
 import { ScreenStage } from "./screen-stage";
 import { SettingsDialog } from "./settings-dialog";
 import { ShortcutsDialog, useShortcutsKey } from "./shortcuts-dialog";
 
-const DESKTOP_QUERY = "(min-width: 1024px)";
-
+/**
+ * A virtual living room: while nothing is on, the illustration, a greeting and two clear things to
+ * do. Once something is shared (or the call starts) the content takes over and the floating
+ * header and dock fade away when the pointer rests, coming back on any movement.
+ */
 export function RoomLayout() {
   const mode = useRoomStore((s) => s.room?.mode ?? "screen");
   const theater = useScreenStore((s) => s.theater);
   const inCall = useCallStore((s) => s.joined);
-  const showDiagnostics = usePreferencesStore((s) => s.showDiagnostics);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const focus = useFocusMode();
+  const { ref, idle } = useIdle<HTMLDivElement>(3_000);
   useShortcutsKey();
-
-  function toggleSidebar() {
-    if (window.matchMedia(DESKTOP_QUERY).matches) setSidebarOpen((open) => !open);
-    else setSheetOpen(true);
-  }
+  // The people panel follows the room again in the next room.
+  useEffect(() => () => useRoomUiStore.getState().setPeopleOpen(null), []);
 
   const content = mode === "screen" ? <ScreenStage /> : <NetflixPanel />;
-
-  const sidebar = (
-    <div className="flex flex-col gap-6">
-      <ParticipantList />
-      {showDiagnostics && <DiagnosticsPanel />}
-    </div>
-  );
+  // Faded, not removed: still clickable and focusable, and back on any pointer movement.
+  const resting = focus && idle && "opacity-0";
 
   return (
-    <div className="relative flex h-dvh flex-col bg-background" data-testid="room" data-mode={mode}>
-      {!theater && <RoomHeader onToggleSidebar={toggleSidebar} />}
-      <div className="flex min-h-0 flex-1">
-        <main
+    <div
+      ref={ref}
+      className="relative flex h-dvh flex-col overflow-hidden bg-background"
+      data-testid="room"
+      data-mode={mode}
+      data-focus={focus}
+    >
+      {!focus && (
+        <LivingRoom
+          preload
           className={cn(
-            "flex min-w-0 flex-1 flex-col overflow-y-auto",
-            theater ? "p-0" : "p-3 sm:p-4",
+            "absolute inset-x-0 top-0 h-[44dvh]",
+            // Netflix mode has more to show (setup, what's playing), so less room for the picture.
+            mode === "screen" ? "sm:h-[58dvh] md:h-[74dvh]" : "md:h-[46dvh]",
           )}
-        >
-          {inCall ? <CallStage content={content} /> : content}
-        </main>
-        {sidebarOpen && !theater && (
-          <aside
-            className="hidden w-80 shrink-0 overflow-y-auto border-l bg-card/40 p-4 lg:block"
-            data-testid="sidebar"
-          >
-            {sidebar}
-          </aside>
+        />
+      )}
+      {!theater && (
+        <RoomHeader className={cn("transition-opacity duration-300 ease-out", resting)} />
+      )}
+      <main
+        className={cn(
+          "relative z-10 flex min-w-0 flex-1 flex-col overflow-y-auto",
+          theater ? "p-0" : "px-3 pt-3 sm:px-4",
+          !theater && (inCall ? "pb-3" : "pb-24 sm:pb-28"),
         )}
-      </div>
+      >
+        {inCall ? <CallStage content={content} resting={!!resting} /> : content}
+      </main>
+      {!theater && !inCall && <RoomDock className={cn(resting)} />}
+      <PeoplePanel />
       <CallAudio />
       <PresenceTicker />
       <CallLobby />
+      <InviteDialog />
       <SettingsDialog />
       <ShortcutsDialog />
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-        <SheetContent side="right" className="overflow-y-auto" data-testid="sidebar-sheet">
-          <SheetTitle className="sr-only">Room details</SheetTitle>
-          <SheetDescription className="sr-only">Who’s in the room</SheetDescription>
-          {sidebar}
-        </SheetContent>
-      </Sheet>
     </div>
   );
 }

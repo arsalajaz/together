@@ -1,4 +1,4 @@
-import { DEFAULT_QUALITY_SETTINGS, type QualitySettings } from "@together/shared";
+import { DEFAULT_QUALITY_SETTINGS, type QualitySettings } from "@vibe/shared";
 
 export type QualityChoiceId = "saver" | "sharp" | "best";
 

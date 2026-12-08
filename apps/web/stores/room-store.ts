@@ -6,7 +6,7 @@ import type {
   RoomState,
   ScreenState,
   ViewingMode,
-} from "@together/shared";
+} from "@vibe/shared";
 import { create } from "zustand";
 
 interface RoomMeta {

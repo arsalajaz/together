@@ -1,13 +1,14 @@
 "use client";
 
-import type { RoomPreview } from "@together/shared";
-import { Button } from "@together/ui/components/button";
-import { Input } from "@together/ui/components/input";
-import { Label } from "@together/ui/components/label";
-import { isDisplayCaptureSupported } from "@together/webrtc";
+import type { RoomPreview } from "@vibe/shared";
+import { Button } from "@vibe/ui/components/button";
+import { Input } from "@vibe/ui/components/input";
+import { Label } from "@vibe/ui/components/label";
+import { isDisplayCaptureSupported } from "@vibe/webrtc";
 import { ArrowRightIcon, LoaderCircleIcon, SmartphoneIcon } from "lucide-react";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { Avatar } from "@/components/avatar";
+import { LivingRoom } from "@/components/living-room";
 import { Logo } from "@/components/logo";
 import { useRoomClient } from "@/hooks/use-room";
 import { peopleCount } from "@/lib/format";
@@ -21,7 +22,7 @@ const noopSubscribe = () => () => undefined;
 function activity(preview: RoomPreview): string {
   const parts = [`${peopleCount(preview.participantCount)} here`];
   if (preview.sharing) parts.push("watching a shared screen");
-  else if (preview.mode === "netflix") parts.push("Netflix Party");
+  else if (preview.mode === "netflix") parts.push("watching Netflix");
   if (preview.inCall > 0) parts.push(`${preview.inCall} in the call`);
   return parts.join(" · ");
 }
@@ -44,16 +45,17 @@ export function JoinGate({ roomId }: { roomId: string }) {
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-glow p-5">
+    <main className="relative flex min-h-dvh flex-col items-center justify-end overflow-hidden p-5 sm:justify-center">
+      <LivingRoom preload className="absolute inset-x-0 top-0 h-[60dvh] sm:h-[80dvh]" />
       <form
         onSubmit={onSubmit}
-        className="flex w-full max-w-md flex-col gap-6 rounded-3xl border bg-card/90 p-6 shadow-2xl shadow-black/10 backdrop-blur duration-300 animate-in fade-in zoom-in-95 sm:p-8"
+        className="glass relative flex w-full max-w-md flex-col gap-6 rounded-3xl p-6 duration-300 ease-out animate-in fade-in zoom-in-95 sm:mt-[18dvh] sm:p-8"
         data-testid="join-gate"
       >
         <Logo />
         <div className="flex flex-col gap-3">
           {host && <Avatar name={host} className="size-12 text-base" />}
-          <h1 className="font-display text-3xl leading-tight font-semibold text-balance">
+          <h1 className="font-display text-3xl leading-tight font-bold text-balance">
             {host ? `${host} invited you to watch together` : "You’re invited to watch together"}
           </h1>
           <p className="text-muted-foreground" data-testid="join-activity">
@@ -65,7 +67,7 @@ export function JoinGate({ roomId }: { roomId: string }) {
           <Input
             id="join-name"
             data-testid="join-name-input"
-            className="h-11 text-base md:text-base"
+            className="h-12 rounded-2xl px-4 text-base md:text-base"
             placeholder="What should everyone call you?"
             autoFocus
             autoComplete="nickname"

@@ -117,14 +117,14 @@ describe("validation", () => {
   it("validates extension bridge envelopes", () => {
     expect(
       pageEnvelopeSchema.safeParse({
-        source: "together:page",
+        source: "vibe:page",
         requestId: "1",
         request: { type: "ping" },
       }).success,
     ).toBe(true);
     expect(
       pageEnvelopeSchema.safeParse({
-        source: "together:page",
+        source: "vibe:page",
         requestId: "1",
         request: { type: "eval", code: "" },
       }).success,

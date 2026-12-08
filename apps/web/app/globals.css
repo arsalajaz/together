@@ -1,11 +1,9 @@
-@import "@together/ui/globals.css";
+@import "@vibe/ui/globals.css";
 
 @source "../components";
 @source "../app";
 
-/* Fraunces' soft, rounded terminals: friendlier headings. */
+/* Display type: SF Pro Display-style tight tracking for headings. */
 .font-display {
-  font-variation-settings:
-    "SOFT" 100,
-    "WONK" 0;
+  letter-spacing: -0.022em;
 }

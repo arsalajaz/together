@@ -1,4 +1,4 @@
-import type { TogetherClient } from "@together/socket-client";
+import type { VibeClient } from "@vibe/socket-client";
 import {
   CallSession,
   captureCallMedia,
@@ -6,7 +6,7 @@ import {
   captureMicrophone,
   type CallEndReason,
   type NoiseReducerAssets,
-} from "@together/webrtc";
+} from "@vibe/webrtc";
 import { nextActiveSpeaker, stageContentOf, type ActiveSpeaker } from "@/lib/call-layout";
 import { resetCallStore, useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -45,10 +45,7 @@ export interface JoinCallResult {
  * `preview`: tracks already captured for the call lobby's preview. The call takes them over
  * (so the camera doesn't blink off and on), and nothing more is asked for.
  */
-export async function joinCall(
-  client: TogetherClient,
-  preview?: MediaStream,
-): Promise<JoinCallResult> {
+export async function joinCall(client: VibeClient, preview?: MediaStream): Promise<JoinCallResult> {
   const none: JoinCallResult = { microphoneError: null, cameraError: null };
   if (session || useCallStore.getState().joining) {
     preview?.getTracks().forEach((track) => track.stop());
@@ -208,7 +205,7 @@ export function isInCallHere(): boolean {
  * Leaves a call seat this participant left behind (e.g. after reloading during a call: the new
  * page is not in the call), and leaves the call when the page goes away.
  */
-export function watchCall(client: TogetherClient): () => void {
+export function watchCall(client: VibeClient): () => void {
   const evaluate = () => {
     const call = useRoomStore.getState().room?.call;
     const me = useConnectionStore.getState().participantId;

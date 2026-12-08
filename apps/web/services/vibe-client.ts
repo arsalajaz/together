@@ -1,14 +1,14 @@
-import { TogetherClient } from "@together/socket-client";
+import { VibeClient } from "@vibe/socket-client";
 import { useConnectionStore } from "@/stores/connection-store";
 import { applyRoomSnapshot } from "@/stores/room-store";
 import { roomSessions } from "./session-storage";
 
-let instance: TogetherClient | null = null;
+let instance: VibeClient | null = null;
 
-/** One TogetherClient per tab, shared across client-side navigations. */
-export function getTogetherClient(socketUrl: string): TogetherClient {
+/** One VibeClient per tab, shared across client-side navigations. */
+export function getVibeClient(socketUrl: string): VibeClient {
   if (instance) return instance;
-  const client = new TogetherClient({ url: socketUrl, client: "web" });
+  const client = new VibeClient({ url: socketUrl, client: "web" });
   instance = client;
 
   const connection = useConnectionStore.getState();
@@ -41,6 +41,6 @@ export function getTogetherClient(socketUrl: string): TogetherClient {
   return client;
 }
 
-export function peekTogetherClient(): TogetherClient | null {
+export function peekVibeClient(): VibeClient | null {
   return instance;
 }

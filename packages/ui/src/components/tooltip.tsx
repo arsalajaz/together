@@ -23,7 +23,7 @@ export function Tooltip({
           side={side}
           sideOffset={6}
           className={cn(
-            "z-50 rounded-md bg-foreground px-2.5 py-1 text-xs text-background shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out-0 animate-in fade-in-0",
+            "z-50 rounded-lg bg-foreground px-2.5 py-1 text-xs font-medium text-background shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out-0 animate-in fade-in-0",
           )}
         >
           {content}

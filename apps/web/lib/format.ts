@@ -19,12 +19,13 @@ export function formatBitrate(kbps: number | null | undefined): string {
   return kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${Math.round(kbps)} kbps`;
 }
 
+/** "AL" for "Ada Lovelace", "S" for "Sarah": one letter per name, first and last at most. */
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   const letters =
     parts.length > 1
-      ? `${parts[0]![0]}${parts[parts.length - 1]![0]}`
-      : (parts[0] ?? "?").slice(0, 2);
+      ? `${[...parts[0]!][0]}${[...parts[parts.length - 1]!][0]}`
+      : ([...(parts[0] ?? "?")][0] ?? "?");
   return letters.toUpperCase();
 }
 
@@ -36,8 +37,8 @@ export function parseRoomInput(input: string): string | null {
   return match ? match[1]! : null;
 }
 
-/** Warm, distinct hues for avatars (oklch degrees). */
-const AVATAR_HUES = [70, 40, 15, 345, 300, 250, 195, 145] as const;
+/** Soft, distinct hues for avatars (oklch degrees): blue, pink, green, purple, amber, teal... */
+const AVATAR_HUES = [250, 350, 150, 300, 70, 200, 25, 275] as const;
 
 /** A stable avatar hue for a name, so each person keeps their colour everywhere. */
 export function avatarHue(name: string): number {
@@ -49,4 +50,18 @@ export function avatarHue(name: string): number {
 /** "1 person", "3 people". */
 export function peopleCount(count: number): string {
   return `${count} ${count === 1 ? "person" : "people"}`;
+}
+
+/** "Sarah", "Sarah and Sam", "Sarah, Sam and 2 others" (at most `max` names). */
+export function joinNames(names: string[], max = 2): string {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length <= max) return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  const rest = names.length - max;
+  return `${names.slice(0, max).join(", ")} and ${rest} ${rest === 1 ? "other" : "others"}`;
+}
+
+/** The room's name, from who is in it: "Arsal’s room", "Arsal & Sarah’s room". */
+export function roomTitle(ownerName: string | undefined, otherNames: string[]): string {
+  if (!ownerName) return "Watch room";
+  return otherNames.length === 1 ? `${ownerName} & ${otherNames[0]}’s room` : `${ownerName}’s room`;
 }

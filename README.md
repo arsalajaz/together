@@ -1,8 +1,8 @@
-# Together
+# Vibe
 
 Self-hosted watch parties for small groups. One private room, two ways to watch:
 
-- **Netflix Party:** everyone plays Netflix in their own browser, on their own account. A Chrome extension keeps play, pause, seek, rate and the current title in sync. No video passes through Together.
+- **Netflix Party:** everyone plays Netflix in their own browser, on their own account. A Chrome extension keeps play, pause, seek, rate and the current title in sync. No video passes through Vibe.
 - **Screen Sharing:** one person shares a browser tab, a window or their whole screen, with audio where the browser supports it. It goes to everyone else over peer-to-peer WebRTC. Viewers need only a browser; the extension is optional.
 
 A room can switch between the two modes at any time without anyone rejoining. Either way, people can talk and see each other in the room's **call** (voice and camera, peer to peer).
@@ -91,7 +91,7 @@ docs/           Architecture, development, deployment, security, testing, decisi
 
 ## Privacy in one paragraph
 
-Together never proxies, records or stores media. The server only relays signaling messages and keeps room state in memory. Netflix credentials, cookies and video are never touched. Peer-to-peer connections can reveal each participant's network address to the other peers, and a TURN relay operator can see connection metadata (never content: WebRTC media is encrypted). See [docs/SECURITY.md](docs/SECURITY.md).
+Vibe never proxies, records or stores media. The server only relays signaling messages and keeps room state in memory. Netflix credentials, cookies and video are never touched. Peer-to-peer connections can reveal each participant's network address to the other peers, and a TURN relay operator can see connection metadata (never content: WebRTC media is encrypted). See [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Out of scope
 

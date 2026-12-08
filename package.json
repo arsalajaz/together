@@ -1,19 +1,19 @@
 {
-  "name": "together",
+  "name": "vibe",
   "private": true,
-  "description": "Together — self-hosted watch parties: Netflix sync and WebRTC screen sharing.",
+  "description": "Vibe — self-hosted watch parties: Netflix sync and WebRTC screen sharing.",
   "packageManager": "pnpm@12.26.0",
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "turbo run dev --filter=@together/server --filter=@together/web",
-    "dev:extension": "turbo run dev --filter=@together/extension",
+    "dev": "turbo run dev --filter=@vibe/server --filter=@vibe/web",
+    "dev:extension": "turbo run dev --filter=@vibe/extension",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "test:e2e": "turbo run build --filter=@together/web && pnpm --filter @together/web test:e2e",
+    "test:e2e": "turbo run build --filter=@vibe/web && pnpm --filter @vibe/web test:e2e",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"

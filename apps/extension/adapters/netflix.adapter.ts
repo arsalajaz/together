@@ -1,4 +1,4 @@
-import { PlayerError } from "@together/shared/playback";
+import { PlayerError } from "@vibe/shared/playback";
 import {
   PAGE_REQUEST_EVENT,
   PAGE_RESPONSE_EVENT,

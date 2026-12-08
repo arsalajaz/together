@@ -1,4 +1,4 @@
-# Together: one container serves the web app and the signaling server on one port, plus an
+# Vibe: one container serves the web app and the signaling server on one port, plus an
 # optional TURN relay.
 #
 #   cp .env.example .env              # set PUBLIC_WEB_URL, SESSION_SECRET, TURN values
@@ -30,5 +30,5 @@ services:
     env_file: .env
     volumes:
       - ./infrastructure/coturn/turnserver.conf:/etc/coturn/turnserver.base.conf:ro
-      - ./infrastructure/coturn/entrypoint.sh:/usr/local/bin/together-turn.sh:ro
-    entrypoint: ["/bin/sh", "/usr/local/bin/together-turn.sh"]
+      - ./infrastructure/coturn/entrypoint.sh:/usr/local/bin/vibe-turn.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/vibe-turn.sh"]

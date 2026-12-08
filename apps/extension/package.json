@@ -1,5 +1,5 @@
 {
-  "name": "@together/extension",
+  "name": "@vibe/extension",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,10 +12,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@together/shared": "workspace:*",
-    "@together/socket-client": "workspace:*",
-    "@together/ui": "workspace:*",
-    "@together/webrtc": "workspace:*",
+    "@vibe/shared": "workspace:*",
+    "@vibe/socket-client": "workspace:*",
+    "@vibe/ui": "workspace:*",
+    "@vibe/webrtc": "workspace:*",
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

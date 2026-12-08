@@ -1,4 +1,4 @@
-import { AppError, defaultErrorMessage, type ErrorCode } from "@together/shared";
+import { AppError, defaultErrorMessage, type ErrorCode } from "@vibe/shared";
 
 export function errorMessage(error: unknown): string {
   if (error instanceof AppError) return error.message;

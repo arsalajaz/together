@@ -1,4 +1,4 @@
-import { getQualityPreset, type CaptureSource, type QualitySettings } from "@together/shared";
+import { getQualityPreset, type CaptureSource, type QualitySettings } from "@vibe/shared";
 import { SHARED_AUDIO_CONSTRAINTS, videoConstraints } from "./quality";
 
 export interface DisplayCaptureOptions {

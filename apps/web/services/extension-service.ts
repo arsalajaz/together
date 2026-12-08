@@ -1,7 +1,4 @@
-import {
-  sessionGetResponseSchema,
-  type ExtensionStatus,
-} from "@together/shared/extension-protocol";
+import { sessionGetResponseSchema, type ExtensionStatus } from "@vibe/shared/extension-protocol";
 import { useExtensionStore } from "@/stores/extension-store";
 import { extensionBridge } from "./extension-bridge";
 

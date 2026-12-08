@@ -42,12 +42,12 @@ The extension talks to the URLs compiled into it. Defaults are `http://localhost
 
 Debugging:
 
-| Context                | Where to inspect                                                                                   |
-| ---------------------- | -------------------------------------------------------------------------------------------------- |
-| Popup                  | Right-click the popup → Inspect                                                                    |
-| Background worker      | `chrome://extensions` → Together → "service worker"                                                |
-| Offscreen session host | `chrome://extensions` → Together → "offscreen.html" (listed under _Inspect views_ while it exists) |
-| Netflix content script | DevTools on the Netflix tab → Console → choose the "Together" context                              |
+| Context                | Where to inspect                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------------- |
+| Popup                  | Right-click the popup → Inspect                                                                |
+| Background worker      | `chrome://extensions` → Vibe → "service worker"                                                |
+| Offscreen session host | `chrome://extensions` → Vibe → "offscreen.html" (listed under _Inspect views_ while it exists) |
+| Netflix content script | DevTools on the Netflix tab → Console → choose the "Vibe" context                              |
 
 ## Sync harness
 
@@ -71,7 +71,7 @@ pnpm test:e2e      # Playwright (see TESTING.md)
 ## Conventions
 
 - **Strict TypeScript** everywhere (`strict`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`). `any` is a lint error.
-- **Validate at boundaries:** every socket payload, extension message and `postMessage` is parsed with Zod schemas from `@together/shared` or `apps/extension/lib/messages.ts`.
+- **Validate at boundaries:** every socket payload, extension message and `postMessage` is parsed with Zod schemas from `@vibe/shared` or `apps/extension/lib/messages.ts`.
 - **Keep logic out of components:** transport and synchronization live in `services/` and the shared packages; components render and call services.
 - **No duplicate listeners:** adapters attach DOM listeners with an `AbortController`, and every subscription returns an unsubscribe function that callers must use.
 - **No secrets in client bundles:** only `PUBLIC_*` (runtime, web) and `WXT_PUBLIC_*` (build-time, extension) values reach browsers.

@@ -1,10 +1,10 @@
 "use client";
 
-import type { StreamStats } from "@together/webrtc";
-import { Button } from "@together/ui/components/button";
-import { Slider } from "@together/ui/components/slider";
-import { Tooltip } from "@together/ui/components/tooltip";
-import { cn } from "@together/ui/lib/utils";
+import type { StreamStats } from "@vibe/webrtc";
+import { Button } from "@vibe/ui/components/button";
+import { Slider } from "@vibe/ui/components/slider";
+import { Tooltip } from "@vibe/ui/components/tooltip";
+import { cn } from "@vibe/ui/lib/utils";
 import {
   ActivityIcon,
   LoaderCircleIcon,

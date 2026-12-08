@@ -1,5 +1,5 @@
-import type { IceServersResponse, PeerAddress } from "@together/shared";
-import type { TogetherClient } from "@together/socket-client";
+import type { IceServersResponse, PeerAddress } from "@vibe/shared";
+import type { VibeClient } from "@vibe/socket-client";
 import type { SignalMessage } from "./peer-session";
 
 /**
@@ -17,7 +17,7 @@ export interface IncomingSignal {
 
 /** Subscribes to every WebRTC signaling event of a client, normalised to SignalMessage. */
 export function onSignals(
-  client: TogetherClient,
+  client: VibeClient,
   handler: (signal: IncomingSignal) => void,
 ): () => void {
   const offs = [
@@ -68,7 +68,7 @@ export function onSignals(
 
 /** Sends a PeerSession signal through the room's signaling channel. */
 export function sendSignal(
-  client: TogetherClient,
+  client: VibeClient,
   sessionId: string,
   connectionId: string,
   to: PeerAddress,
@@ -130,7 +130,7 @@ export class IceServerCache {
   private expiresAt: number | null = null;
   private loaded = false;
 
-  constructor(private readonly client: TogetherClient) {}
+  constructor(private readonly client: VibeClient) {}
 
   async get(): Promise<RTCIceServer[]> {
     const stale = this.expiresAt !== null && this.expiresAt - Date.now() < 5 * 60_000;

@@ -1,6 +1,6 @@
 "use client";
 
-import { expectedPosition, type PlaybackState } from "@together/shared";
+import { expectedPosition, type PlaybackState } from "@vibe/shared";
 import { useEffect, useState } from "react";
 import { useRoomClient } from "./use-room";
 

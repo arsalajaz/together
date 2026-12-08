@@ -2,13 +2,13 @@ import {
   EXTENSION_SOURCE,
   pageEnvelopeSchema,
   type ExtensionEnvelope,
-} from "@together/shared/extension-protocol";
+} from "@vibe/shared/extension-protocol";
 import { WEB_ORIGIN } from "@/lib/config";
 import { bridgeMessageSchema } from "@/lib/messages";
 import { errorText, listen, request } from "@/lib/runtime";
 
 /**
- * Bridge between the Together web app and the extension. Injected only on the configured web-app
+ * Bridge between the Vibe web app and the extension. Injected only on the configured web-app
  * origin (see wxt.config.ts); validates every message in both directions.
  */
 export default defineContentScript({

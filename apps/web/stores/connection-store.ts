@@ -1,5 +1,5 @@
-import type { RoomPreview } from "@together/shared";
-import type { ConnectionStatus } from "@together/socket-client";
+import type { RoomPreview } from "@vibe/shared";
+import type { ConnectionStatus } from "@vibe/socket-client";
 import { create } from "zustand";
 
 export type JoinPhase = "idle" | "resolving" | "needs-name" | "joining" | "joined" | "error";

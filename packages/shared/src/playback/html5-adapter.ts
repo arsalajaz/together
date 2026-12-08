@@ -147,7 +147,7 @@ export class Html5VideoAdapter implements VideoPlayerAdapter {
       try {
         listener(event);
       } catch (error) {
-        console.error("[together] player listener failed", error);
+        console.error("[vibe] player listener failed", error);
       }
     }
   }

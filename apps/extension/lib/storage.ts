@@ -1,6 +1,6 @@
 import { browser } from "wxt/browser";
 import { z } from "zod";
-import { roomIdSchema, sessionTokenSchema } from "@together/shared";
+import { roomIdSchema, sessionTokenSchema } from "@vibe/shared";
 
 /**
  * Session metadata kept in `storage.session` (memory only, cleared when the browser closes, not
@@ -18,7 +18,7 @@ const persistedSchema = z.object({
 });
 
 export type Persisted = z.infer<typeof persistedSchema>;
-const KEY = "together";
+const KEY = "vibe";
 
 export async function loadPersisted(): Promise<Persisted> {
   const raw = (await browser.storage.session.get(KEY))[KEY];

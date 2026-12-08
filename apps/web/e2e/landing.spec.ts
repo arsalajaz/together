@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { createRoom, test } from "./helpers";
+import { createRoom, participants, test } from "./helpers";
 
 test("landing page renders the start panel", async ({ page }) => {
   await page.goto("/");
@@ -8,7 +8,8 @@ test("landing page renders the start panel", async ({ page }) => {
   await expect(page.getByTestId("join-input")).toBeVisible();
 });
 
-test("theme toggle switches between dark and light", async ({ page }) => {
+test("the theme follows the device until toggled, and the choice is kept", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/");
   const html = page.locator("html");
   await expect(html).toHaveClass(/dark/);
@@ -20,12 +21,18 @@ test("theme toggle switches between dark and light", async ({ page }) => {
   await expect(html).toHaveClass(/dark/);
 });
 
+test("with no choice made, a light device gets the light theme", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+});
+
 test("creating a room opens it with the creator as owner", async ({ page }) => {
   await createRoom(page, "Alice");
-  const me = page.getByTestId("sidebar").getByTestId("participant");
+  const me = participants(page);
   await expect(me).toHaveCount(1);
   await expect(me.first()).toHaveAttribute("data-participant-name", "Alice");
-  await expect(me.first().getByLabel("Host")).toBeVisible();
+  await expect(me.first().getByTestId("host-label")).toHaveText("Host");
   await expect(page.getByTestId("room-title")).toContainText("Alice");
 });
 
@@ -33,7 +40,7 @@ test("an invalid invitation shows an error instead of navigating", async ({ page
   await page.goto("/");
   await page.getByTestId("join-input").fill("not a link");
   await page.getByTestId("join-room").click();
-  await expect(page.getByText("doesn’t look like a Together invitation link")).toBeVisible();
+  await expect(page.getByText("doesn’t look like a Vibe invitation link")).toBeVisible();
   await expect(page).toHaveURL("/");
 });
 
@@ -56,7 +63,7 @@ test("the extension page explains who needs it", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("extension-learn-more").click();
   await expect(page).toHaveURL("/extension");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("The Together extension");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("The Vibe extension");
 });
 
 test("a malformed room URL is a 404", async ({ page }) => {

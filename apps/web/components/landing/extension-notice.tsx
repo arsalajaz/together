@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { detectExtension } from "@/services/extension-service";
 import { useExtensionStore } from "@/stores/extension-store";
 
-/** Under the Netflix Party card: installed, or where to read about getting it. */
+/** Under the Netflix card: installed, or where to read about getting it. */
 export function ExtensionNotice() {
   const installed = useExtensionStore((s) => s.installed);
   useEffect(() => {
@@ -29,7 +29,7 @@ export function ExtensionNotice() {
       className="group flex w-fit items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
       data-testid="extension-learn-more"
     >
-      Needs the Together extension for Chrome
+      Needs the Vibe extension for Chrome
       <ArrowRightIcon className="size-3.5 transition-transform group-hover:translate-x-0.5" />
     </Link>
   );

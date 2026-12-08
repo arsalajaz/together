@@ -1,8 +1,8 @@
 "use client";
 
-import { Button } from "@together/ui/components/button";
-import { Input } from "@together/ui/components/input";
-import { Label } from "@together/ui/components/label";
+import { Button } from "@vibe/ui/components/button";
+import { Input } from "@vibe/ui/components/input";
+import { Label } from "@vibe/ui/components/label";
 import { ArrowRightIcon, LoaderCircleIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
@@ -11,7 +11,7 @@ import { useRuntimeConfig } from "@/components/providers";
 import { errorMessage } from "@/lib/errors";
 import { parseRoomInput } from "@/lib/format";
 import { createRoom } from "@/services/room-service";
-import { getTogetherClient } from "@/services/together-client";
+import { getVibeClient } from "@/services/vibe-client";
 import { usePreferencesStore } from "@/stores/preferences-store";
 
 export function StartPanel() {
@@ -36,7 +36,7 @@ export function StartPanel() {
     }
     setCreating(true);
     try {
-      const roomId = await createRoom(getTogetherClient(config.socketUrl), trimmed);
+      const roomId = await createRoom(getVibeClient(config.socketUrl), trimmed);
       router.push(`/room/${roomId}`);
     } catch (error) {
       toast.error("Couldn’t make a room just now", { description: errorMessage(error) });
@@ -55,15 +55,17 @@ export function StartPanel() {
   }
 
   return (
-    <div className="flex w-full max-w-xl flex-col gap-4 rounded-2xl border bg-card/80 p-4 shadow-xl shadow-black/5 backdrop-blur sm:p-5">
+    <div className="glass flex w-full max-w-xl flex-col gap-4 rounded-3xl p-4 text-left duration-700 ease-out animate-in fade-in slide-in-from-bottom-4 sm:p-5">
       <form onSubmit={onCreate} noValidate className="flex flex-col gap-2">
-        <Label htmlFor="display-name">Your name</Label>
+        <Label htmlFor="display-name" className="px-1">
+          Your name
+        </Label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
             ref={nameRef}
             id="display-name"
             data-testid="display-name-input"
-            className="h-11 text-base md:text-base"
+            className="h-12 rounded-full px-5 text-base md:text-base"
             placeholder="What should friends call you?"
             autoComplete="nickname"
             maxLength={32}
@@ -75,14 +77,20 @@ export function StartPanel() {
               if (e.target.value.trim()) setNameError(false);
             }}
           />
-          <Button type="submit" size="lg" data-testid="create-room" disabled={creating}>
+          <Button
+            type="submit"
+            size="lg"
+            className="sm:px-7"
+            data-testid="create-room"
+            disabled={creating}
+          >
             {creating ? <LoaderCircleIcon className="animate-spin" /> : null}
             Start a watch party
             {!creating && <ArrowRightIcon />}
           </Button>
         </div>
         {nameError && (
-          <p id="display-name-error" role="alert" className="text-sm text-destructive">
+          <p id="display-name-error" role="alert" className="px-1 text-sm text-destructive">
             Add your name first. It’s how your friends will see you.
           </p>
         )}
@@ -99,7 +107,7 @@ export function StartPanel() {
           <Input
             aria-label="Invitation link"
             data-testid="join-input"
-            className="h-10"
+            className="h-11 rounded-full px-5"
             placeholder="Got an invite? Paste the link here"
             value={link}
             aria-invalid={linkError}
@@ -109,14 +117,19 @@ export function StartPanel() {
               setLinkError(false);
             }}
           />
-          <Button type="submit" variant="outline" className="h-10 sm:w-32" data-testid="join-room">
+          <Button
+            type="submit"
+            variant="secondary"
+            className="h-11 sm:w-32"
+            data-testid="join-room"
+          >
             Join
             <ArrowRightIcon />
           </Button>
         </div>
         {linkError && (
-          <p id="join-link-error" role="alert" className="text-sm text-destructive">
-            That doesn’t look like a Together invitation link. Check you copied all of it.
+          <p id="join-link-error" role="alert" className="px-1 text-sm text-destructive">
+            That doesn’t look like a Vibe invitation link. Check you copied all of it.
           </p>
         )}
       </form>

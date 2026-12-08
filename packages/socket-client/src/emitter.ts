@@ -19,7 +19,7 @@ export class TypedEmitter<Events extends Record<string, unknown>> {
       try {
         (handler as (payload: Events[K]) => void)(payload);
       } catch (error) {
-        console.error(`[together] listener for ${String(event)} failed`, error);
+        console.error(`[vibe] listener for ${String(event)} failed`, error);
       }
     }
   }

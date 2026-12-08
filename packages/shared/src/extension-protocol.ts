@@ -1,5 +1,5 @@
 /**
- * Messages exchanged between the Together web app and the browser extension.
+ * Messages exchanged between the Vibe web app and the browser extension.
  *
  * Transport: the page posts `PageEnvelope`s with window.postMessage; the extension's bridge
  * content script (only injected on trusted web-app origins) forwards them to the background
@@ -13,8 +13,8 @@ import {
   viewingModeSchema,
 } from "./schemas/common";
 
-export const PAGE_SOURCE = "together:page";
-export const EXTENSION_SOURCE = "together:extension";
+export const PAGE_SOURCE = "vibe:page";
+export const EXTENSION_SOURCE = "vibe:extension";
 
 export const pageRequestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ping") }),

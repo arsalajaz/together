@@ -8,7 +8,10 @@ const storedSchema = z.object({
 
 export type StoredRoomSession = z.infer<typeof storedSchema>;
 
-const key = (roomId: string) => `together:session:${roomId}`;
+const PREFIX = "vibe:session:";
+/** Written before the rename to Vibe; only ever removed. */
+const LEGACY_PREFIX = "together:session:";
+const key = (roomId: string) => `${PREFIX}${roomId}`;
 
 function read(storage: Storage, roomId: string): StoredRoomSession | null {
   try {
@@ -55,13 +58,13 @@ export const roomSessions = {
       // Ignore.
     }
   },
-  /** Remove expired entries left by old rooms. */
+  /** Remove expired entries left by old rooms, and entries from before the rename. */
   prune(): void {
     try {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
-        if (k?.startsWith("together:session:"))
-          read(localStorage, k.slice("together:session:".length));
+        if (k?.startsWith(PREFIX)) read(localStorage, k.slice(PREFIX.length));
+        else if (k?.startsWith(LEGACY_PREFIX)) localStorage.removeItem(k);
       }
     } catch {
       // Ignore.

@@ -1,7 +1,7 @@
 "use client";
 
-import { cn } from "@together/ui/lib/utils";
-import type { CallPeerState } from "@together/webrtc";
+import { cn } from "@vibe/ui/lib/utils";
+import type { CallPeerState } from "@vibe/webrtc";
 import { LoaderCircleIcon, MicOffIcon } from "lucide-react";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Avatar } from "@/components/avatar";

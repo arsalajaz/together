@@ -15,7 +15,7 @@ import {
   type RoomState,
   type ServerToClientEvents,
   type SessionGrant,
-} from "@together/shared";
+} from "@vibe/shared";
 import { io, type Socket } from "socket.io-client";
 import { TypedEmitter } from "./emitter";
 
@@ -29,7 +29,7 @@ export interface StoredSession {
   sessionExpiresAt: number;
 }
 
-export interface TogetherClientOptions {
+export interface VibeClientOptions {
   url: string;
   client: ClientKind;
   /** Transports; the extension uses websocket only. */
@@ -53,7 +53,7 @@ type PayloadOf<E extends EventName> = Parameters<ClientToServerEvents[E]>[0];
 type AckDataOf<E extends EventName> =
   Parameters<ClientToServerEvents[E]>[1] extends Ack<infer T> ? T : never;
 
-export type TogetherSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+export type VibeSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 const SESSION_LOST_CODES: ReadonlySet<ErrorCode> = new Set([
   // Another tab/window took over this participant's connection: never fight it automatically.
@@ -69,8 +69,8 @@ const SESSION_LOST_CODES: ReadonlySet<ErrorCode> = new Set([
  * Typed Socket.IO client shared by the web app and the extension. Handles acknowledgement
  * timeouts, clock synchronisation, session refresh and automatic session resume.
  */
-export class TogetherClient {
-  readonly socket: TogetherSocket;
+export class VibeClient {
+  readonly socket: VibeSocket;
   readonly clock = new ClockSync();
   readonly clientKind: ClientKind;
 
@@ -86,7 +86,7 @@ export class TogetherClient {
   private everConnected = false;
   private closed = false;
 
-  constructor(options: TogetherClientOptions) {
+  constructor(options: VibeClientOptions) {
     this.clientKind = options.client;
     this.ackTimeoutMs = options.ackTimeoutMs ?? 8_000;
     this.clockPingIntervalMs = options.clockPingIntervalMs ?? 15_000;
@@ -180,7 +180,7 @@ export class TogetherClient {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         cleanup();
-        reject(new AppError("TIMEOUT", "Could not reach the Together server."));
+        reject(new AppError("TIMEOUT", "Could not reach the Vibe server."));
       }, timeoutMs);
       const onConnect = () => {
         cleanup();

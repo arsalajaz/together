@@ -62,7 +62,7 @@ export function closeCallPopout(): void {
 /** Copies the page's styles into the window and keeps its theme (light or dark) in step. */
 function mirrorDocument(popout: Window): void {
   const target = popout.document;
-  target.title = "Together call";
+  target.title = "Vibe call";
   for (const sheet of Array.from(document.styleSheets)) {
     try {
       const style = target.createElement("style");

@@ -3,7 +3,7 @@ import {
   type CommandOutcome,
   type SyncStatus,
   type SyncTransport,
-} from "@together/shared/sync-controller";
+} from "@vibe/shared/sync-controller";
 import { NetflixAdapter } from "@/adapters/netflix.adapter";
 import {
   INACTIVE_CONTEXT,
@@ -38,7 +38,7 @@ export class NetflixSync {
       );
       this.applyContext(context);
     } catch (error) {
-      console.warn("[together] extension background unavailable", error);
+      console.warn("[vibe] extension background unavailable", error);
     }
     this.reportTabStatus(true);
   }

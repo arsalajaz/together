@@ -4,7 +4,7 @@ import {
   LIMITS,
   createCommandId,
   type ErrorCode,
-} from "@together/shared";
+} from "@vibe/shared";
 import { describe, expect, it } from "vitest";
 import { createTestService } from "./helpers";
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@together/ui/components/button";
+import { Button } from "@vibe/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -9,11 +9,10 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@together/ui/components/dropdown-menu";
-import { cn } from "@together/ui/lib/utils";
-import { isDisplayCaptureSupported, isNoiseReductionSupported } from "@together/webrtc";
+} from "@vibe/ui/components/dropdown-menu";
+import { cn } from "@vibe/ui/lib/utils";
+import { isDisplayCaptureSupported, isNoiseReductionSupported } from "@vibe/webrtc";
 import {
-  AppWindowIcon,
   CheckIcon,
   ChevronUpIcon,
   LoaderCircleIcon,
@@ -21,10 +20,8 @@ import {
   MicIcon,
   MicOffIcon,
   MinimizeIcon,
-  MonitorIcon,
   MonitorOffIcon,
   MonitorUpIcon,
-  PanelTopIcon,
   PhoneOffIcon,
   PictureInPicture2Icon,
   SquareArrowOutUpLeftIcon,
@@ -46,11 +43,12 @@ import {
   toggleMicrophone,
   type CallDevices,
 } from "@/services/call-service";
-import { setShareAudio, startSharing, stopSharing } from "@/services/screen-share-service";
+import { startSharing, stopSharing } from "@/services/screen-share-service";
 import { useCallStore } from "@/stores/call-store";
-import { usePreferencesStore } from "@/stores/preferences-store";
 import { useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
+import { DockDivider, DockShell } from "../room-dock";
+import { PeopleButton } from "../people-panel";
 import { Hint, InPopoutContext } from "./hint";
 import { LayoutMenu } from "./layout-menu";
 import { useCallStage, useStageContent } from "./use-stage";
@@ -73,30 +71,37 @@ async function run(action: () => Promise<unknown>, kind: "device" | "share" | "o
   }
 }
 
+/** Off: an inverted circle, like FaceTime, so a muted microphone or camera is obvious. */
+const offClass = "bg-foreground text-background hover:bg-foreground/85";
+
 /**
- * The call's controls. The page has them all; the picture-in-picture window has the
- * microphone, camera, a way back to the tab and leaving.
+ * The call's controls, in the floating dock. The page has them all; the picture-in-picture window
+ * has the microphone, camera, a way back to the tab and leaving.
  */
-export function CallControls({ variant }: { variant: "page" | "popout" }) {
+export function CallControls({
+  variant,
+  className,
+}: {
+  variant: "page" | "popout";
+  className?: string;
+}) {
   const page = variant === "page";
   return (
-    <div
-      className="flex shrink-0 flex-wrap items-center justify-center gap-1"
-      data-testid="call-controls"
-    >
+    <DockShell label="Call controls" className={cn("shrink-0", className)} testId="call-controls">
+      {page && <PeopleButton variant="dock" />}
       <MicrophoneButton />
       <CameraButton />
       {page && <DeviceMenu />}
-      {page && <Divider />}
+      {page && <DockDivider />}
       {page && <PresentControl />}
       {page && <LayoutMenu />}
       <PopoutButton />
       {page && <FullscreenButton />}
-      <Divider />
+      <DockDivider />
       <Hint label="Leave call">
         <Button
           variant="destructive"
-          size="icon"
+          size="icon-lg"
           aria-label="Leave call"
           onClick={() => void run(leaveCall)}
           data-testid="leave-call"
@@ -104,12 +109,8 @@ export function CallControls({ variant }: { variant: "page" | "popout" }) {
           <PhoneOffIcon />
         </Button>
       </Hint>
-    </div>
+    </DockShell>
   );
-}
-
-function Divider() {
-  return <span className="mx-1 h-5 w-px bg-border max-sm:hidden" aria-hidden="true" />;
 }
 
 function MicrophoneButton() {
@@ -119,9 +120,9 @@ function MicrophoneButton() {
   return (
     <Hint label={label}>
       <Button
-        variant={on ? "secondary" : "outline"}
-        size="icon"
-        className={cn(!on && "text-destructive hover:text-destructive")}
+        variant="secondary"
+        size="icon-lg"
+        className={cn(!on && offClass)}
         aria-label={on ? "Mute microphone" : "Unmute microphone"}
         aria-pressed={!on}
         disabled={busy}
@@ -146,9 +147,9 @@ function CameraButton() {
   return (
     <Hint label={label}>
       <Button
-        variant={on ? "secondary" : "outline"}
-        size="icon"
-        className={cn(!on && "text-destructive hover:text-destructive")}
+        variant="secondary"
+        size="icon-lg"
+        className={cn(!on && offClass)}
         aria-label={label}
         aria-pressed={!on}
         disabled={busy}
@@ -182,6 +183,7 @@ function DeviceMenu() {
           <Button
             variant="ghost"
             size="icon-sm"
+            className="-ml-1"
             aria-label="Choose microphone and camera"
             data-testid="call-devices"
           >
@@ -264,15 +266,9 @@ function NoiseReductionItem() {
   );
 }
 
-const SHARE_SOURCES = [
-  { surface: "browser", label: "Browser tab", icon: PanelTopIcon, testId: "present-tab" },
-  { surface: "window", label: "Window", icon: AppWindowIcon, testId: "present-window" },
-  { surface: "monitor", label: "Entire screen", icon: MonitorIcon, testId: "present-screen" },
-] as const;
-
 /**
- * Share a screen from the call (in screen-sharing mode, while nobody else is sharing), or
- * stop sharing it.
+ * Share a screen from the call (in screen-sharing mode, while nobody else is sharing), or stop
+ * sharing it. The browser's own picker asks what to share: a tab, a window or the whole screen.
  */
 function PresentControl() {
   const client = useRoomClient();
@@ -281,7 +277,6 @@ function PresentControl() {
   const live = useRoomStore((s) => s.room?.screen.status === "live");
   const presenting = useScreenStore((s) => s.presenting);
   const starting = useScreenStore((s) => s.starting);
-  const shareAudio = usePreferencesStore((s) => s.shareAudio);
   const supported = useSupported(isDisplayCaptureSupported);
   if (mode !== "screen" || !supported) return null;
 
@@ -289,13 +284,13 @@ function PresentControl() {
     return (
       <Hint label="Stop sharing your screen">
         <Button
-          variant="outline"
-          className="text-destructive hover:text-destructive max-md:w-9 max-md:px-0"
-          aria-label="Stop presenting"
+          variant="secondary"
+          className="h-11 px-4 text-destructive max-md:w-11 max-md:px-0"
+          aria-label="Stop sharing"
           onClick={() => void run(stopSharing)}
           data-testid="call-stop-present"
         >
-          <MonitorOffIcon /> <span className="max-md:hidden">Stop</span>
+          <MonitorOffIcon className="size-5" /> <span className="max-md:hidden">Stop sharing</span>
         </Button>
       </Hint>
     );
@@ -303,42 +298,23 @@ function PresentControl() {
   if (live) return null;
 
   return (
-    <DropdownMenu>
-      <Hint label="Share your screen with the room">
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            className="max-md:w-9 max-md:px-0"
-            aria-label="Present"
-            disabled={starting}
-            data-testid="call-present"
-          >
-            {starting ? <LoaderCircleIcon className="animate-spin" /> : <MonitorUpIcon />}
-            <span className="max-md:hidden">Present</span>
-          </Button>
-        </DropdownMenuTrigger>
-      </Hint>
-      <DropdownMenuContent side="top" className="w-56">
-        <DropdownMenuLabel>Share</DropdownMenuLabel>
-        {SHARE_SOURCES.map(({ surface, label, icon: Icon, testId }) => (
-          <DropdownMenuItem
-            key={surface}
-            onSelect={() => void run(() => startSharing(client, { surface }), "share")}
-            data-testid={testId}
-          >
-            <Icon /> {label}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem
-          checked={shareAudio}
-          onCheckedChange={(checked) => setShareAudio(checked === true)}
-          onSelect={(event) => event.preventDefault()}
-        >
-          Share audio
-        </DropdownMenuCheckboxItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Hint label="Share your screen with the room">
+      <Button
+        variant="secondary"
+        className="h-11 px-4 max-md:w-11 max-md:px-0"
+        aria-label="Share screen"
+        disabled={starting}
+        onClick={() => void run(() => startSharing(client, { surface: "browser" }), "share")}
+        data-testid="call-present"
+      >
+        {starting ? (
+          <LoaderCircleIcon className="size-5 animate-spin" />
+        ) : (
+          <MonitorUpIcon className="size-5" />
+        )}
+        <span className="max-md:hidden">Share screen</span>
+      </Button>
+    </Hint>
   );
 }
 
@@ -354,7 +330,7 @@ function PopoutButton() {
       <Hint label="Back to the tab">
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-lg"
           aria-label="Back to the tab"
           onClick={() => closeCallPopout()}
           data-testid="popout-close"
@@ -369,7 +345,7 @@ function PopoutButton() {
     <Hint label={label}>
       <Button
         variant={open ? "secondary" : "ghost"}
-        size="icon"
+        size="icon-lg"
         className="max-md:hidden"
         aria-label="Picture-in-picture"
         aria-pressed={open}
@@ -394,7 +370,7 @@ function FullscreenButton() {
     <Hint label={label}>
       <Button
         variant={stage.fullscreen ? "secondary" : "ghost"}
-        size="icon"
+        size="icon-lg"
         aria-label={label}
         aria-pressed={stage.fullscreen}
         onClick={() => void stage.toggleFullscreen()}

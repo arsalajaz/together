@@ -2,11 +2,11 @@
 
 A production deployment has three pieces:
 
-| Piece                                 | How it runs                                                                    | Public endpoint                                                        |
-| ------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| App: web app **and** signaling server | One Docker image (`infrastructure/docker/Dockerfile`), one container, one port | `https://together.example.com` (pages, plus WebSocket on `/socket.io`) |
-| TURN relay                            | coturn on a host with a public IP                                              | `turn:turn.example.com:3478`, `turns:turn.example.com:5349`            |
-| Browser extension                     | Built per deployment, then installed unpacked or published                     | —                                                                      |
+| Piece                                 | How it runs                                                                    | Public endpoint                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| App: web app **and** signaling server | One Docker image (`infrastructure/docker/Dockerfile`), one container, one port | `https://vibe.example.com` (pages, plus WebSocket on `/socket.io`) |
+| TURN relay                            | coturn on a host with a public IP                                              | `turn:turn.example.com:3478`, `turns:turn.example.com:5349`        |
+| Browser extension                     | Built per deployment, then installed unpacked or published                     | —                                                                  |
 
 Inside the container, `infrastructure/docker/start.mjs` starts two processes:
 
@@ -29,7 +29,7 @@ The web app proxies `/socket.io` to the signaling server through a rewrite in `a
 Set these environment variables on the container (in CapRover: _App Configs_ → _Environment Variables_; with Compose: `.env`):
 
 ```env
-PUBLIC_WEB_URL=https://together.example.com
+PUBLIC_WEB_URL=https://vibe.example.com
 SESSION_SECRET=<openssl rand -base64 48>
 TRUST_PROXY=true
 ALLOWED_EXTENSION_ORIGINS=chrome-extension://<your-extension-id>
@@ -72,7 +72,7 @@ On `SIGTERM`, both processes receive the signal; the server closes its sockets a
 
 ```nginx
 server {
-  server_name together.example.com;
+  server_name vibe.example.com;
   listen 443 ssl http2;
   # ssl_certificate ...; ssl_certificate_key ...;
 
@@ -92,14 +92,14 @@ server {
 ### Caddy example
 
 ```caddy
-together.example.com {
+vibe.example.com {
   reverse_proxy 127.0.0.1:3000   # WebSocket upgrades work automatically
 }
 ```
 
 ## 4. CapRover
 
-Create **one** app, for example `together`.
+Create **one** app, for example `vibe`.
 
 1. _HTTP Settings_: enable HTTPS, set **Container HTTP Port** to `3000`, and turn on **Websocket Support**. Without it, rooms stay on "Connecting…".
 2. _App Configs_: add the environment variables from section 2 (`TRUST_PROXY=true` is required behind CapRover's nginx). Keep **Instance Count = 1**.
@@ -111,7 +111,7 @@ Create **one** app, for example `together`.
 
 1. runs lint, typecheck and the unit tests;
 2. builds the image for the chosen platform (`linux/arm64` by default and on every push; `linux/amd64` is the other choice) on a GitHub runner of that architecture, so nothing is emulated;
-3. pushes `ghcr.io/<owner>/<repo>/together:<commit sha>` and `:latest` to the GitHub Container Registry;
+3. pushes `ghcr.io/<owner>/<repo>/vibe:<commit sha>` and `:latest` to the GitHub Container Registry;
 4. deploys the commit's tag to the CapRover app.
 
 One-time setup:
@@ -121,7 +121,7 @@ One-time setup:
   | Secret               | Value                                                                            |
   | -------------------- | -------------------------------------------------------------------------------- |
   | `CAPROVER_SERVER`    | Your CapRover dashboard URL, e.g. `https://captain.example.com`                  |
-  | `CAPROVER_APP_NAME`  | The app's name, e.g. `together`                                                  |
+  | `CAPROVER_APP_NAME`  | The app's name, e.g. `vibe`                                                      |
   | `CAPROVER_APP_TOKEN` | The app token (_Deployment_ tab → _Method 1: Official CLI_ → _Enable App Token_) |
 
 - **Let CapRover pull from GHCR.** Packages pushed by a workflow are private by default. Either add `ghcr.io` under _Cluster_ → _Docker Registry Configuration_ with your GitHub username and a personal access token (classic) that has `read:packages`, or make the package public on GitHub.
@@ -131,7 +131,7 @@ Notes:
 - Configuration lives in CapRover, not in the image, so the workflow needs no build arguments.
 - `arm64` images build on GitHub's `ubuntu-24.04-arm` runners, which are free for public repositories. If the repository becomes private, check that your plan includes them, or switch the job back to `ubuntu-latest` with `docker/setup-qemu-action` (much slower, because the build is then emulated).
 - The Docker layer cache (`type=gha`) skips `pnpm install` when the lockfile and package manifests have not changed.
-- **Rollback:** every deployment keeps its own tag. Deploy an older one with `caprover deploy -a together -i ghcr.io/<owner>/<repo>/together:<older sha>`.
+- **Rollback:** every deployment keeps its own tag. Deploy an older one with `caprover deploy -a vibe -i ghcr.io/<owner>/<repo>/vibe:<older sha>`.
 - Only one deployment runs at a time (`concurrency`), and a running one is never cancelled. If several pushes land while one is running, only the newest waits; the ones in between are skipped.
 - Every deployment restarts the container and ends every active room, including pushes that only change docs.
 
@@ -142,9 +142,9 @@ From the repository, use the captain-definition path `infrastructure/caprover/ca
 If your CapRover version resolves `dockerfilePath` relative to the captain-definition file rather than the repository root, build and push the image yourself, then deploy it by name:
 
 ```bash
-docker build -f infrastructure/docker/Dockerfile -t registry.example.com/together:1 .
-docker push registry.example.com/together:1
-caprover deploy -a together -i registry.example.com/together:1
+docker build -f infrastructure/docker/Dockerfile -t registry.example.com/vibe:1 .
+docker push registry.example.com/vibe:1
+caprover deploy -a vibe -i registry.example.com/vibe:1
 ```
 
 Do **not** run coturn as a CapRover app: it needs a large UDP port range and host networking, which Docker Swarm services handle poorly. Run it on the CapRover host outside Swarm (`docker run --network host …`) or on a small separate VM.
@@ -153,7 +153,7 @@ Do **not** run coturn as a CapRover app: it needs a large UDP port range and hos
 
 Without TURN, viewers behind symmetric NATs, carrier-grade NAT or strict firewalls cannot connect. `infrastructure/coturn/turnserver.conf` contains a hardened configuration:
 
-- REST-API authentication (`use-auth-secret`): the Together server signs short-lived credentials with `TURN_SHARED_SECRET`.
+- REST-API authentication (`use-auth-secret`): the Vibe server signs short-lived credentials with `TURN_SHARED_SECRET`.
 - Relaying to private, loopback and link-local addresses is denied (prevents SSRF into your network).
 - No TCP relaying to arbitrary hosts, no admin CLI, per-user and total allocation quotas, a bandwidth cap per session.
 
@@ -170,7 +170,7 @@ Without TURN, viewers behind symmetric NATs, carrier-grade NAT or strict firewal
 1. Run coturn on a host with a public IP. With Compose: `docker compose --profile turn up -d coturn` (Linux, host networking). The entrypoint (`infrastructure/coturn/entrypoint.sh`) appends `static-auth-secret`, `realm` and `external-ip` from `.env` to a private copy of the config, so the secret never appears on a command line.
 2. If the host is behind 1:1 NAT (most cloud VMs), set `TURN_EXTERNAL_IP` to the public IP.
 3. For `turns:`, mount a certificate and uncomment `cert`/`pkey` in `turnserver.conf`.
-4. Set `TURN_URLS`, `TURN_SHARED_SECRET` and `TURN_REALM` on the Together app and restart it. When `STUN_URLS` is empty, the server also hands out `stun:` URLs for the same host.
+4. Set `TURN_URLS`, `TURN_SHARED_SECRET` and `TURN_REALM` on the Vibe app and restart it. When `STUN_URLS` is empty, the server also hands out `stun:` URLs for the same host.
 
 ### Checking TURN
 
@@ -180,17 +180,17 @@ Generate a test credential with the same scheme the server uses:
 node -e 'const c=require("crypto");const u=`${Math.floor(Date.now()/1000)+3600}:test`;console.log(u, c.createHmac("sha1",process.argv[1]).update(u).digest("base64"))' "$TURN_SHARED_SECRET"
 ```
 
-Enter the URL, username and password in the WebRTC "Trickle ICE" sample page and gather candidates. A `relay` candidate means TURN works. In Together, the viewer's statistics overlay shows **Connection: Relayed (TURN)** when a session uses it.
+Enter the URL, username and password in the WebRTC "Trickle ICE" sample page and gather candidates. A `relay` candidate means TURN works. In Vibe, the viewer's statistics overlay shows **Connection: Relayed (TURN)** when a session uses it.
 
 ## 6. Browser extension
 
 The extension compiles in the web-app and socket URLs, and its bridge content script only runs on that web origin. With the single-origin deployment, **both URLs are the same**. Build it once per deployment:
 
 ```bash
-WXT_PUBLIC_WEB_URL=https://together.example.com \
-WXT_PUBLIC_SOCKET_URL=https://together.example.com \
-pnpm --filter @together/extension build      # → apps/extension/.output/chrome-mv3
-pnpm --filter @together/extension zip        # → apps/extension/.output/together-<version>-chrome.zip
+WXT_PUBLIC_WEB_URL=https://vibe.example.com \
+WXT_PUBLIC_SOCKET_URL=https://vibe.example.com \
+pnpm --filter @vibe/extension build      # → apps/extension/.output/chrome-mv3
+pnpm --filter @vibe/extension zip        # → apps/extension/.output/vibe-<version>-chrome.zip
 ```
 
 Extension builds made before the single-origin change request `/socket.io/` with a trailing slash, which the web app answers with a redirect that WebSockets cannot follow. Rebuild and reinstall them.
@@ -203,7 +203,7 @@ Extension builds made before the single-origin change request `/socket.io/` with
 
 ### Preparing for the Chrome Web Store
 
-- Upload the zip from `pnpm --filter @together/extension zip`. The store assigns the id, so put it in `ALLOWED_EXTENSION_ORIGINS`.
+- Upload the zip from `pnpm --filter @vibe/extension zip`. The store assigns the id, so put it in `ALLOWED_EXTENSION_ORIGINS`.
 - Permission justifications:
   - `storage`: session metadata, display name.
   - `offscreen`: keeps the room connection, tab capture and WebRTC alive outside the popup.
@@ -213,11 +213,11 @@ Extension builds made before the single-origin change request `/socket.io/` with
   - The content script on your web origin: the web-app bridge.
 - No remote code: everything is bundled at build time, with no `eval` and no CDN scripts.
 - Provide a privacy policy. [SECURITY.md](SECURITY.md) describes the data handled.
-- Single purpose: watch parties (Netflix sync and tab sharing to a Together room).
+- Single purpose: watch parties (Netflix sync and tab sharing to a Vibe room).
 
 ## 7. Operations
 
-- **Logs** from both processes go to the container's stdout: the signaling server writes structured JSON (pino), the web app writes Next.js's plain-text lines, and the launcher prefixes its own messages with `together:`. Tokens, credentials, SDP and ICE candidates are redacted, and room and participant ids are shortened. `LOG_LEVEL=info` is a good default.
+- **Logs** from both processes go to the container's stdout: the signaling server writes structured JSON (pino), the web app writes Next.js's plain-text lines, and the launcher prefixes its own messages with `vibe:`. Tokens, credentials, SDP and ICE candidates are redacted, and room and participant ids are shortened. `LOG_LEVEL=info` is a good default.
 - **Restarts** end all active rooms; clients show the room as unavailable. Every deployment is a restart, so deploy during quiet times.
 - **Scaling:** one container easily serves many small rooms, because media does not pass through it. Moving beyond one instance requires a shared `RoomRepository` (for example Redis) plus a Socket.IO adapter, and splitting the signaling server back out of this image.
 - **Abuse limits:** see `apps/server/src/middleware/rate-limiter.ts`. Leave `IP_RATE_LIMIT_SCALE` at 1 in production.

@@ -36,7 +36,7 @@ export function useInviteLink() {
   const share = useCallback(async () => {
     if (!url) return;
     try {
-      await navigator.share({ title: "Watch with me on Together", url });
+      await navigator.share({ title: "Watch with me on Vibe", url });
     } catch {
       // Dismissed, or not allowed here: nothing to do.
     }

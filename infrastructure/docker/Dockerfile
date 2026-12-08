@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
-# Together: the web app and the signaling server in one image, served on one port.
+# Vibe: the web app and the signaling server in one image, served on one port.
 # Build from the repository root:
-#   docker build -f infrastructure/docker/Dockerfile -t together .
+#   docker build -f infrastructure/docker/Dockerfile -t vibe .
 #
 # The web app listens on PORT (default 3000) and proxies `/socket.io` to the signaling server,
 # which only listens on 127.0.0.1:4000 inside the container. Configuration is read at runtime
@@ -20,15 +20,15 @@ COPY packages/shared/package.json packages/shared/
 COPY packages/socket-client/package.json packages/socket-client/
 COPY packages/ui/package.json packages/ui/
 COPY packages/webrtc/package.json packages/webrtc/
-RUN pnpm install --frozen-lockfile --filter "@together/server..." --filter "@together/web..."
+RUN pnpm install --frozen-lockfile --filter "@vibe/server..." --filter "@vibe/web..."
 COPY tsconfig.base.json ./
 COPY packages packages
 COPY apps/server apps/server
 # A self-contained bundle (dist/index.js): the runtime image needs no node_modules for it.
-RUN pnpm --filter @together/server build
+RUN pnpm --filter @vibe/server build
 COPY apps/web apps/web
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN pnpm --filter @together/web build
+RUN pnpm --filter @vibe/web build
 
 FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app

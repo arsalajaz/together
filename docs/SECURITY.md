@@ -1,6 +1,6 @@
 # Security and privacy
 
-Together is designed for small private groups on a self-hosted server. This page covers what data exists, where it goes, what the code enforces, and what risks remain.
+Vibe is designed for small private groups on a self-hosted server. This page covers what data exists, where it goes, what the code enforces, and what risks remain.
 
 ## Data handled
 
@@ -16,7 +16,7 @@ Together is designed for small private groups on a self-hosted server. This page
 
 There are **no accounts, no database, no analytics, no telemetry, no third-party scripts and no cookies**. The server keeps everything in memory, so a restart erases it all.
 
-## What Together never does
+## What Vibe never does
 
 - **Never proxies or records media.** WebRTC media flows peer to peer or through your own TURN server; Netflix video flows from Netflix to each participant.
 - **Never captures silently.** Screen capture always goes through the browser's picker after a click. Extension tab capture only starts from a click in the popup, and Chrome shows its sharing indicator.
@@ -28,10 +28,10 @@ There are **no accounts, no database, no analytics, no telemetry, no third-party
 
 Peer-to-peer WebRTC needs participants to exchange **ICE candidates, which contain IP addresses**. Anyone who joins a room and connects to a screen share can, with browser developer tools, see the public IP address of the presenter (and the presenter can see the viewers'). In a call, every member can see every other member's address. This is inherent to peer-to-peer media.
 
-- Together **never displays** addresses. The UI, statistics and diagnostics show only the candidate _type_ (direct or relayed). SDP and candidates are redacted from server logs.
+- Vibe **never displays** addresses. The UI, statistics and diagnostics show only the candidate _type_ (direct or relayed). SDP and candidates are redacted from server logs.
 - Only participants admitted to the room receive signaling. The server relays it only between the current presenter and other members of the same room, or between members of the room's call.
 - Treat invitations accordingly: share them only with people you trust with your IP address.
-- A TURN relay hides addresses from peers only if clients are forced to relay (`iceTransportPolicy: "relay"`). Together does not force this, because it would add latency and load on your TURN server; see [DECISIONS.md](DECISIONS.md).
+- A TURN relay hides addresses from peers only if clients are forced to relay (`iceTransportPolicy: "relay"`). Vibe does not force this, because it would add latency and load on your TURN server; see [DECISIONS.md](DECISIONS.md).
 
 ## TURN relay metadata
 
@@ -75,7 +75,7 @@ Every socket event checks the caller's membership, and these roles:
 
 ### Input validation and limits
 
-- **Validation:** every payload is validated with Zod schemas from `@together/shared`; unknown or malformed payloads are rejected with an error code.
+- **Validation:** every payload is validated with Zod schemas from `@vibe/shared`; unknown or malformed payloads are rejected with an error code.
 - **Display names:** trimmed, 1–32 characters. Control characters and bidirectional-override characters are rejected.
 - **Message size:** Socket.IO messages are capped at 96 KB, HTTP bodies at 16 KB, SDP at 48,000 characters, ICE candidates at 2,048.
 - **Rate limits:**

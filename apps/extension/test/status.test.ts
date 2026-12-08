@@ -3,7 +3,7 @@ import {
   IDLE_SCREEN_STATE,
   initialPlaybackState,
   type RoomState,
-} from "@together/shared";
+} from "@vibe/shared";
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_OFFSCREEN_STATE,

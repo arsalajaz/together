@@ -1,10 +1,10 @@
-import type { Participant, RoomState } from "@together/shared";
-import { Badge } from "@together/ui/components/badge";
-import { Button } from "@together/ui/components/button";
-import { Input } from "@together/ui/components/input";
-import { Label } from "@together/ui/components/label";
-import { Switch } from "@together/ui/components/switch";
-import { cn } from "@together/ui/lib/utils";
+import type { Participant, RoomState } from "@vibe/shared";
+import { Badge } from "@vibe/ui/components/badge";
+import { Button } from "@vibe/ui/components/button";
+import { Input } from "@vibe/ui/components/input";
+import { Label } from "@vibe/ui/components/label";
+import { Switch } from "@vibe/ui/components/switch";
+import { cn } from "@vibe/ui/lib/utils";
 import {
   CheckIcon,
   CopyIcon,
@@ -41,19 +41,19 @@ export function App() {
           className="flex items-center gap-2 font-semibold"
         >
           <svg viewBox="0 0 32 32" className="size-6" aria-hidden="true">
-            <rect width="32" height="32" rx="8" className="fill-primary" />
-            <circle cx="12.5" cy="16" r="6" fill="none" stroke="white" strokeWidth="2.5" />
-            <circle
-              cx="19.5"
-              cy="16"
-              r="6"
-              fill="none"
-              stroke="white"
-              strokeWidth="2.5"
-              opacity=".75"
+            <defs>
+              <linearGradient id="vibe-popup-tile" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stopColor="#4aa3ff" />
+                <stop offset="1" stopColor="#0066e0" />
+              </linearGradient>
+            </defs>
+            <rect width="32" height="32" rx="9" fill="url(#vibe-popup-tile)" />
+            <path
+              d="M12.6 10.4c0-1.06 1.16-1.72 2.07-1.17l8.1 4.9c.88.53.88 1.81 0 2.34l-8.1 4.9c-.91.55-2.07-.11-2.07-1.17z"
+              fill="#fff"
             />
           </svg>
-          Together
+          Vibe
         </a>
         <ConnectionBadge session={session ?? null} />
       </header>
@@ -168,7 +168,7 @@ function StartView({
       </form>
       <Button variant="ghost" size="sm" asChild>
         <a href={WEB_URL} target="_blank" rel="noreferrer">
-          <ExternalLinkIcon /> Open Together
+          <ExternalLinkIcon /> Open Vibe
         </a>
       </Button>
     </div>
@@ -212,7 +212,7 @@ function RoomView({
             ) : (
               <MonitorUpIcon className="size-3" />
             )}
-            {room.mode === "netflix" ? "Netflix Party" : "Screen sharing"}
+            {room.mode === "netflix" ? "Netflix" : "Screen sharing"}
           </p>
         </div>
         <Button size="sm" variant="secondary" onClick={() => void copyInvite()}>
@@ -446,7 +446,7 @@ function ShareSection({
             Share this tab
           </Button>
           <p className="text-xs text-muted-foreground">
-            Protected video (such as Netflix) appears black when shared. Use Netflix Party mode
+            Protected video (such as Netflix) appears black when shared. Use the room’s Netflix mode
             instead.
           </p>
         </>

@@ -1,8 +1,8 @@
 "use client";
 
-import type { ConnectionQuality } from "@together/webrtc";
-import { Tooltip } from "@together/ui/components/tooltip";
-import { cn } from "@together/ui/lib/utils";
+import type { ConnectionQuality } from "@vibe/webrtc";
+import { Tooltip } from "@vibe/ui/components/tooltip";
+import { cn } from "@vibe/ui/lib/utils";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useDiagnosticsStore } from "@/stores/diagnostics-store";
 import { usePeerStore, useScreenStore } from "@/stores/screen-store";

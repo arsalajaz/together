@@ -1,5 +1,5 @@
-import type { CaptureSource } from "@together/shared";
-import type { PeerInfo, ViewerState } from "@together/webrtc";
+import type { CaptureSource } from "@vibe/shared";
+import type { PeerInfo, ViewerState } from "@vibe/webrtc";
 import { create } from "zustand";
 
 interface ScreenStore {

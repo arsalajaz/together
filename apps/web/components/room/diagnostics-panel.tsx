@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@together/ui/components/button";
+import { Button } from "@vibe/ui/components/button";
 import { CheckIcon, ClipboardCopyIcon } from "lucide-react";
 import { useState } from "react";
 import { useMe } from "@/hooks/use-room";
@@ -81,7 +81,7 @@ export function DiagnosticsPanel() {
   async function copy() {
     const text = rows.map(([k, v]) => `${k}: ${v}`).join("\n");
     await navigator.clipboard.writeText(
-      `Together diagnostics\n${text}\nUser agent: ${navigator.userAgent}`,
+      `Vibe diagnostics\n${text}\nUser agent: ${navigator.userAgent}`,
     );
     setCopied(true);
     setTimeout(() => setCopied(false), 2_000);

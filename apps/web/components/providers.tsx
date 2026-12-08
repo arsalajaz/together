@@ -1,6 +1,6 @@
 "use client";
 
-import { TooltipProvider } from "@together/ui/components/tooltip";
+import { TooltipProvider } from "@vibe/ui/components/tooltip";
 import { ThemeProvider, useTheme } from "next-themes";
 import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 import { Toaster } from "sonner";
@@ -32,8 +32,8 @@ function ThemedToaster() {
       style={TOASTER_STYLE}
       toastOptions={{
         classNames: {
-          toast: "font-sans shadow-lg",
-          actionButton: "!bg-primary !text-primary-foreground !font-medium !rounded-md",
+          toast: "font-sans shadow-xl backdrop-blur-xl",
+          actionButton: "!bg-primary !text-primary-foreground !font-medium !rounded-full",
         },
       }}
     />
@@ -53,7 +53,7 @@ export function Providers({
     <RuntimeConfigContext.Provider value={config}>
       <ThemeProvider
         attribute="class"
-        defaultTheme="dark"
+        defaultTheme="system"
         themes={["light", "dark"]}
         enableSystem
         nonce={nonce}

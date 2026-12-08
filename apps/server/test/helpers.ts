@@ -1,4 +1,4 @@
-import type { AppErrorShape, ServerToClientEvents } from "@together/shared";
+import type { AppErrorShape, ServerToClientEvents } from "@vibe/shared";
 import { loadConfig, type ServerConfig } from "../src/config/env";
 import { ManualClock } from "../src/lib/clock";
 import { SessionTokenService } from "../src/participants/session-tokens";

@@ -1,29 +1,19 @@
 "use client";
 
-import type { Participant } from "@together/shared";
-import { Badge } from "@together/ui/components/badge";
-import { Button } from "@together/ui/components/button";
+import type { Participant } from "@vibe/shared";
+import { Badge } from "@vibe/ui/components/badge";
+import { Button } from "@vibe/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@together/ui/components/dropdown-menu";
-import { Tooltip } from "@together/ui/components/tooltip";
-import { cn } from "@together/ui/lib/utils";
-import {
-  CheckIcon,
-  CopyIcon,
-  CrownIcon,
-  EllipsisVerticalIcon,
-  MicIcon,
-  MicOffIcon,
-  MonitorUpIcon,
-  PuzzleIcon,
-} from "lucide-react";
+} from "@vibe/ui/components/dropdown-menu";
+import { Tooltip } from "@vibe/ui/components/tooltip";
+import { cn } from "@vibe/ui/lib/utils";
+import { EllipsisIcon, MicIcon, MicOffIcon, MonitorUpIcon, PuzzleIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar } from "@/components/avatar";
-import { useInviteLink } from "@/hooks/use-invite-link";
 import { useIsOwner, useRoomClient } from "@/hooks/use-room";
 import { errorMessage } from "@/lib/errors";
 import { formatDrift } from "@/lib/format";
@@ -36,39 +26,27 @@ export function ParticipantList() {
   const participants = useParticipantStore((s) => s.participants);
   const max = useRoomStore((s) => s.room?.settings.maxParticipants);
   return (
-    <section aria-labelledby="participants-heading" className="flex flex-col gap-3">
+    <section aria-labelledby="participants-heading" className="flex flex-col gap-1">
       <h2
         id="participants-heading"
-        className="flex items-center justify-between font-display text-lg font-semibold"
+        className="flex items-center justify-between px-1.5 pt-0.5 pb-1 text-sm font-medium text-muted-foreground"
       >
-        People here
-        <span
-          className="font-sans text-xs font-normal text-muted-foreground"
-          data-testid="participant-count"
-        >
+        In this room
+        <span className="text-xs font-normal tabular-nums" data-testid="participant-count">
           {participants.length} of {max}
         </span>
       </h2>
-      <ul className="flex flex-col gap-1" data-testid="participant-list">
+      <ul className="flex flex-col" data-testid="participant-list">
         {participants.map((p) => (
           <ParticipantRow key={p.id} participant={p} />
         ))}
       </ul>
-      {participants.length <= 1 && <InviteNudge />}
+      {participants.length <= 1 && (
+        <p className="px-1.5 pt-1 text-sm text-muted-foreground">
+          It’s just you so far. Invite someone to join you.
+        </p>
+      )}
     </section>
-  );
-}
-
-/** While alone: a friendly nudge with the link one click away. */
-function InviteNudge() {
-  const { copied, copy } = useInviteLink();
-  return (
-    <div className="flex flex-col gap-2 rounded-xl border border-dashed p-3 text-sm">
-      <p className="text-muted-foreground">It’s just you so far. Send your friends the link.</p>
-      <Button variant="outline" size="sm" onClick={() => void copy()}>
-        {copied ? <CheckIcon /> : <CopyIcon />} {copied ? "Copied!" : "Copy invite link"}
-      </Button>
-    </div>
   );
 }
 
@@ -103,9 +81,26 @@ function ParticipantRow({ participant }: { participant: Participant }) {
     }
   }
 
+  const status = !connected ? (
+    "Reconnecting…"
+  ) : presenting ? (
+    <span className="inline-flex items-center gap-1 font-medium text-primary">
+      <MonitorUpIcon className="size-3" aria-hidden="true" />
+      {self ? "Sharing your screen" : "Sharing their screen"}
+    </span>
+  ) : invited ? (
+    self ? (
+      "You’re invited to share"
+    ) : (
+      "Invited to share"
+    )
+  ) : room.mode === "netflix" ? (
+    <NetflixStatus playback={playback} />
+  ) : null;
+
   return (
     <li
-      className="flex items-center gap-3 rounded-xl px-2 py-2 duration-300 animate-in fade-in slide-in-from-right-2 hover:bg-accent/50"
+      className="flex items-center gap-3 rounded-xl px-1.5 py-1.5 transition-colors duration-200 animate-in fade-in hover:bg-foreground/[0.04]"
       data-testid="participant"
       data-participant-name={participant.displayName}
       data-status={participant.status}
@@ -115,7 +110,7 @@ function ParticipantRow({ participant }: { participant: Participant }) {
         <Avatar name={participant.displayName} className="size-9" dimmed={!connected} />
         <span
           className={cn(
-            "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background",
+            "absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-card",
             connected ? "bg-success" : "bg-muted-foreground",
           )}
         />
@@ -123,14 +118,9 @@ function ParticipantRow({ participant }: { participant: Participant }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="flex items-center gap-1.5 truncate text-sm font-medium">
           <span className="truncate">{participant.displayName}</span>
-          {self && <span className="text-xs font-normal text-muted-foreground">(you)</span>}
-          {owner && (
-            <Tooltip content="Host">
-              <CrownIcon className="size-3.5 shrink-0 text-warning" aria-label="Host" />
-            </Tooltip>
-          )}
+          {self && <span className="font-normal text-muted-foreground">(You)</span>}
           {hasExtension && (
-            <Tooltip content="Has the Together extension">
+            <Tooltip content="Has the Vibe extension">
               <PuzzleIcon
                 className="size-3.5 shrink-0 text-muted-foreground"
                 aria-label="Extension connected"
@@ -151,24 +141,9 @@ function ParticipantRow({ participant }: { participant: Participant }) {
           )}
         </span>
         <span className="truncate text-xs text-muted-foreground">
-          {!connected ? (
-            "Reconnecting…"
-          ) : presenting ? (
-            <span className="flex items-center gap-1 font-medium text-primary">
-              <MonitorUpIcon className="size-3" />{" "}
-              {self ? "Sharing your screen" : "Sharing their screen"}
-            </span>
-          ) : invited ? (
-            self ? (
-              "You’re invited to share"
-            ) : (
-              "Invited to share"
-            )
-          ) : room.mode === "netflix" ? (
-            <NetflixStatus playback={playback} />
-          ) : (
-            "Here"
-          )}
+          {owner && <span data-testid="host-label">Host</span>}
+          {owner && status && " · "}
+          {status ?? (!owner && "Connected")}
         </span>
       </div>
       {!self && (isOwner || canInvite) && (
@@ -180,7 +155,7 @@ function ParticipantRow({ participant }: { participant: Participant }) {
               aria-label={`Actions for ${participant.displayName}`}
               data-testid="participant-actions"
             >
-              <EllipsisVerticalIcon />
+              <EllipsisIcon />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">

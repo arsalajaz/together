@@ -36,7 +36,7 @@ async function main(): Promise<void> {
   await app.listen();
   log.info(
     { origins: config.allowedOrigins, maxParticipants: config.rooms.defaultMaxParticipants },
-    "Together server ready",
+    "Vibe server ready",
   );
 }
 

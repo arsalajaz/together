@@ -1,4 +1,4 @@
-import { DEFAULT_QUALITY_SETTINGS, qualitySettingsSchema } from "@together/shared";
+import { DEFAULT_QUALITY_SETTINGS, qualitySettingsSchema } from "@vibe/shared";
 import { z } from "zod";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -52,6 +52,18 @@ const defaults: Preferences = {
   callStripHeight: STRIP_SIZE.height.default,
 };
 
+/** Where preferences were kept before the rename to Vibe: read once, then moved. */
+const LEGACY_KEY = "together:preferences";
+
+const storage = {
+  getItem: (name: string) => localStorage.getItem(name) ?? localStorage.getItem(LEGACY_KEY),
+  setItem: (name: string, value: string) => {
+    localStorage.setItem(name, value);
+    localStorage.removeItem(LEGACY_KEY);
+  },
+  removeItem: (name: string) => localStorage.removeItem(name),
+};
+
 interface PreferencesStore extends Preferences {
   update: (patch: Partial<Preferences>) => void;
 }
@@ -64,9 +76,9 @@ export const usePreferencesStore = create<PreferencesStore>()(
       update: (patch) => set(patch),
     }),
     {
-      name: "together:preferences",
+      name: "vibe:preferences",
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => storage),
       partialize: ({ update: _update, ...prefs }) => prefs,
       // Ignore corrupted or outdated stored values.
       merge: (persisted, current) => {

@@ -1,22 +1,16 @@
 "use client";
 
-import { Badge } from "@together/ui/components/badge";
-import { Button } from "@together/ui/components/button";
-import { Label } from "@together/ui/components/label";
-import { Switch } from "@together/ui/components/switch";
-import { cn } from "@together/ui/lib/utils";
-import {
-  AppWindowIcon,
-  ChevronDownIcon,
-  LoaderCircleIcon,
-  MonitorIcon,
-  PanelTopIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { Badge } from "@vibe/ui/components/badge";
+import { Label } from "@vibe/ui/components/label";
+import { Switch } from "@vibe/ui/components/switch";
+import { Tooltip } from "@vibe/ui/components/tooltip";
+import { cn } from "@vibe/ui/lib/utils";
+import { ChevronDownIcon, LoaderCircleIcon, MonitorIcon, SettingsIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { useAlone, useCanControl, useRoomClient } from "@/hooks/use-room";
+import { useAlone, useCanControl, useOtherNames, useRoomClient } from "@/hooks/use-room";
 import { errorMessage } from "@/lib/errors";
-import { QUALITY_CHOICES, matchQualityChoice } from "@/lib/quality-choices";
+import { joinNames } from "@/lib/format";
 import { setShareAudio, startSharing } from "@/services/screen-share-service";
 import { useConnectionStore } from "@/stores/connection-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
@@ -26,65 +20,32 @@ import { InviteCard } from "./invite-card";
 import { useModeChange } from "./mode-switch";
 import { QualityChoice } from "./quality-choice";
 
-type Surface = "browser" | "window" | "monitor";
-
-interface Source {
-  surface: Surface;
-  label: string;
-  hint: string;
-  icon: LucideIcon;
-  testId: string;
-}
-
-const TAB: Source = {
-  surface: "browser",
-  label: "A browser tab",
-  hint: "Best for films, shows and videos. The sound comes too.",
-  icon: PanelTopIcon,
-  testId: "share-tab",
-};
-
-const OTHERS: Source[] = [
-  {
-    surface: "window",
-    label: "A window",
-    hint: "One app on your computer",
-    icon: AppWindowIcon,
-    testId: "share-window",
-  },
-  {
-    surface: "monitor",
-    label: "Your whole screen",
-    hint: "Everything you see",
-    icon: MonitorIcon,
-    testId: "share-screen",
-  },
-];
-
-/** What to watch, when nothing is being shared: the room's starting point. */
+/**
+ * The room while nothing is on: a greeting and two things to do. What to share (a tab, a window,
+ * the whole screen) is left to the browser's own picker; sound and quality have sensible defaults
+ * and wait under Settings.
+ */
 export function SharePicker() {
   const client = useRoomClient();
   const starting = useScreenStore((s) => s.starting);
-  const shareAudio = usePreferencesStore((s) => s.shareAudio);
-  const quality = usePreferencesStore((s) => s.quality);
-  const updatePrefs = usePreferencesStore((s) => s.update);
   const me = useConnectionStore((s) => s.participantId);
   const invited = useRoomStore((s) => s.room?.screen.invitedPresenterId ?? null);
   const invitedName = useParticipantStore(
     (s) => s.participants.find((p) => p.id === invited)?.displayName,
   );
-  const viewers = useParticipantStore(
-    (s) => s.participants.filter((p) => p.id !== me && p.status === "connected").length,
+  const ownerId = useRoomStore((s) => s.room?.ownerId);
+  const ownerName = useParticipantStore(
+    (s) => s.participants.find((p) => p.id === ownerId)?.displayName,
   );
   const alone = useAlone();
+  const others = useOtherNames();
   const canControl = useCanControl();
   const { changeMode, dialog } = useModeChange();
-  const qualityLabel =
-    QUALITY_CHOICES.find((c) => c.id === matchQualityChoice(quality))?.label ?? "Custom";
 
-  async function share(surface: Surface) {
+  async function share() {
     try {
-      await startSharing(client, { surface });
+      // A tab shares its sound best, so the picker opens there; any window or screen works too.
+      await startSharing(client, { surface: "browser" });
     } catch (error) {
       // Closing the picker is a normal cancellation.
       if (error instanceof DOMException && error.name === "NotAllowedError") return;
@@ -94,153 +55,188 @@ export function SharePicker() {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-8 py-2 sm:py-6"
+      className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-end gap-6 text-center sm:gap-7"
       data-testid="share-picker"
     >
+      <Greeting
+        title={alone ? "Your room is ready." : "Better together."}
+        text={
+          alone
+            ? "Invite someone, then pick something to watch."
+            : `${joinNames(others)} ${others.length === 1 ? "is" : "are"} here. Let’s watch something.`
+        }
+      >
+        {invited === me ? (
+          <Badge className="mb-1" data-testid="invited-banner">
+            You’re invited to share your screen
+          </Badge>
+        ) : invited && invitedName ? (
+          <p className="mb-1 text-sm text-muted-foreground">
+            Waiting for {invitedName} to start sharing. You can share too.
+          </p>
+        ) : null}
+      </Greeting>
+
       {alone && <InviteCard />}
 
-      <section className="flex flex-col gap-5" aria-labelledby="share-heading">
-        <div className="flex flex-col gap-1.5">
-          {invited === me ? (
-            <Badge variant="default" className="mb-1" data-testid="invited-banner">
-              You’re invited to share your screen
-            </Badge>
-          ) : invited && invitedName ? (
-            <p className="text-sm text-muted-foreground">
-              Waiting for {invitedName} to start sharing. You can share too.
-            </p>
-          ) : null}
-          <h2 id="share-heading" className="font-display text-2xl font-semibold">
-            {alone ? "Pick something to watch" : "Nothing’s on yet"}
-          </h2>
-          <p className="text-muted-foreground">
-            {alone
-              ? "Share what you want to watch, and everyone in the room sees and hears it."
-              : "Anyone here can share. Everyone sees and hears what’s shared."}{" "}
-            Your browser asks you what to share first.
-          </p>
-        </div>
+      <div className="grid w-full gap-3 duration-500 animate-in fade-in slide-in-from-bottom-3 sm:grid-cols-2 sm:gap-4">
+        <ActionCard
+          icon={
+            starting ? (
+              <LoaderCircleIcon className="size-6 animate-spin" />
+            ) : (
+              <MonitorIcon className="size-6" />
+            )
+          }
+          tone="blue"
+          title="Share your screen"
+          text="Watch anything from your computer"
+          disabled={starting}
+          onClick={() => void share()}
+          testId="share-screen"
+        />
+        <ActionCard
+          icon={<NetflixGlyph />}
+          tone="red"
+          title="Watch Netflix"
+          text="Open Netflix and watch together"
+          disabled={!canControl}
+          disabledHint={`Only ${ownerName ?? "the host"} can switch what you’re watching`}
+          onClick={() => changeMode("netflix")}
+          testId="mode-netflix"
+        />
+      </div>
 
-        <div className="grid gap-3 sm:grid-cols-[1.3fr_1fr]">
-          <SourceButton
-            source={TAB}
-            featured
-            starting={starting}
-            onClick={() => void share(TAB.surface)}
-          />
-          <div className="grid gap-3">
-            {OTHERS.map((source) => (
-              <SourceButton
-                key={source.surface}
-                source={source}
-                starting={starting}
-                onClick={() => void share(source.surface)}
-              />
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-col divide-y rounded-2xl border bg-card/60">
-          <div className="flex items-start justify-between gap-4 p-4">
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="share-audio">Include sound</Label>
-              <p className="text-xs text-muted-foreground">
-                Works best with a browser tab in Chrome or Edge. Your microphone is never included:
-                start a call to talk.
-              </p>
-            </div>
-            <Switch
-              id="share-audio"
-              checked={shareAudio}
-              onCheckedChange={setShareAudio}
-              data-testid="share-audio"
-            />
-          </div>
-          <details className="group p-4">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
-              <span>
-                Picture quality{" "}
-                <span className="font-normal text-muted-foreground">· {qualityLabel}</span>
-              </span>
-              <ChevronDownIcon
-                className="size-4 text-muted-foreground transition-transform group-open:rotate-180"
-                aria-hidden="true"
-              />
-            </summary>
-            <div className="pt-4">
-              <QualityChoice
-                value={quality}
-                onChange={(q) => updatePrefs({ quality: q })}
-                viewers={viewers}
-              />
-            </div>
-          </details>
-        </div>
-
-        {canControl && (
-          <p className="text-sm text-muted-foreground">
-            Watching Netflix instead?{" "}
-            <Button
-              variant="link"
-              className="h-auto p-0"
-              onClick={() => changeMode("netflix")}
-              data-testid="switch-to-netflix"
-            >
-              Switch to Netflix Party
-            </Button>
-          </p>
-        )}
-      </section>
+      <ShareSettings />
       {dialog}
     </div>
   );
 }
 
-function SourceButton({
-  source: { label, hint, icon: Icon, testId },
-  featured = false,
-  starting,
-  onClick,
+/** The big friendly heading every empty room state starts with. */
+export function Greeting({
+  title,
+  text,
+  children,
 }: {
-  source: Source;
-  featured?: boolean;
-  starting: boolean;
-  onClick: () => void;
+  title: string;
+  text: string;
+  children?: ReactNode;
 }) {
   return (
+    <div className="flex flex-col items-center gap-2 duration-500 animate-in fade-in slide-in-from-bottom-2">
+      {children}
+      <h2 className="font-display text-4xl font-bold text-balance sm:text-6xl">{title}</h2>
+      <p className="max-w-xl text-lg text-pretty text-muted-foreground sm:text-xl">{text}</p>
+    </div>
+  );
+}
+
+const TONES = {
+  blue: "bg-primary/12 text-primary",
+  red: "bg-[#e50914]/10 text-[#e50914] dark:bg-[#e50914]/20 dark:text-[#ff4d55]",
+} as const;
+
+export function ActionCard({
+  icon,
+  tone,
+  title,
+  text,
+  disabled = false,
+  disabledHint,
+  onClick,
+  testId,
+}: {
+  icon: ReactNode;
+  tone: keyof typeof TONES;
+  title: string;
+  text: string;
+  disabled?: boolean;
+  disabledHint?: string;
+  onClick: () => void;
+  testId: string;
+}) {
+  const card = (
     <button
       type="button"
-      disabled={starting}
+      disabled={disabled}
       onClick={onClick}
       data-testid={testId}
-      className={cn(
-        "group flex rounded-2xl border bg-card text-left transition-all outline-none hover:-translate-y-0.5 hover:border-primary/60 hover:shadow-lg focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-60",
-        featured
-          ? "flex-col justify-between gap-6 border-primary/40 bg-gradient-to-br from-primary/15 to-transparent p-5"
-          : "items-center gap-3 p-4",
-      )}
+      className="group flex w-full items-center gap-4 rounded-2xl bg-card/85 p-4 text-left shadow-[var(--glass-shadow)] ring-1 ring-black/[0.04] backdrop-blur-xl transition-[transform,box-shadow,background-color] duration-200 ease-out outline-none hover:-translate-y-0.5 hover:bg-card hover:shadow-lg focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-60 sm:p-5 dark:ring-white/[0.06]"
     >
       <span
         className={cn(
-          "flex shrink-0 items-center justify-center rounded-xl text-primary",
-          featured ? "size-12 bg-primary/20" : "size-10 bg-primary/10",
+          "flex size-14 shrink-0 items-center justify-center rounded-2xl transition-transform duration-200 group-hover:scale-105",
+          TONES[tone],
         )}
+        aria-hidden="true"
       >
-        {starting ? (
-          <LoaderCircleIcon className="size-5 animate-spin" />
-        ) : (
-          <Icon className={featured ? "size-6" : "size-5"} aria-hidden="true" />
-        )}
+        {icon}
       </span>
-      <span className="flex flex-col gap-0.5">
-        <span className="flex flex-wrap items-center gap-2">
-          <span className={cn("font-medium", featured && "font-display text-xl font-semibold")}>
-            {label}
-          </span>
-          {featured && <Badge variant="default">Recommended</Badge>}
-        </span>
-        <span className="text-sm text-muted-foreground">{hint}</span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-lg font-semibold">{title}</span>
+        <span className="text-sm text-muted-foreground">{text}</span>
       </span>
     </button>
+  );
+  if (!disabled || !disabledHint) return card;
+  return (
+    <Tooltip content={disabledHint}>
+      {/* Disabled buttons get no pointer events: the wrapper shows why. */}
+      <span className="flex rounded-2xl" tabIndex={0}>
+        {card}
+      </span>
+    </Tooltip>
+  );
+}
+
+/** Netflix's letter, for the card that switches the room to watching Netflix. */
+function NetflixGlyph() {
+  return <span className="font-display text-3xl leading-none font-black tracking-tighter">N</span>;
+}
+
+/** Sound and quality: on by default and automatic, here for whoever wants to change them. */
+function ShareSettings() {
+  const shareAudio = usePreferencesStore((s) => s.shareAudio);
+  const quality = usePreferencesStore((s) => s.quality);
+  const updatePrefs = usePreferencesStore((s) => s.update);
+  const viewers = useParticipantStore((s) => Math.max(1, s.participants.length - 1));
+
+  return (
+    <details className="group w-full max-w-xl" data-testid="share-settings">
+      <summary className="mx-auto flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+        <SettingsIcon className="size-4" aria-hidden="true" />
+        Settings
+        <ChevronDownIcon
+          className="size-3.5 transition-transform duration-200 group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="glass mt-3 flex flex-col divide-y divide-foreground/[0.06] rounded-2xl text-left duration-200 animate-in fade-in slide-in-from-top-1">
+        <div className="flex items-start justify-between gap-4 p-4">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="share-audio">Include sound</Label>
+            <p className="text-xs text-muted-foreground">
+              Works best when you share a browser tab in Chrome or Edge. Your microphone is never
+              included: start a call to talk.
+            </p>
+          </div>
+          <Switch
+            id="share-audio"
+            checked={shareAudio}
+            onCheckedChange={setShareAudio}
+            data-testid="share-audio"
+          />
+        </div>
+        <div className="flex flex-col gap-3 p-4">
+          <span className="text-sm font-medium">Video quality</span>
+          <QualityChoice
+            value={quality}
+            onChange={(q) => updatePrefs({ quality: q })}
+            viewers={viewers}
+          />
+        </div>
+      </div>
+    </details>
   );
 }

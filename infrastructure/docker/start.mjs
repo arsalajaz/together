@@ -1,4 +1,4 @@
-// Entry point of the Together image: runs the signaling server and the web app side by side.
+// Entry point of the Vibe image: runs the signaling server and the web app side by side.
 //
 // Only the web app listens publicly (PORT, default 3000). It proxies `/socket.io` to the signaling
 // server, which listens on 127.0.0.1 inside the container (rewrite in apps/web/next.config.ts).
@@ -16,7 +16,7 @@ const SERVER_SECRETS = ["SESSION_SECRET", "TURN_SHARED_SECRET"];
 const root = dirname(fileURLToPath(import.meta.url));
 const webPort = process.env.PORT || "3000";
 if (webPort === SIGNALING_PORT) {
-  console.error(`together: PORT=${webPort} is reserved for the internal signaling server.`);
+  console.error(`vibe: PORT=${webPort} is reserved for the internal signaling server.`);
   process.exit(1);
 }
 
@@ -30,9 +30,7 @@ function start(name, args, env) {
   child.on("exit", (code, signal) => {
     children.delete(name);
     if (!stopping) {
-      console.error(
-        `together: ${name} exited (${signal ?? `code ${code}`}); stopping the container.`,
-      );
+      console.error(`vibe: ${name} exited (${signal ?? `code ${code}`}); stopping the container.`);
       exitCode = 1;
       stop("SIGTERM");
     }

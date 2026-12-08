@@ -3,13 +3,9 @@ import {
   getQualityPreset,
   type QualitySettings,
   type RoomState,
-} from "@together/shared";
-import {
-  TogetherClient,
-  sendPlaybackCommand,
-  type ConnectionStatus,
-} from "@together/socket-client";
-import { PresenterSession } from "@together/webrtc";
+} from "@vibe/shared";
+import { VibeClient, sendPlaybackCommand, type ConnectionStatus } from "@vibe/socket-client";
+import { PresenterSession } from "@vibe/webrtc";
 import { SOCKET_URL } from "@/lib/config";
 import { EMPTY_OFFSCREEN_STATE, type OffscreenRequest, type OffscreenState } from "@/lib/messages";
 import { errorText, notify } from "@/lib/runtime";
@@ -28,7 +24,7 @@ interface TabCaptureConstraint {
 }
 
 export class SessionHost {
-  private readonly client = new TogetherClient({
+  private readonly client = new VibeClient({
     url: SOCKET_URL,
     client: "extension",
     transports: ["websocket"],

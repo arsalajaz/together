@@ -1,5 +1,5 @@
-import { AppError, type RoomSettingsPatch, type ViewingMode } from "@together/shared";
-import type { TogetherClient } from "@together/socket-client";
+import { AppError, type RoomSettingsPatch, type ViewingMode } from "@vibe/shared";
+import type { VibeClient } from "@vibe/socket-client";
 import { useConnectionStore } from "@/stores/connection-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { clearExtensionSession, handOffSession, sessionFromExtension } from "./extension-service";
@@ -12,7 +12,7 @@ const RECOVERABLE_RESUME_ERRORS = new Set([
   "UNAUTHORIZED",
 ]);
 
-function joined(client: TogetherClient, roomId: string): void {
+function joined(client: VibeClient, roomId: string): void {
   const session = client.session;
   useConnectionStore
     .getState()
@@ -31,7 +31,7 @@ function fail(error: unknown): void {
  * Enters a room on page load: restores this participant's identity when possible
  * (tab session → browser session → extension session), otherwise asks for a display name.
  */
-export async function enterRoom(client: TogetherClient, roomId: string): Promise<void> {
+export async function enterRoom(client: VibeClient, roomId: string): Promise<void> {
   const store = useConnectionStore.getState();
   if (client.session?.roomId === roomId && client.room) {
     joined(client, roomId);
@@ -91,7 +91,7 @@ export async function enterRoom(client: TogetherClient, roomId: string): Promise
 }
 
 export async function joinRoom(
-  client: TogetherClient,
+  client: VibeClient,
   roomId: string,
   displayName: string,
 ): Promise<void> {
@@ -111,13 +111,13 @@ export async function joinRoom(
   }
 }
 
-export async function createRoom(client: TogetherClient, displayName: string): Promise<string> {
+export async function createRoom(client: VibeClient, displayName: string): Promise<string> {
   usePreferencesStore.getState().update({ displayName });
   const grant = await client.createRoom(displayName);
   return grant.roomId;
 }
 
-export async function leaveRoom(client: TogetherClient): Promise<void> {
+export async function leaveRoom(client: VibeClient): Promise<void> {
   const roomId = client.session?.roomId ?? useConnectionStore.getState().roomId;
   try {
     await client.leaveRoom();
@@ -133,23 +133,22 @@ export async function leaveRoom(client: TogetherClient): Promise<void> {
 }
 
 export const roomActions = {
-  changeMode: (client: TogetherClient, mode: ViewingMode) =>
+  changeMode: (client: VibeClient, mode: ViewingMode) =>
     client.request("room:mode:change", { mode }),
-  updateSettings: (client: TogetherClient, settings: RoomSettingsPatch) =>
+  updateSettings: (client: VibeClient, settings: RoomSettingsPatch) =>
     client.request("room:settings:update", { settings }),
-  setLocked: (client: TogetherClient, locked: boolean) => client.request("room:lock", { locked }),
-  transferOwnership: (client: TogetherClient, participantId: string) =>
+  setLocked: (client: VibeClient, locked: boolean) => client.request("room:lock", { locked }),
+  transferOwnership: (client: VibeClient, participantId: string) =>
     client.request("room:owner:transfer", { participantId }),
-  removeParticipant: (client: TogetherClient, participantId: string) =>
+  removeParticipant: (client: VibeClient, participantId: string) =>
     client.request("participant:remove", { participantId }),
-  rename: async (client: TogetherClient, displayName: string) => {
+  rename: async (client: VibeClient, displayName: string) => {
     await client.request("participant:update", { displayName });
     usePreferencesStore.getState().update({ displayName });
   },
-  invitePresenter: (client: TogetherClient, participantId: string) =>
+  invitePresenter: (client: VibeClient, participantId: string) =>
     client.request("screen:presenter:change", { participantId }),
-  resyncEveryone: (client: TogetherClient) =>
-    client.request("netflix:sync:request", { scope: "all" }),
+  resyncEveryone: (client: VibeClient) => client.request("netflix:sync:request", { scope: "all" }),
 };
 
 export function inviteUrl(webUrl: string, roomId: string): string {

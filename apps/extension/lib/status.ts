@@ -1,4 +1,4 @@
-import type { ExtensionStatus } from "@together/shared/extension-protocol";
+import type { ExtensionStatus } from "@vibe/shared/extension-protocol";
 import type { NetflixContext, NetflixTabStatus, OffscreenState } from "./messages";
 
 /** Status shown to the web app (through the bridge). Contains no secrets. */

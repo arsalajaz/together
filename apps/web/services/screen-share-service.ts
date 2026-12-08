@@ -1,5 +1,5 @@
-import { getQualityPreset, type QualitySettings } from "@together/shared";
-import type { TogetherClient } from "@together/socket-client";
+import { getQualityPreset, type QualitySettings } from "@vibe/shared";
+import type { VibeClient } from "@vibe/socket-client";
 import {
   PresenterSession,
   ViewerSession,
@@ -7,7 +7,7 @@ import {
   stopStream,
   type DisplayCaptureOptions,
   type PresenterEndReason,
-} from "@together/webrtc";
+} from "@vibe/webrtc";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useDiagnosticsStore } from "@/stores/diagnostics-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
@@ -38,10 +38,7 @@ function resetPresenterState(): void {
 }
 
 /** Prompts for a capture source and starts presenting to the room. */
-export async function startSharing(
-  client: TogetherClient,
-  choice: CaptureChoice = {},
-): Promise<void> {
+export async function startSharing(client: VibeClient, choice: CaptureChoice = {}): Promise<void> {
   if (presenter || useScreenStore.getState().starting) return;
   const prefs = usePreferencesStore.getState();
   useScreenStore.getState().set({ starting: true });
@@ -127,7 +124,7 @@ export function isPresentingHere(): boolean {
  * Keeps a viewer session in sync with the room's screen-sharing state, and cleans up a
  * stale session this participant left behind (e.g. after reloading while sharing).
  */
-export function watchScreenSharing(client: TogetherClient): () => void {
+export function watchScreenSharing(client: VibeClient): () => void {
   const evaluate = () => {
     const room = useRoomStore.getState().room;
     const me = useConnectionStore.getState().participantId;

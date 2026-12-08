@@ -1,5 +1,5 @@
 {
-  "name": "@together/webrtc",
+  "name": "@vibe/webrtc",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,8 +14,8 @@
   },
   "dependencies": {
     "@sapphi-red/web-noise-suppressor": "^0.4.2",
-    "@together/shared": "workspace:*",
-    "@together/socket-client": "workspace:*"
+    "@vibe/shared": "workspace:*",
+    "@vibe/socket-client": "workspace:*"
   },
   "devDependencies": {
     "vitest": "^5.1.2"

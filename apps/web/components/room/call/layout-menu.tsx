@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@together/ui/components/button";
+import { Button } from "@vibe/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,7 +10,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@together/ui/components/dropdown-menu";
+} from "@vibe/ui/components/dropdown-menu";
 import {
   EyeOffIcon,
   LayoutDashboardIcon,
@@ -82,7 +82,12 @@ export function LayoutMenu() {
     <DropdownMenu>
       <Hint label="Layout">
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Change layout" data-testid="call-layout">
+          <Button
+            variant="ghost"
+            size="icon-lg"
+            aria-label="Change layout"
+            data-testid="call-layout"
+          >
             <LayoutDashboardIcon />
           </Button>
         </DropdownMenuTrigger>

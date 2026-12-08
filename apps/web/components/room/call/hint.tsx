@@ -1,6 +1,6 @@
 "use client";
 
-import { Tooltip } from "@together/ui/components/tooltip";
+import { Tooltip } from "@vibe/ui/components/tooltip";
 import { cloneElement, createContext, useContext, type ReactElement } from "react";
 
 /** True inside the call's picture-in-picture window. */

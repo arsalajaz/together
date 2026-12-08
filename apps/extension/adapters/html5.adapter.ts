@@ -3,4 +3,4 @@ export {
   Html5VideoAdapter,
   waitForMediaEvent,
   type Html5AdapterOptions,
-} from "@together/shared/playback";
+} from "@vibe/shared/playback";

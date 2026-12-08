@@ -1,8 +1,8 @@
 "use client";
 
-import type { QualitySettings } from "@together/shared";
-import { Badge } from "@together/ui/components/badge";
-import { Button } from "@together/ui/components/button";
+import type { QualitySettings } from "@vibe/shared";
+import { Badge } from "@vibe/ui/components/badge";
+import { Button } from "@vibe/ui/components/button";
 import {
   Dialog,
   DialogContent,
@@ -10,23 +10,14 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@together/ui/components/dialog";
+} from "@vibe/ui/components/dialog";
+import { Label } from "@vibe/ui/components/label";
+import { Switch } from "@vibe/ui/components/switch";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@together/ui/components/dropdown-menu";
-import { Label } from "@together/ui/components/label";
-import { Switch } from "@together/ui/components/switch";
-import {
-  AppWindowIcon,
   EyeIcon,
   EyeOffIcon,
   LoaderCircleIcon,
-  MonitorIcon,
   MonitorOffIcon,
-  PanelTopIcon,
   RefreshCwIcon,
   Settings2Icon,
 } from "lucide-react";
@@ -104,35 +95,25 @@ export function PresenterView() {
 
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2.5">
         <Badge variant="destructive" className="gap-1.5">
           <span className="size-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />{" "}
           Live
         </Badge>
-        <span className="truncate text-sm">
+        <span className="truncate text-sm font-medium">
           You’re sharing {SOURCE_LABELS[source ?? "unknown"]}
         </span>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         {onStage && <SettingsDialog />}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" data-testid="change-source">
-              <RefreshCwIcon /> Share something else
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => void run(() => changeSource({ surface: "browser" }))}>
-              <PanelTopIcon /> A browser tab
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void run(() => changeSource({ surface: "window" }))}>
-              <AppWindowIcon /> A window
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void run(() => changeSource({ surface: "monitor" }))}>
-              <MonitorIcon /> Your whole screen
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void run(() => changeSource({ surface: "browser" }))}
+          data-testid="change-source"
+        >
+          <RefreshCwIcon /> Change
+        </Button>
         <Button
           variant="destructive"
           size="sm"
@@ -166,7 +147,7 @@ export function PresenterView() {
         data-compact="true"
       >
         {header}
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border bg-black">
+        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl bg-black shadow-lg">
           {preview ? (
             <video
               ref={videoRef}
@@ -194,7 +175,7 @@ export function PresenterView() {
       data-compact="false"
     >
       {header}
-      <div className="relative overflow-hidden rounded-xl border bg-black">
+      <div className="relative overflow-hidden rounded-2xl bg-black shadow-xl">
         {preview ? (
           <video
             ref={videoRef}
@@ -224,7 +205,7 @@ function SettingsDialog() {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm" data-testid="stream-settings">
+        <Button variant="secondary" size="sm" data-testid="stream-settings">
           <Settings2Icon /> Sound &amp; quality
         </Button>
       </DialogTrigger>
@@ -247,7 +228,7 @@ function StreamSettings() {
   const quality = usePreferencesStore((s) => s.quality);
   const viewers = usePeerStore((s) => s.peers.length);
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border p-4" aria-label="Sound and quality">
+    <section className="glass flex flex-col gap-4 rounded-2xl p-4" aria-label="Sound and quality">
       <div className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
           <Label htmlFor="presenter-audio">Include sound</Label>
@@ -269,7 +250,7 @@ function StreamSettings() {
         />
       </div>
       <div className="flex flex-col gap-2">
-        <span className="text-sm font-medium">Picture quality</span>
+        <span className="text-sm font-medium">Video quality</span>
         <QualityChoice
           value={quality}
           onChange={(q: QualitySettings) => void run(() => updateQuality(q))}
@@ -286,7 +267,7 @@ function ViewerList() {
   const details = usePreferencesStore((s) => s.showDiagnostics);
   return (
     <section
-      className="flex flex-col gap-2 rounded-2xl border p-4"
+      className="glass flex flex-col gap-2 rounded-2xl p-4"
       aria-labelledby="viewers-heading"
     >
       <h3 id="viewers-heading" className="text-sm font-semibold">

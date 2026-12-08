@@ -1,6 +1,6 @@
 "use client";
 
-import { cn } from "@together/ui/lib/utils";
+import { cn } from "@vibe/ui/lib/utils";
 import { useRef, type PointerEvent, type ReactNode } from "react";
 import { useElementSize } from "@/hooks/use-element-size";
 import { gridSize, itemKey, type StageItem, type StripPlacement } from "@/lib/call-layout";

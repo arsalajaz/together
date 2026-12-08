@@ -24,8 +24,8 @@ import {
   sessionTokenSchema,
   titleSchema,
   viewingModeSchema,
-} from "@together/shared";
-import { extensionStatusSchema, pageRequestSchema } from "@together/shared/extension-protocol";
+} from "@vibe/shared";
+import { extensionStatusSchema, pageRequestSchema } from "@vibe/shared/extension-protocol";
 import { z } from "zod";
 
 const commandBase = { commandId: commandIdSchema, baseRevision: z.number().int().nonnegative() };

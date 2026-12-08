@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { AppError } from "@together/shared";
+import { AppError } from "@vibe/shared";
 import { z } from "zod";
 import type { Clock } from "../lib/clock";
 

@@ -1,5 +1,5 @@
 {
-  "name": "@together/socket-client",
+  "name": "@vibe/socket-client",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@together/shared": "workspace:*",
+    "@vibe/shared": "workspace:*",
     "socket.io-client": "^4.8.4"
   },
   "devDependencies": {

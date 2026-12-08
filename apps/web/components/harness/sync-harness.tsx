@@ -1,16 +1,16 @@
 "use client";
 
-import type { SyncStatus } from "@together/shared/sync-controller";
-import { Html5VideoAdapter, SyncController } from "@together/shared/playback";
+import type { SyncStatus } from "@vibe/shared/sync-controller";
+import { Html5VideoAdapter, SyncController } from "@vibe/shared/playback";
 import {
-  TogetherClient,
+  VibeClient,
   bindSyncController,
   canControlPlayback,
   createSocketSyncTransport,
-} from "@together/socket-client";
-import { Button } from "@together/ui/components/button";
-import { Input } from "@together/ui/components/input";
-import { Label } from "@together/ui/components/label";
+} from "@vibe/socket-client";
+import { Button } from "@vibe/ui/components/button";
+import { Input } from "@vibe/ui/components/input";
+import { Label } from "@vibe/ui/components/label";
 import { useEffect, useRef, useState } from "react";
 import { useRuntimeConfig } from "@/components/providers";
 import { errorMessage } from "@/lib/errors";
@@ -22,7 +22,7 @@ const MEDIA_ID = "html5:harness-silence";
 declare global {
   interface Window {
     __harness?: {
-      client: TogetherClient;
+      client: VibeClient;
       controller: SyncController;
       video: HTMLVideoElement;
       roomId: string;
@@ -35,7 +35,7 @@ type Phase = "setup" | "joining" | "joined" | "error";
 export function SyncHarness() {
   const config = useRuntimeConfig();
   const videoRef = useRef<HTMLVideoElement>(null);
-  const clientRef = useRef<TogetherClient | null>(null);
+  const clientRef = useRef<VibeClient | null>(null);
   const [mediaReady, setMediaReady] = useState(false);
   const [phase, setPhase] = useState<Phase>("setup");
   const [error, setError] = useState<string | null>(null);
@@ -79,8 +79,7 @@ export function SyncHarness() {
     if (!video) return;
     setPhase("joining");
     setError(null);
-    const client =
-      clientRef.current ?? new TogetherClient({ url: config.socketUrl, client: "web" });
+    const client = clientRef.current ?? new VibeClient({ url: config.socketUrl, client: "web" });
     clientRef.current = client;
     try {
       client.connect();

@@ -22,7 +22,7 @@ Each entry records a decision, why it was made, and what it costs. Newest decisi
 
 ### D3. One Zod schema per payload, shared by every side
 
-**Decision:** every socket event, acknowledgement, extension message and `postMessage` payload has a Zod schema in `@together/shared` or `apps/extension/lib/messages.ts`. Types are inferred from the schemas.
+**Decision:** every socket event, acknowledgement, extension message and `postMessage` payload has a Zod schema in `@vibe/shared` or `apps/extension/lib/messages.ts`. Types are inferred from the schemas.
 
 **Why:** the server must not trust clients, and the extension must not trust web pages or other contexts. One definition prevents client and server drifting apart.
 
@@ -194,13 +194,15 @@ In `wxt dev` only, the pattern leaves out the port (`http://localhost/*` rather 
 
 ### D23. Web app shares "Browser tab / Window / Entire screen"; the extension shares "this tab"
 
+_The web app's three buttons were replaced by one "Share your screen" that leaves the choice to the browser's picker ([D32](#d32-vibe-a-living-room-not-a-meeting-room))._
+
 **Decision:** the web app uses `getDisplayMedia` with a surface hint and the browser's picker. The extension shares the current tab directly through `chrome.tabCapture`.
 
 **Why:**
 
 - `getDisplayMedia` works without the extension and covers windows and screens.
 - `tabCapture` gives the one-click "share this tab" flow from the popup, and keeps working with the popup closed.
-- Capturing the Together tab itself is excluded (`selfBrowserSurface: "exclude"`) to avoid a feedback loop.
+- Capturing the Vibe tab itself is excluded (`selfBrowserSurface: "exclude"`) to avoid a feedback loop.
 
 ### D24. Client IP from the right-most `X-Forwarded-For` entry
 
@@ -223,7 +225,7 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 - A single Docker image (`infrastructure/docker/Dockerfile`) contains the Next.js standalone server and the server bundle. A small launcher (`infrastructure/docker/start.mjs`) starts both, forwards `SIGTERM`/`SIGINT`, and exits with an error if either process stops, so the platform restarts the container.
 - Only the web app's port is published. The signaling server listens on `127.0.0.1:4000` inside the container.
 - The web app proxies `/socket.io` to it with a Next.js rewrite (`apps/web/next.config.ts`). Next.js forwards WebSocket upgrades on rewrites to external URLs, so no extra proxy process is needed.
-- Clients request `/socket.io?…` without the trailing slash (`addTrailingSlash: false` in `@together/socket-client`). Next.js answers `/socket.io/` with a 308 redirect, which a WebSocket upgrade cannot follow. The server accepts both forms, so tests and older clients that send the slash still connect directly.
+- Clients request `/socket.io?…` without the trailing slash (`addTrailingSlash: false` in `@vibe/socket-client`). Next.js answers `/socket.io/` with a 308 redirect, which a WebSocket upgrade cannot follow. The server accepts both forms, so tests and older clients that send the slash still connect directly.
 - In production the web app's socket URL defaults to `PUBLIC_WEB_URL`, so a deployment needs no `PUBLIC_SOCKET_URL`.
 
 **Why:**
@@ -332,7 +334,7 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 
 **Decision:**
 
-- A cosy "movie night" look: warm light and dark themes, a serif display face (Fraunces) with a rounded sans (Figtree), self-hosted through `next/font`. The extension's popup picks up the same colours through `@together/ui`.
+- A cosy "movie night" look: warm light and dark themes, a serif display face (Fraunces) with a rounded sans (Figtree), self-hosted through `next/font`. The extension's popup picks up the same colours through `@vibe/ui`.
 - Plain words instead of technical ones in the main flow (bitrate, codecs, drift and connection statistics move behind _Settings → Advanced → Show connection details_). Screen-sharing quality is three choices (_Data saver_, _Sharp_, _Best_) with the detailed controls one click away.
 - The invitation page shows who invited you and what the room is doing (`room:preview`), and reports a closed, locked or full room before asking for a name.
 - Calls start in a lobby with a camera preview, a microphone meter and device pickers. The camera is off by default; the microphone is on.
@@ -342,3 +344,23 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 **Why:** people new to watch parties should not meet jargon, a cold technical look or surprises that affect the whole room. Most of these choices follow what people already know from FaceTime, Meet and Discord.
 
 **Cost:** `room:preview` tells anyone with the link the host's display name and the room's size and activity before they join ([SECURITY.md](SECURITY.md#known-risks-and-limitations)). The lobby adds one step before a call. The two fonts add about 140 kB to the first visit (cached afterwards).
+
+### D32. Vibe: a living room, not a meeting room
+
+**Decision:** the app is renamed from Together to Vibe (product name, `@vibe/*` packages, `VibeClient`, storage keys, the extension's name, the Docker image and the TURN realm default), and the interface moves from D31's "movie night" look to a calmer one modelled on FaceTime, SharePlay and Apple TV:
+
+- **Look.** System type (SF Pro on Apple devices, a self-hosted Inter elsewhere), one soft-blue accent (`#007AFF`, `#0A84FF` in dark), tonal surfaces instead of borders, translucent "glass" for anything that floats over content, 12 to 20 px corners and 200 to 300 ms transitions. The light theme is a warm off-white (`#FAF6F4`) rather than `#F5F5F7`, so the living-room illustration fades into the page without a seam; the dark theme is a neutral charcoal (`#101012`). The theme follows the device until someone picks one. Secondary text is `#6E6E73` in light mode, one step darker than Apple's `#86868B`, to meet WCAG AA on this background.
+- **The room while nothing is on** is the illustration, a personal greeting ("Better together. Sarah is here. Let’s watch something.") and two actions: _Share your screen_ and _Watch Netflix_. What to share is left to the browser's own picker (opened on the tab pane, where sound works best), which replaces D23's three buttons; sound is on and quality automatic, both under a collapsed _Settings_.
+- **People** are faces in the header that open a small floating panel ("In this room"), instead of a permanent sidebar. It starts open on wide screens while nothing is on, and closed on phones and while watching or in a call.
+- **Controls** live in a floating dock: people, then the microphone and camera (which open the call lobby; "Join Sarah" while a call is going on), then back 10 s, play or pause, and forward 10 s for the whole room in Netflix mode. In a call the call's controls are the dock. Switching between screen sharing and Netflix is the _Watch Netflix_ card, or the More menu while something is on.
+- **Watching.** Once something is shared, or the call starts, the illustration goes and the header and dock fade out after 3 seconds without pointer movement. They stay clickable and focusable while faded, and come back on any movement.
+- **Words.** "What are we watching?", "Video quality", "Watch Netflix", "Leave room", "Join Sarah", rooms named after the people in them ("Arsal & Sarah’s room").
+
+**Why:** the previous interface read as a technical control panel: tabs, windows, screens, sound and quality all had to be decided before anything could be watched, and a sidebar took a fifth of the screen to list two people. A watch party is about spending time with someone; the room should feel like a place, with one obvious thing to do.
+
+**Cost:**
+
+- Saved preferences move from `together:preferences` to `vibe:preferences` (read once from the old key, then moved). Room sessions saved under `together:session:` are not carried over: someone in a room during the upgrade is asked for their name again.
+- The page-to-extension message sources changed (`vibe:page`, `vibe:extension`), so the web app and the extension must be updated together: an extension built before the rename doesn't talk to the renamed web app.
+- The deploy workflow pushes `ghcr.io/<owner>/<repo>/vibe` instead of `.../together`: a new package on GitHub, private by default, that CapRover must be able to pull.
+- Choosing a window or the whole screen now happens in the browser's picker rather than in the app.

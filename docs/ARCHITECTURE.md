@@ -1,6 +1,6 @@
 # Architecture
 
-Together has four parts: the **web app**, the **browser extension**, the **signaling server**, and an optional **TURN relay**. Media never touches the server. Screen shares and calls flow peer to peer (or through TURN); Netflix video flows straight from Netflix to each participant.
+Vibe has four parts: the **web app**, the **browser extension**, the **signaling server**, and an optional **TURN relay**. Media never touches the server. Screen shares and calls flow peer to peer (or through TURN); Netflix video flows straight from Netflix to each participant.
 
 ```text
             ┌────────────────────── Browser A ───────────────────────┐
@@ -32,15 +32,15 @@ In production, the web app and the signaling server run in one container behind 
 
 ## Packages
 
-| Package                   | Responsibility                                                                                                                                                                                                          | Used by              |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `@together/shared`        | Zod schemas for every payload, socket event typings, error codes, quality presets, the extension↔web protocol, and the platform-independent **sync engine** (`SyncController`, clock sync, drift policy, HTML5 adapter) | everything           |
-| `@together/socket-client` | Typed Socket.IO client: requests with acknowledgements and timeouts, session resume, token refresh, clock pings, playback transport                                                                                     | web, extension       |
-| `@together/webrtc`        | Display capture, `PeerSession` (perfect negotiation), `PresenterSession` / `ViewerSession`, `CallSession` (call mesh), quality and codec control, `getStats` parsing                                                    | web, extension       |
-| `@together/ui`            | shadcn/ui components and design tokens (Tailwind CSS v4, oklch colors, dark-first)                                                                                                                                      | web, extension popup |
-| `apps/server`             | Room service, authorization, playback authority, signaling relay, rate limits                                                                                                                                           | —                    |
-| `apps/web`                | Landing page, room page, screen sharing and viewing, Netflix mode panel, settings, `/harness`                                                                                                                           | —                    |
-| `apps/extension`          | Popup, background worker, offscreen session host, Netflix and bridge content scripts                                                                                                                                    | —                    |
+| Package               | Responsibility                                                                                                                                                                                                          | Used by              |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `@vibe/shared`        | Zod schemas for every payload, socket event typings, error codes, quality presets, the extension↔web protocol, and the platform-independent **sync engine** (`SyncController`, clock sync, drift policy, HTML5 adapter) | everything           |
+| `@vibe/socket-client` | Typed Socket.IO client: requests with acknowledgements and timeouts, session resume, token refresh, clock pings, playback transport                                                                                     | web, extension       |
+| `@vibe/webrtc`        | Display capture, `PeerSession` (perfect negotiation), `PresenterSession` / `ViewerSession`, `CallSession` (call mesh), quality and codec control, `getStats` parsing                                                    | web, extension       |
+| `@vibe/ui`            | shadcn/ui components and design tokens (Tailwind CSS v4, oklch colors, dark-first)                                                                                                                                      | web, extension popup |
+| `apps/server`         | Room service, authorization, playback authority, signaling relay, rate limits                                                                                                                                           | —                    |
+| `apps/web`            | Landing page, room page, screen sharing and viewing, Netflix mode panel, settings, `/harness`                                                                                                                           | —                    |
+| `apps/extension`      | Popup, background worker, offscreen session host, Netflix and bridge content scripts                                                                                                                                    | —                    |
 
 Workspace packages are consumed as TypeScript source. Next.js uses `transpilePackages` for them, WXT/Vite bundles them, and the server is bundled into one file by tsup.
 
@@ -112,7 +112,7 @@ A full mesh between call members, on peer connections separate from screen shari
 
 ```text
  popup (UI only) ──┐                                  ┌── offscreen document = session host
- bridge content ───┼──► background service worker ────┤   TogetherClient (socket, kind "extension")
+ bridge content ───┼──► background service worker ────┤   VibeClient (socket, kind "extension")
  script (web app)  │    router · offscreen lifecycle  │   tab capture + PresenterSession
  Netflix content ──┘    tabCapture stream ids         │   local audio playback (AudioContext)
  script (isolated)      storage.session metadata      └──

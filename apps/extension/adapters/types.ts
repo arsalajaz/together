@@ -5,4 +5,4 @@ export type {
   PlayerEvent,
   PlayerEventListener,
   VideoPlayerAdapter,
-} from "@together/shared/playback";
+} from "@vibe/shared/playback";

@@ -1,13 +1,12 @@
 "use client";
 
-import { Badge } from "@together/ui/components/badge";
-import { Button } from "@together/ui/components/button";
-import { isDisplayCaptureSupported } from "@together/webrtc";
-import { MonitorOffIcon, VolumeXIcon } from "lucide-react";
+import { Badge } from "@vibe/ui/components/badge";
+import { Button } from "@vibe/ui/components/button";
+import { isDisplayCaptureSupported } from "@vibe/webrtc";
+import { MonitorOffIcon, MonitorUpIcon, VolumeXIcon } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Avatar } from "@/components/avatar";
-import { CouchScene } from "@/components/illustrations";
 import { useAlone, useIsOwner, useRoomClient } from "@/hooks/use-room";
 import { errorMessage } from "@/lib/errors";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -17,7 +16,7 @@ import { useParticipantStore, useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
 import { InviteCard } from "./invite-card";
 import { PresenterView } from "./presenter-view";
-import { SharePicker } from "./share-picker";
+import { Greeting, SharePicker } from "./share-picker";
 import { StreamViewer } from "./stream-viewer";
 
 const SOURCE_LABELS = {
@@ -64,11 +63,13 @@ export function ScreenStage() {
   if (mine && screen.presenterClient === "extension") {
     return (
       <Centered>
-        <CouchScene className="max-w-56" />
-        <h2 className="font-display text-2xl font-semibold">You’re sharing a tab</h2>
+        <span className="flex size-16 items-center justify-center rounded-2xl bg-primary/12 text-primary">
+          <MonitorUpIcon className="size-7" aria-hidden="true" />
+        </span>
+        <h2 className="font-display text-3xl font-bold">You’re sharing a tab</h2>
         <p className="max-w-md text-muted-foreground">
-          Everyone is watching the tab you shared with the Together extension. To share a different
-          tab, use the extension’s button in your browser toolbar.
+          Everyone is watching the tab you shared with the Vibe extension. To share a different tab,
+          use the extension’s button in your browser toolbar.
         </p>
         <Button variant="destructive" onClick={() => void stopRemoteShare()}>
           <MonitorOffIcon /> Stop sharing
@@ -79,10 +80,10 @@ export function ScreenStage() {
 
   if (live && !mine) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="viewer-stage">
+      <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="viewer-stage">
         <div className="flex items-center justify-between gap-2 text-sm">
           <span
-            className="flex min-w-0 items-center gap-2 text-muted-foreground"
+            className="flex min-w-0 items-center gap-2 rounded-full py-1 pr-3 pl-1 text-muted-foreground"
             data-testid="presenter-label"
           >
             <Avatar name={presenterName} className="size-6 text-[10px]" />
@@ -111,16 +112,12 @@ export function ScreenStage() {
 
   if (!captureSupported) {
     return (
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6">
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-end gap-6 text-center">
+        <Greeting
+          title="What are we watching?"
+          text="When someone shares their screen, it shows up right here. You can watch and talk from this device."
+        />
         {alone && <InviteCard />}
-        <Centered>
-          <CouchScene variant={alone ? "empty" : "together"} className="max-w-56" />
-          <h2 className="font-display text-2xl font-semibold">Nothing’s on yet</h2>
-          <p className="max-w-md text-muted-foreground">
-            As soon as someone shares their screen, it shows up right here. Sharing needs a
-            computer, but you can watch and talk from this device.
-          </p>
-        </Centered>
       </div>
     );
   }

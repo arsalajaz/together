@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import type { IceServerConfig, IceServersResponse } from "@together/shared";
+import type { IceServerConfig, IceServersResponse } from "@vibe/shared";
 import type { ServerConfig } from "../config/env";
 
 export interface TurnCredentials {

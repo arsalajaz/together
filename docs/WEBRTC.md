@@ -1,6 +1,6 @@
 # Screen sharing (WebRTC)
 
-Screen Sharing mode sends one presenter's tab, window or screen, with audio where possible, to everyone else in the room over native WebRTC. Calls (voice and camera) use the same signaling and recovery on their own connections; see [CALLS.md](CALLS.md). The Together server only relays signaling messages and hands out ICE configuration. **It never receives, proxies or records media.**
+Screen Sharing mode sends one presenter's tab, window or screen, with audio where possible, to everyone else in the room over native WebRTC. Calls (voice and camera) use the same signaling and recovery on their own connections; see [CALLS.md](CALLS.md). The Vibe server only relays signaling messages and hands out ICE configuration. **It never receives, proxies or records media.**
 
 > **Verification status:**
 >
@@ -20,7 +20,7 @@ A **mesh, one-to-many**: the presenter keeps one `RTCPeerConnection` per viewer,
         └───────────────────────────────────┘
                    ▲  offers / answers / ICE candidates (Socket.IO, relayed, never stored)
                    ▼
-              Together server
+              Vibe server
 ```
 
 An SFU (selective forwarding unit) would avoid the presenter's upload growing with each viewer, but would put media through a server. That conflicts with the "server never proxies media" requirement, so it is out of scope (see [DECISIONS.md](DECISIONS.md)).
@@ -100,7 +100,7 @@ Every peer connection pair has a `connectionId` chosen by the presenter. Each si
 The picker offers _Browser tab_, _Window_ and _Entire screen_ buttons. Each pre-selects a surface type (`displaySurface`), but the browser's own picker always has the final say. The request also includes:
 
 - `systemAudio: "include"` (when audio is on) and `surfaceSwitching: "include"` (Chrome's "share this tab instead");
-- `selfBrowserSurface: "exclude"` (prevents capturing the Together tab itself, which would create a feedback loop);
+- `selfBrowserSurface: "exclude"` (prevents capturing the Vibe tab itself, which would create a feedback loop);
 - `suppressLocalAudioPlayback: false` (the presenter keeps hearing the shared tab).
 
 Audio constraints turn off echo cancellation, noise suppression and automatic gain control. They ask for 2 channels at 48 kHz, which suits music and films rather than voice.
@@ -193,7 +193,7 @@ Where it appears:
 - **Header indicator:** a simplified level (_Excellent_, _Good_, _Fair_, _Poor_, _Reconnecting_, _Disconnected_) from RTT, packet loss and the frame rate relative to the target.
 - **Viewer overlay:** the _Connection details_ button shows the full numbers.
 - **Presenter:** each viewer's state and outbound numbers.
-- **Diagnostics:** turning on _Show connection details_ in Settings → Advanced adds a panel to the sidebar, and drift, resolution and bitrate to the people list and the presenter's viewer list. The panel's contents can be copied for bug reports.
+- **Diagnostics:** turning on _Show connection details_ in Settings → Advanced adds a panel to the people panel, and drift, resolution and bitrate to the people list and the presenter's viewer list. The panel's contents can be copied for bug reports.
 
 ## Playback on the viewer
 

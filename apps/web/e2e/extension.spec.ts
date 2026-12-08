@@ -76,7 +76,7 @@ test("the web app detects the extension, which joins as the same participant", a
   try {
     const page = await context.newPage();
     await createRoom(page, "Alice");
-    const me = page.locator('[data-testid="sidebar"] [data-participant-name="Alice"]');
+    const me = page.locator('[data-testid="people-panel"] [data-participant-name="Alice"]');
     await expect(me.getByLabel("Extension connected")).toBeVisible({ timeout: 15_000 });
 
     await page.getByTestId("mode-netflix").click();
@@ -150,6 +150,14 @@ test("playback stays in sync between two browsers through the extension (simulat
     // The web app reflects the shared state.
     await expect(aliceRoom.getByTestId("netflix-status")).toHaveText("Paused");
     await expect(bobRoom.getByTestId("netflix-ready-count")).toHaveText("2 of 2 ready");
+
+    // The room's dock skips forward and plays for everyone.
+    const before = await playerTime(bobNetflix);
+    await aliceRoom.getByTestId("dock-forward").click();
+    await expect.poll(() => playerTime(bobNetflix), { timeout: 8_000 }).toBeGreaterThan(before + 9);
+    await aliceRoom.getByTestId("dock-play-pause").click();
+    await expect.poll(() => playerPaused(bobNetflix), { timeout: 8_000 }).toBe(false);
+    await expect(aliceRoom.getByTestId("netflix-status")).toHaveText("Playing");
   } finally {
     await alice.close();
     await bob.close();

@@ -7,16 +7,16 @@ import {
   type QualitySettings,
   type StreamPriority,
   type VideoCodecPreference,
-} from "@together/shared";
-import { Label } from "@together/ui/components/label";
+} from "@vibe/shared";
+import { Label } from "@vibe/ui/components/label";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@together/ui/components/select";
-import { browserVideoCodecs, presenterUploadKbps } from "@together/webrtc";
+} from "@vibe/ui/components/select";
+import { browserVideoCodecs, presenterUploadKbps } from "@vibe/webrtc";
 import { useSyncExternalStore } from "react";
 import { formatBitrate } from "@/lib/format";
 

@@ -1,4 +1,4 @@
-import { DEFAULT_QUALITY_SETTINGS } from "@together/shared";
+import { DEFAULT_QUALITY_SETTINGS } from "@vibe/shared";
 import { describe, expect, it } from "vitest";
 import {
   applyVideoSenderQuality,

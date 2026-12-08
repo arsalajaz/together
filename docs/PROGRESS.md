@@ -33,7 +33,7 @@ Status of each development phase from the specification ([SPEC.md §17](SPEC.md)
 - Tooling:
   - Strict TypeScript (`noUncheckedIndexedAccess`, `verbatimModuleSyntax`), ESLint with `no-explicit-any`, Prettier (width 100).
   - Root scripts: `dev`, `dev:extension`, `build`, `lint`, `typecheck`, `test`, `test:e2e`, `check`, `format`.
-- Design system in `@together/ui`:
+- Design system in `@vibe/ui`:
   - shadcn/ui components on Radix, with Tailwind CSS v4 tokens (oklch, dark-first, light theme) and Lucide icons;
   - shared by the web app and the extension popup.
 
@@ -311,6 +311,20 @@ A warm "movie night" redesign aimed at people who have never used a watch party 
   - quiet notices for arrivals and departures; toasts only for a call starting or an invitation to share; friendlier error messages everywhere.
 - **Tests:** 1 server test for `room:preview`; 3 web unit tests (avatar colours, people counts, quality choices); 7 new end-to-end tests (name required, extension page, welcome card and notices, leave confirmation, more menu and shortcuts, call lobby, mode-switch confirmation) and the existing ones updated. The end-to-end helpers now close every browser context a test opened; left open, they kept rooms and cameras running and slowed later tests enough to stall video.
 - **Unverified:** screen readers, and the look on real phones and in Safari and Firefox.
+
+## Vibe: rename and living-room redesign (added 2026-12-07)
+
+Together is now **Vibe**, with an interface modelled on FaceTime, SharePlay and Apple TV ([DECISIONS.md D32](DECISIONS.md#d32-vibe-a-living-room-not-a-meeting-room)).
+
+- **Done:**
+  - the rename everywhere: product name, `@vibe/*` packages, `VibeClient`, storage keys (old preferences carried over), the extension, Docker, the deploy image and the docs;
+  - new design tokens in `@vibe/ui` (system type, soft-blue accent, warm off-white and charcoal themes, a `glass` surface), pill buttons, softer dialogs, menus and tabs, a new logo and icon, and the theme following the device;
+  - the living-room illustration (`public/images/living-room.webp`, about 50 KB) on the landing page, the idle room, the invitation page, and the error and 404 pages, replacing the couch drawings;
+  - the room: a floating header (logo, room named after the people in it, faces, Invite, Leave room, More), the "Better together" greeting with _Share your screen_ and _Watch Netflix_, sound and quality under a collapsed _Settings_, a floating people panel instead of the sidebar, and a floating dock (people, microphone and camera to start or join a call, Netflix back 10 s, play or pause, and forward 10 s);
+  - while something is on: no illustration, and the header and dock fade when the pointer rests; the call's controls are the same dock, with a FaceTime-style off state and one _Share screen_ button;
+  - plainer words throughout ("What are we watching?", "Video quality", "Join Sarah", "Leave room").
+- **Tests:** web unit tests for names in sentences and room names; end-to-end tests updated for the people panel, the dock and the More menu; a new check that the theme follows the device; the Netflix sync test now also skips forward and plays from the dock. All 42 Chromium and 4 extension end-to-end tests pass.
+- **Unverified:** the look in Safari and Firefox and on real phones, screen readers, and how the faded controls feel during a long film.
 
 ## Remaining work
 

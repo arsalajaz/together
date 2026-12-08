@@ -1,25 +1,25 @@
 "use client";
 
-import type { RoomSettingsPatch } from "@together/shared";
-import { Button } from "@together/ui/components/button";
+import type { RoomSettingsPatch } from "@vibe/shared";
+import { Button } from "@vibe/ui/components/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "@together/ui/components/dialog";
-import { Input } from "@together/ui/components/input";
-import { Label } from "@together/ui/components/label";
+} from "@vibe/ui/components/dialog";
+import { Input } from "@vibe/ui/components/input";
+import { Label } from "@vibe/ui/components/label";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@together/ui/components/select";
-import { Switch } from "@together/ui/components/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@together/ui/components/tabs";
+} from "@vibe/ui/components/select";
+import { Switch } from "@vibe/ui/components/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@vibe/ui/components/tabs";
 import { useTheme } from "next-themes";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -148,15 +148,15 @@ function NameForm() {
 function ThemeRow() {
   const { theme, setTheme } = useTheme();
   return (
-    <Row id="pref-theme" label="Theme">
-      <Select value={theme ?? "dark"} onValueChange={setTheme}>
-        <SelectTrigger id="pref-theme" className="w-32" data-testid="pref-theme">
+    <Row id="pref-theme" label="Appearance">
+      <Select value={theme ?? "system"} onValueChange={setTheme}>
+        <SelectTrigger id="pref-theme" className="w-40" data-testid="pref-theme">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="dark">Dark</SelectItem>
-          <SelectItem value="light">Light</SelectItem>
           <SelectItem value="system">Match my device</SelectItem>
+          <SelectItem value="light">Light</SelectItem>
+          <SelectItem value="dark">Dark</SelectItem>
         </SelectContent>
       </Select>
     </Row>
@@ -227,10 +227,8 @@ function RoomSettingsSection() {
           onCheckedChange={(v) => void update({ hostOnlyControls: v })}
         />
       </Row>
-      <div className="flex flex-col gap-4 rounded-xl border bg-muted/40 p-4">
-        <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Netflix Party
-        </p>
+      <div className="flex flex-col gap-4 rounded-2xl bg-foreground/[0.04] p-4">
+        <p className="text-xs font-semibold text-muted-foreground">When watching Netflix</p>
         <Row
           id="setting-buffering"
           label="Wait for everyone"
@@ -265,7 +263,7 @@ function StreamingSection() {
     <section className="flex flex-col gap-3" aria-labelledby="streaming-heading">
       <div className="flex flex-col gap-0.5">
         <h3 id="streaming-heading" className="text-sm font-semibold">
-          Screen sharing quality
+          Video quality
         </h3>
         <p className="text-xs text-muted-foreground">
           Used whenever you share. Changes apply straight away if you’re sharing now.

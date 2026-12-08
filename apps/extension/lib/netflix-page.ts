@@ -2,8 +2,8 @@
  * Protocol between the Netflix content script (isolated world) and the page-world script that
  * talks to Netflix's own player. Details are JSON strings so they cross worlds reliably.
  */
-export const PAGE_REQUEST_EVENT = "together:netflix-request";
-export const PAGE_RESPONSE_EVENT = "together:netflix-response";
+export const PAGE_REQUEST_EVENT = "vibe:netflix-request";
+export const PAGE_RESPONSE_EVENT = "vibe:netflix-response";
 
 export type PageAction = "probe" | "seek";
 

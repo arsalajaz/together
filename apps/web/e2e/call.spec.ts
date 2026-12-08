@@ -1,5 +1,12 @@
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
-import { createRoom, joinCallFromLobby, joinRoom, newParticipantPage, test } from "./helpers";
+import {
+  createRoom,
+  joinCallFromLobby,
+  joinRoom,
+  newParticipantPage,
+  openPeople,
+  test,
+} from "./helpers";
 
 // Chromium runs with fake capture devices (playwright.config.ts): the camera is a synthetic
 // test pattern, the microphone a beep, and permission prompts are accepted automatically.
@@ -185,8 +192,10 @@ test.describe("calls", () => {
     await expectSeeing(bob, "Alice");
     await expectHearingSomeone(page);
     await expectHearingSomeone(bob);
+    // In the call the people panel is closed until opened.
+    await openPeople(bob);
     await expect(
-      bob.getByTestId("sidebar").locator('[data-participant-name="Alice"]'),
+      bob.getByTestId("people-panel").locator('[data-participant-name="Alice"]'),
     ).toHaveAttribute("data-in-call", "true");
 
     // Mute and camera off reach the other side; turning the camera back on needs no renegotiation.
@@ -263,9 +272,8 @@ test.describe("calls", () => {
     await joinCall(bob);
     await expectSeeing(bob, "Alice");
 
-    // In a call, sharing starts from the call's controls.
+    // In a call, sharing starts from the call's controls (the browser's picker asks what to share).
     await page.getByTestId("call-present").click();
-    await page.getByTestId("present-screen").click();
     await expect(page.getByTestId("presenter-view")).toBeVisible();
     await expect(bob.getByTestId("stream-viewer")).toHaveAttribute("data-state", "connected", {
       timeout: 20_000,
@@ -401,7 +409,6 @@ test.describe("call layouts", () => {
     const bob = await startTwoPersonCall(page, browser);
 
     await page.getByTestId("call-present").click();
-    await page.getByTestId("present-screen").click();
     await expect(page.getByTestId("presenter-view")).toBeVisible();
     await expect(page.getByTestId("call-main")).toHaveAttribute("data-kind", "content");
     await expect(tile(page, "Bob")).toHaveAttribute("data-slot", "strip");
@@ -455,7 +462,6 @@ test.describe("call layouts", () => {
   }) => {
     await startTwoPersonCall(page, browser);
     await page.getByTestId("call-present").click();
-    await page.getByTestId("present-screen").click();
     await expect(page.getByTestId("presenter-view")).toBeVisible();
 
     await page.getByTestId("call-fullscreen").click();

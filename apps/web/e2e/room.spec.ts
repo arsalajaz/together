@@ -180,17 +180,18 @@ test.describe("rooms", () => {
     await page.waitForURL("/");
   });
 
-  test("the more menu opens settings, the theme and keyboard shortcuts", async ({ page }) => {
+  test("the more menu opens settings, the appearance and keyboard shortcuts", async ({ page }) => {
     await createRoom(page, "Alice");
     await openSettings(page);
     await expect(page.getByTestId("settings-name")).toHaveValue("Alice");
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
 
+    // The device is light here (Playwright's default), so the menu offers the dark appearance.
     const html = page.locator("html");
     await page.getByTestId("room-menu").click();
     await page.getByTestId("room-theme-toggle").click();
-    await expect(html).not.toHaveClass(/dark/);
+    await expect(html).toHaveClass(/dark/);
 
     await page.keyboard.press("?");
     await expect(page.getByTestId("shortcuts-dialog")).toBeVisible();

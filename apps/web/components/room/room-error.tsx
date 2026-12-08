@@ -1,9 +1,9 @@
 "use client";
 
-import { Button } from "@together/ui/components/button";
+import { Button } from "@vibe/ui/components/button";
 import { RotateCwIcon } from "lucide-react";
 import Link from "next/link";
-import { CouchScene } from "@/components/illustrations";
+import { LivingRoom } from "@/components/living-room";
 import { Logo } from "@/components/logo";
 import { useRoomClient } from "@/hooks/use-room";
 import { enterRoom } from "@/services/room-service";
@@ -41,7 +41,7 @@ const COPY: Record<string, ErrorCopy> = {
     text: () => "This room is open in another tab or window. Continue here to move over.",
   },
   PROTOCOL_MISMATCH: {
-    title: "Together was updated",
+    title: "Vibe was updated",
     text: () => "Reload the page to get the latest version, and you’ll be right back.",
   },
 };
@@ -74,16 +74,16 @@ export function RoomError({ roomId }: { roomId: string }) {
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-glow p-5">
+    <main className="relative flex min-h-dvh flex-col items-center justify-end overflow-hidden p-5 sm:justify-center">
+      <LivingRoom dim preload className="absolute inset-x-0 top-0 h-[60dvh] sm:h-[80dvh]" />
       <div
-        className="flex w-full max-w-md flex-col gap-5 rounded-3xl border bg-card/90 p-6 shadow-2xl shadow-black/10 backdrop-blur duration-300 animate-in fade-in zoom-in-95 sm:p-8"
+        className="glass relative flex w-full max-w-md flex-col gap-5 rounded-3xl p-6 duration-300 ease-out animate-in fade-in zoom-in-95 sm:mt-[18dvh] sm:p-8"
         data-testid="room-error"
         data-code={code}
       >
         <Logo />
-        <CouchScene variant="empty" className="mx-auto max-w-56" />
         <div className="flex flex-col gap-2">
-          <h1 className="font-display text-2xl font-semibold">{title}</h1>
+          <h1 className="font-display text-2xl font-bold">{title}</h1>
           <p className="text-muted-foreground">{text}</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -98,7 +98,7 @@ export function RoomError({ roomId }: { roomId: string }) {
               <RotateCwIcon /> Reload
             </Button>
           ) : null}
-          <Button variant={hasAction ? "outline" : "default"} asChild>
+          <Button variant={hasAction ? "secondary" : "default"} asChild>
             <Link href="/">
               {code === "ROOM_NOT_FOUND" || code === "REMOVED_FROM_ROOM"
                 ? "Start a new room"

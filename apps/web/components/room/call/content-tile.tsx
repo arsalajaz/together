@@ -1,6 +1,6 @@
 "use client";
 
-import { cn } from "@together/ui/lib/utils";
+import { cn } from "@vibe/ui/lib/utils";
 import { FilmIcon, LoaderCircleIcon, MonitorIcon, PuzzleIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { usePlaybackStore, useParticipantStore, useRoomStore } from "@/stores/room-store";

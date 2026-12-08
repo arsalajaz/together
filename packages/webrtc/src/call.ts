@@ -5,9 +5,9 @@ import {
   type CallState,
   type PeerAddress,
   type RoomState,
-} from "@together/shared";
-import type { TogetherClient } from "@together/socket-client";
-import { TypedEmitter } from "@together/socket-client";
+} from "@vibe/shared";
+import type { VibeClient } from "@vibe/socket-client";
+import { TypedEmitter } from "@vibe/socket-client";
 import { AudioLevelMeter } from "./audio-level";
 import {
   isNoiseReductionSupported,
@@ -218,7 +218,7 @@ type CallEvents = {
 };
 
 export interface CallSessionOptions {
-  client: TogetherClient;
+  client: VibeClient;
   /** Microphone and camera tracks, either optional. The session owns them and stops them. */
   stream: MediaStream;
   /** Start with background noise reduction on. Needs `noiseReducerAssets`. */
@@ -261,7 +261,7 @@ const OFFERER_REBUILD_MS = 15_000;
  */
 export class CallSession {
   readonly events = new TypedEmitter<CallEvents>();
-  private readonly client: TogetherClient;
+  private readonly client: VibeClient;
   private readonly ice: IceServerCache;
   private readonly logger: CallSessionOptions["logger"];
   private readonly peers = new Map<string, CallPeer>();
@@ -495,7 +495,7 @@ export class CallSession {
         if (!entry.offerer && entry.state !== "connected") this.requestConnection(entry);
       }
     } catch (error) {
-      this.logger?.warn("[together] could not rejoin the call", error);
+      this.logger?.warn("[vibe] could not rejoin the call", error);
       this.rejoining = false;
       void this.stop("server", false);
     }
@@ -587,7 +587,7 @@ export class CallSession {
       try {
         await transceiver.sender.replaceTrack(track);
       } catch (error) {
-        this.logger?.warn("[together] could not attach a call track", error);
+        this.logger?.warn("[vibe] could not attach a call track", error);
       }
     }
   }
@@ -793,7 +793,7 @@ export class CallSession {
   /** Noise reduction could not start or stopped working: the plain microphone is sent instead. */
   private noiseReductionFailed(error: unknown): void {
     if (this.stopped) return;
-    this.logger?.warn("[together] background noise reduction is unavailable", error);
+    this.logger?.warn("[vibe] background noise reduction is unavailable", error);
     this.noiseReduction = false;
     this.emitMedia();
     // Needed when the processor fails later, outside an update; otherwise a no-op.
@@ -820,7 +820,7 @@ export class CallSession {
         try {
           await transceiver?.sender.replaceTrack(track);
         } catch (error) {
-          this.logger?.warn("[together] could not replace a call track", error);
+          this.logger?.warn("[vibe] could not replace a call track", error);
         }
       }),
     );
@@ -842,7 +842,7 @@ export class CallSession {
       if (entry.video) await applyCallVideoEncoding(entry.video.sender, this.videoEncoding());
       if (entry.audio) await applyVoicePriority(entry.audio.sender);
     } catch (error) {
-      this.logger?.debug("[together] could not apply call encoder settings", error);
+      this.logger?.debug("[vibe] could not apply call encoder settings", error);
     }
   }
 
@@ -861,7 +861,7 @@ export class CallSession {
     try {
       this.meter = new AudioLevelMeter(track);
     } catch (error) {
-      this.logger?.debug("[together] no microphone level meter", error);
+      this.logger?.debug("[vibe] no microphone level meter", error);
     }
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@together/ui/components/button";
+import { Button } from "@vibe/ui/components/button";
 import {
   Dialog,
   DialogContent,
@@ -8,17 +8,17 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@together/ui/components/dialog";
-import { Label } from "@together/ui/components/label";
+} from "@vibe/ui/components/dialog";
+import { Label } from "@vibe/ui/components/label";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@together/ui/components/select";
-import { cn } from "@together/ui/lib/utils";
-import { AudioLevelMeter, captureCamera, captureMicrophone } from "@together/webrtc";
+} from "@vibe/ui/components/select";
+import { cn } from "@vibe/ui/lib/utils";
+import { AudioLevelMeter, captureCamera, captureMicrophone } from "@vibe/webrtc";
 import {
   LoaderCircleIcon,
   MicIcon,

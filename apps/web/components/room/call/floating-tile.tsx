@@ -1,6 +1,6 @@
 "use client";
 
-import { cn } from "@together/ui/lib/utils";
+import { cn } from "@vibe/ui/lib/utils";
 import { Minimize2Icon, VideoIcon } from "lucide-react";
 import { useRef, useState, type PointerEvent, type RefObject } from "react";
 import { moveCorner, nearestCorner, type Corner } from "@/lib/call-layout";

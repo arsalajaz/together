@@ -25,7 +25,7 @@ import {
   type SessionGrant,
   type SessionRefreshResponse,
   type ViewingMode,
-} from "@together/shared";
+} from "@vibe/shared";
 import type { ServerConfig } from "../config/env";
 import type { Clock } from "../lib/clock";
 import {
@@ -561,7 +561,7 @@ export class RoomService {
   joinCall(ctx: ConnectionContext, media: CallMediaRequest): CallState {
     const { room } = this.requireMember(ctx);
     if (ctx.client !== "web")
-      throw new AppError("FORBIDDEN", "Calls work on the Together website, not in the extension.");
+      throw new AppError("FORBIDDEN", "Calls work on the Vibe website, not in the extension.");
     room.callDisconnectedAt.delete(ctx.participantId);
     const existing = room.call.members.find((m) => m.participantId === ctx.participantId);
     if (existing) {

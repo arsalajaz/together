@@ -1,5 +1,5 @@
-import { Button } from "@together/ui/components/button";
-import { ArrowLeftIcon, CheckIcon, ClapperboardIcon, PanelTopIcon } from "lucide-react";
+import { Button } from "@vibe/ui/components/button";
+import { ArrowLeftIcon, CheckIcon, MonitorIcon, TvMinimalPlayIcon } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ExtensionStatus } from "@/components/landing/extension-status";
@@ -17,35 +17,35 @@ const DOES = [
 export default function ExtensionPage() {
   return (
     <div className="min-h-dvh bg-glow">
-      <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col px-5">
-        <header className="flex h-16 items-center justify-between">
-          <Logo />
-          <ThemeToggle />
+      <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col px-4 sm:px-5">
+        <header className="sticky top-3 z-30 pt-3">
+          <div className="glass flex h-14 items-center justify-between rounded-2xl pr-2 pl-4">
+            <Logo />
+            <ThemeToggle />
+          </div>
         </header>
-        <main className="flex flex-1 flex-col gap-8 py-10">
+        <main className="flex flex-1 flex-col gap-8 py-12">
           <div className="flex flex-col gap-3">
-            <h1 className="font-display text-4xl font-semibold tracking-tight">
-              The Together extension
-            </h1>
+            <h1 className="font-display text-4xl font-bold sm:text-5xl">The Vibe extension</h1>
             <p className="text-lg text-muted-foreground">
-              A small helper for Chrome. You only need it for Netflix Party. Watching a screen
-              someone shares works in any browser without it.
+              A small helper for Chrome. You only need it to watch Netflix together. Watching a
+              screen someone shares works in any browser without it.
             </p>
           </div>
 
           <ExtensionStatus />
 
           <section className="grid gap-3 sm:grid-cols-2" aria-label="Who needs it">
-            <div className="flex flex-col gap-2 rounded-2xl border bg-card p-5">
-              <ClapperboardIcon className="size-5 text-primary" aria-hidden="true" />
-              <h2 className="font-medium">Netflix Party</h2>
+            <div className="glass flex flex-col gap-2 rounded-2xl p-5">
+              <TvMinimalPlayIcon className="size-5 text-primary" aria-hidden="true" />
+              <h2 className="font-semibold">Watching Netflix</h2>
               <p className="text-sm text-muted-foreground">
                 Everyone in the room needs the extension and their own Netflix account.
               </p>
             </div>
-            <div className="flex flex-col gap-2 rounded-2xl border bg-card p-5">
-              <PanelTopIcon className="size-5 text-primary" aria-hidden="true" />
-              <h2 className="font-medium">Screen sharing</h2>
+            <div className="glass flex flex-col gap-2 rounded-2xl p-5">
+              <MonitorIcon className="size-5 text-primary" aria-hidden="true" />
+              <h2 className="font-semibold">Sharing a screen</h2>
               <p className="text-sm text-muted-foreground">
                 Not needed. Share from the room page, and friends watch with just the link.
               </p>
@@ -53,7 +53,7 @@ export default function ExtensionPage() {
           </section>
 
           <section className="flex flex-col gap-3" aria-labelledby="does-heading">
-            <h2 id="does-heading" className="font-display text-2xl font-semibold">
+            <h2 id="does-heading" className="font-display text-2xl font-bold">
               What it does
             </h2>
             <ul className="flex flex-col gap-2">
@@ -67,14 +67,14 @@ export default function ExtensionPage() {
           </section>
 
           <section className="flex flex-col gap-3" aria-labelledby="get-heading">
-            <h2 id="get-heading" className="font-display text-2xl font-semibold">
+            <h2 id="get-heading" className="font-display text-2xl font-bold">
               How to get it
             </h2>
             <p className="text-muted-foreground">
-              The extension isn’t in the Chrome Web Store yet. Ask whoever runs this Together site
-              for a copy, then reload this page once it’s installed.
+              The extension isn’t in the Chrome Web Store yet. Ask whoever runs this Vibe site for a
+              copy, then reload this page once it’s installed.
             </p>
-            <details className="group rounded-2xl border bg-card p-5">
+            <details className="glass group rounded-2xl p-5">
               <summary className="cursor-pointer font-medium">
                 Installing from the source code (for developers)
               </summary>
@@ -82,7 +82,7 @@ export default function ExtensionPage() {
                 <li>
                   Build it:{" "}
                   <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">
-                    pnpm --filter @together/extension build
+                    pnpm --filter @vibe/extension build
                   </code>
                 </li>
                 <li>
@@ -103,9 +103,9 @@ export default function ExtensionPage() {
             </details>
           </section>
 
-          <Button variant="outline" className="w-fit" asChild>
+          <Button variant="secondary" className="w-fit" asChild>
             <Link href="/">
-              <ArrowLeftIcon /> Back to Together
+              <ArrowLeftIcon /> Back to Vibe
             </Link>
           </Button>
         </main>

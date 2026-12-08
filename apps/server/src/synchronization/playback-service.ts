@@ -9,7 +9,7 @@ import {
   type PlayRequest,
   type RateChangeRequest,
   type SeekRequest,
-} from "@together/shared";
+} from "@vibe/shared";
 import { PROCESSED_COMMAND_LIMIT, type RoomRecord } from "../rooms/room";
 
 export type PlaybackCommandInput =

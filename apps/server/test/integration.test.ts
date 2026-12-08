@@ -5,16 +5,16 @@ import {
   type AppErrorShape,
   type RoomState,
   type ServerToClientEvents,
-} from "@together/shared";
-import { TogetherClient } from "@together/socket-client";
+} from "@vibe/shared";
+import { VibeClient } from "@vibe/socket-client";
 import { io as ioClient } from "socket.io-client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildApp, type TogetherApp } from "../src/app";
+import { buildApp, type VibeApp } from "../src/app";
 import { testConfig } from "./helpers";
 
-let app: TogetherApp;
+let app: VibeApp;
 let url: string;
-const clients: TogetherClient[] = [];
+const clients: VibeClient[] = [];
 
 async function startServer(overrides: Record<string, string> = {}) {
   const config = { ...testConfig(overrides), host: "127.0.0.1", port: 0 };
@@ -22,8 +22,8 @@ async function startServer(overrides: Record<string, string> = {}) {
   url = await app.listen();
 }
 
-function client(kind: "web" | "extension" = "web"): TogetherClient {
-  const c = new TogetherClient({
+function client(kind: "web" | "extension" = "web"): VibeClient {
+  const c = new VibeClient({
     url,
     client: kind,
     transports: ["websocket"],
@@ -34,7 +34,7 @@ function client(kind: "web" | "extension" = "web"): TogetherClient {
 }
 
 function nextEvent<K extends keyof ServerToClientEvents>(
-  c: TogetherClient,
+  c: VibeClient,
   event: K,
   predicate: (payload: Parameters<ServerToClientEvents[K]>[0]) => boolean = () => true,
   timeoutMs = 3_000,
@@ -54,7 +54,7 @@ function nextEvent<K extends keyof ServerToClientEvents>(
 }
 
 function waitForRoom(
-  c: TogetherClient,
+  c: VibeClient,
   predicate: (room: RoomState) => boolean,
   timeoutMs = 3_000,
 ): Promise<RoomState> {

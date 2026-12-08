@@ -35,7 +35,7 @@ import {
   type AppErrorShape,
   type ClientToServerEvents,
   type ServerToClientEvents,
-} from "@together/shared";
+} from "@vibe/shared";
 import type { Server, Socket } from "socket.io";
 import type { z } from "zod";
 import type { Clock } from "../lib/clock";
@@ -52,13 +52,13 @@ export interface SocketData {
   ip: string;
 }
 
-export type TogetherServer = Server<
+export type VibeServer = Server<
   ClientToServerEvents,
   ServerToClientEvents,
   Record<string, never>,
   SocketData
 >;
-export type TogetherSocket = Socket<
+export type VibeSocket = Socket<
   ClientToServerEvents,
   ServerToClientEvents,
   Record<string, never>,
@@ -84,7 +84,7 @@ interface LooseEmitter {
   emit(event: string, payload: unknown): void;
 }
 
-export function createSink(io: TogetherServer): RoomEventSink {
+export function createSink(io: VibeServer): RoomEventSink {
   const emitTo = (target: string, event: string, payload: unknown) =>
     (io.to(target) as unknown as LooseEmitter).emit(event, payload);
   return {
@@ -112,7 +112,7 @@ export function createSink(io: TogetherServer): RoomEventSink {
 }
 
 export interface GatewayDeps {
-  io: TogetherServer;
+  io: VibeServer;
   service: RoomService;
   clock: Clock;
   logger: GatewayLogger;
@@ -122,7 +122,7 @@ export interface GatewayDeps {
 type Handler<S extends z.ZodType, R> = (
   ctx: ConnectionContext | null,
   payload: z.output<S>,
-  socket: TogetherSocket,
+  socket: VibeSocket,
 ) => R;
 
 /** Registers every Socket.IO event handler. */
@@ -150,7 +150,7 @@ export function attachGateway({
     next();
   });
 
-  io.on("connection", (socket: TogetherSocket) => {
+  io.on("connection", (socket: VibeSocket) => {
     logger.debug({ socket: socket.id }, "socket connected");
 
     function on<S extends z.ZodType, R>(

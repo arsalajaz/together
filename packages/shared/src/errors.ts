@@ -76,10 +76,10 @@ const MESSAGES: Record<ErrorCode, string> = {
   CALL_FULL: "The call is full right now.",
   NOT_IN_CALL: "Join the call first.",
   INVALID_TARGET: "The target participant cannot receive this message.",
-  PROTOCOL_MISMATCH: "Together was updated. Reload the page to continue.",
+  PROTOCOL_MISMATCH: "Vibe was updated. Reload the page to continue.",
   TURN_UNAVAILABLE: "Connection helpers aren’t set up on this server.",
   REMOVED_FROM_ROOM: "You were removed from the room.",
-  TIMEOUT: "Together took too long to answer. Check your connection and try again.",
+  TIMEOUT: "Vibe took too long to answer. Check your connection and try again.",
   DISCONNECTED: "You’re offline. Check your internet connection.",
   INTERNAL_ERROR: "Something went wrong on our side. Try again in a moment.",
 };

@@ -206,16 +206,16 @@ importers:
 
   apps/extension:
     dependencies:
-      '@together/shared':
+      '@vibe/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@together/socket-client':
+      '@vibe/socket-client':
         specifier: workspace:*
         version: link:../../packages/socket-client
-      '@together/ui':
+      '@vibe/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@together/webrtc':
+      '@vibe/webrtc':
         specifier: workspace:*
         version: link:../../packages/webrtc
       lucide-react:
@@ -276,7 +276,7 @@ importers:
       '@fastify/rate-limit':
         specifier: ^11.3.0
         version: 11.3.0
-      '@together/shared':
+      '@vibe/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       fastify:
@@ -292,7 +292,7 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
-      '@together/socket-client':
+      '@vibe/socket-client':
         specifier: workspace:*
         version: link:../../packages/socket-client
       '@types/node':
@@ -316,16 +316,16 @@ importers:
 
   apps/web:
     dependencies:
-      '@together/shared':
+      '@vibe/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@together/socket-client':
+      '@vibe/socket-client':
         specifier: workspace:*
         version: link:../../packages/socket-client
-      '@together/ui':
+      '@vibe/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@together/webrtc':
+      '@vibe/webrtc':
         specifier: workspace:*
         version: link:../../packages/webrtc
       lucide-react:
@@ -393,7 +393,7 @@ importers:
 
   packages/socket-client:
     dependencies:
-      '@together/shared':
+      '@vibe/shared':
         specifier: workspace:*
         version: link:../shared
       socket.io-client:
@@ -446,10 +446,10 @@ importers:
       '@sapphi-red/web-noise-suppressor':
         specifier: ^0.4.2
         version: 0.4.2
-      '@together/shared':
+      '@vibe/shared':
         specifier: workspace:*
         version: link:../shared
-      '@together/socket-client':
+      '@vibe/socket-client':
         specifier: workspace:*
         version: link:../socket-client
     devDependencies:

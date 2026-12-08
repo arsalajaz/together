@@ -65,7 +65,7 @@ test.describe("screen sharing", () => {
     // Bitrate needs two samples (one per second).
     await expect(viewer.getByTestId("stats-overlay")).toContainText(/\d+(\.\d)? (kbps|Mbps)/);
 
-    // Theater mode hides the header and sidebar.
+    // Theater mode hides the header and the dock.
     await viewer.getByTestId("theater-toggle").click();
     await expect(viewer.getByTestId("leave-room")).toHaveCount(0);
     await viewer.keyboard.press("t");
@@ -138,11 +138,13 @@ test.describe("screen sharing", () => {
     // The stream keeps flowing after the encoder parameters change.
     await expectReceivingVideo(viewer);
   });
-  test("switching to Netflix Party while sharing asks first", async ({ page }) => {
+  test("switching to Netflix while sharing asks first", async ({ page }) => {
     await createRoom(page, "Alice");
     await startSharing(page);
 
-    await page.getByTestId("mode-netflix").click();
+    // While sharing, the switch is in the room's More menu.
+    await page.getByTestId("room-menu").click();
+    await page.getByTestId("menu-mode-netflix").click();
     await expect(page.getByTestId("mode-confirm")).toBeVisible();
     await page.getByRole("button", { name: "Keep sharing" }).click();
     // Let the dialog finish closing: a click during its exit animation lands on the overlay.
@@ -150,7 +152,8 @@ test.describe("screen sharing", () => {
     await expect(page.getByTestId("room")).toHaveAttribute("data-mode", "screen");
     await expect(page.getByTestId("presenter-view")).toBeVisible();
 
-    await page.getByTestId("mode-netflix").click();
+    await page.getByTestId("room-menu").click();
+    await page.getByTestId("menu-mode-netflix").click();
     await page.getByTestId("mode-confirm-switch").click();
     await expect(page.getByTestId("room")).toHaveAttribute("data-mode", "netflix");
     await expect(page.getByTestId("netflix-setup")).toBeVisible();

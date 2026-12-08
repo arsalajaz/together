@@ -1,7 +1,7 @@
 "use client";
 
-import { Button } from "@together/ui/components/button";
-import { cn } from "@together/ui/lib/utils";
+import { Button } from "@vibe/ui/components/button";
+import { cn } from "@vibe/ui/lib/utils";
 import { MaximizeIcon, MinimizeIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { useElementSize } from "@/hooks/use-element-size";

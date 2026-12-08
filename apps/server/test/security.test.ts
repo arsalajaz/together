@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { AppError } from "@together/shared";
+import { AppError } from "@vibe/shared";
 import pino from "pino";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config/env";
@@ -92,8 +92,8 @@ describe("configuration", () => {
   });
 
   it("defaults allowed origins to the public web URL", () => {
-    const config = testConfig({ PUBLIC_WEB_URL: "https://together.example.com/" });
-    expect(config.allowedOrigins).toEqual(["https://together.example.com"]);
+    const config = testConfig({ PUBLIC_WEB_URL: "https://vibe.example.com/" });
+    expect(config.allowedOrigins).toEqual(["https://vibe.example.com"]);
   });
 });
 

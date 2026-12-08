@@ -14,7 +14,7 @@ Each participant watches Netflix in their own browser, signed in to their own ac
 
 It does **not**:
 
-- capture, stream, record or relay Netflix video. (If someone shares a Netflix tab in Screen Sharing mode, Netflix's DRM normally makes the capture black; Together makes no attempt to get around that.)
+- capture, stream, record or relay Netflix video. (If someone shares a Netflix tab in Screen Sharing mode, Netflix's DRM normally makes the capture black; Vibe makes no attempt to get around that.)
 - read cookies, credentials, profiles, viewing history or any network traffic
 - inject network requests to Netflix's APIs
 - work with any other streaming service
@@ -147,7 +147,7 @@ Thresholds come from `packages/shared/src/sync/drift.ts`:
 
 ## Manual test plan
 
-Run with two Chrome profiles (A and B), each with its own Netflix account, the extension built for your Together deployment, and a title available in both regions.
+Run with two Chrome profiles (A and B), each with its own Netflix account, the extension built for your Vibe deployment, and a title available in both regions.
 
 1. **Setup.** A creates a room in the web app and switches to Netflix mode; B joins. The setup checklist for both shows _Extension_ and _Connected_ checked.
 2. **Open title.** A clicks _Open Netflix_ and starts an episode. Expected: B's tab navigates to the same episode within a few seconds, and both show _Ready_.

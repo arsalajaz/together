@@ -48,8 +48,19 @@ export async function newParticipantPage(browser: Browser): Promise<Page> {
   return context.newPage();
 }
 
+/**
+ * People in the room, as the people panel lists them. On a wide screen the panel is open while
+ * nothing is on; elsewhere call `openPeople` first.
+ */
 export function participants(page: Page) {
-  return page.getByTestId("sidebar").getByTestId("participant");
+  return page.getByTestId("people-panel").getByTestId("participant");
+}
+
+/** Opens the people panel from the header's faces, if it isn't open already. */
+export async function openPeople(page: Page): Promise<void> {
+  const toggle = page.getByTestId("people-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(page.getByTestId("people-panel")).toBeVisible();
 }
 
 /** Opens Settings from the room's "more" menu, on a tab ("you", "room" or "advanced"). */

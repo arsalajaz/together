@@ -15,4 +15,4 @@ void request<{ roomId: string; sessionToken: string } | null>("background", {
   .then((session) => {
     if (session) return host.handle({ type: "session:resume", ...session });
   })
-  .catch((error: unknown) => console.warn("[together] could not restore the session", error));
+  .catch((error: unknown) => console.warn("[vibe] could not restore the session", error));

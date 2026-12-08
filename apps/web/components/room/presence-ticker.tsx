@@ -52,7 +52,7 @@ export function PresenceTicker() {
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 top-16 z-30 flex flex-col items-center gap-1.5"
+      className="pointer-events-none absolute inset-x-0 top-20 z-40 flex flex-col items-center gap-1.5"
       role="status"
       aria-live="polite"
       data-testid="presence-ticker"
@@ -60,7 +60,7 @@ export function PresenceTicker() {
       {notices.map((notice) => (
         <span
           key={notice.id}
-          className="flex items-center gap-2 rounded-full border bg-popover/95 py-1 pr-3.5 pl-1 text-sm shadow-lg backdrop-blur duration-300 animate-in fade-in slide-in-from-top-2"
+          className="glass flex items-center gap-2 rounded-full py-1 pr-3.5 pl-1 text-sm duration-300 animate-in fade-in slide-in-from-top-2"
         >
           <Avatar name={notice.name} className="size-6 text-[10px]" />
           <span>

@@ -4,7 +4,7 @@ import {
   type QualityPreset,
   type QualitySettings,
   type StreamPriority,
-} from "@together/shared";
+} from "@vibe/shared";
 
 /** Audio bitrate for shared media (stereo Opus). Kept high-priority during degradation. */
 export const SHARED_AUDIO_BITRATE_BPS = 192_000;
