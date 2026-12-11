@@ -58,7 +58,7 @@ export function FloatingTile({
       <button
         type="button"
         className={cn(
-          "absolute z-10 flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-sm hover:bg-black/85",
+          "pointer-events-auto absolute z-10 flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-sm hover:bg-black/85",
           CORNER_POSITIONS[corner],
         )}
         onClick={() => setCall({ floatingMinimized: false })}
@@ -126,7 +126,7 @@ export function FloatingTile({
   return (
     <div
       className={cn(
-        "group/floating absolute z-10 aspect-video w-[24%] max-w-72 min-w-28 touch-none rounded-lg shadow-xl ring-1 ring-white/15 select-none",
+        "group/floating pointer-events-auto absolute z-10 aspect-video w-[24%] max-w-72 min-w-28 touch-none rounded-lg shadow-xl ring-1 ring-white/15 select-none",
         CORNER_POSITIONS[corner],
         offset ? "cursor-grabbing" : "cursor-grab",
       )}

@@ -51,10 +51,16 @@ export function PersonTile({
   onActivate,
   hint,
   onDoubleClick,
+  fill,
   children,
 }: {
   id: string;
   slot: TileSlot;
+  /**
+   * "Fill the screen": the camera is cropped to fill the tile ("area"), and in full screen
+   * goes without rounded corners ("screen", see `CallStageControls.fill`).
+   */
+  fill?: "area" | "screen";
   onActivate?: () => void;
   /** What clicking does (shown on hover). */
   hint?: string;
@@ -87,7 +93,7 @@ export function PersonTile({
       title={hint}
       className={cn(
         "group/tile relative flex size-full items-center justify-center overflow-hidden",
-        slot === "floating" ? "rounded-lg" : "rounded-xl",
+        fill === "screen" ? "rounded-none" : slot === "floating" ? "rounded-lg" : "rounded-xl",
         showVideo ? "bg-black" : "bg-secondary",
         onActivate && "cursor-pointer",
         TILE_FOCUS,
@@ -103,7 +109,12 @@ export function PersonTile({
       aria-label={`${name}${self ? " (you)" : ""}${member.audio ? "" : ", muted"}`}
     >
       {showVideo ? (
-        <TileVideo stream={stream} mirrored={self} fit={main ? "contain" : "cover"} />
+        <TileVideo
+          stream={stream}
+          mirrored={self}
+          // Shown big, the whole picture unless asked to fill; small tiles are always filled.
+          fit={main && !fill ? "contain" : "cover"}
+        />
       ) : (
         <Avatar name={name} className={AVATAR_SIZES[slot]} />
       )}
@@ -177,6 +188,7 @@ export function TileVideo({
         mirrored && "-scale-x-100",
       )}
       data-testid={testId}
+      data-fit={fit}
     />
   );
 }

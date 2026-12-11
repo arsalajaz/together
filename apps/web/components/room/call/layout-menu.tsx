@@ -3,6 +3,7 @@
 import { Button } from "@vibe/ui/components/button";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -12,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@vibe/ui/components/dropdown-menu";
 import {
+  ExpandIcon,
   EyeOffIcon,
   LayoutDashboardIcon,
   LayoutGridIcon,
@@ -69,11 +71,15 @@ function choose<T extends string>(options: readonly T[], value: string): T | und
   return options.find((option) => option === value);
 }
 
-/** Layout, where the strip goes, and how you see yourself. Choices are remembered. */
+/**
+ * Layout, where the strip goes, how you see yourself, and whether the camera shown big fills the
+ * screen. Choices are remembered.
+ */
 export function LayoutMenu() {
   const layout = usePreferencesStore((s) => s.callLayout);
   const placement = usePreferencesStore((s) => s.callStripPlacement);
   const selfView = usePreferencesStore((s) => s.callSelfView);
+  const fillScreen = usePreferencesStore((s) => s.callFillScreen);
   const updatePrefs = usePreferencesStore((s) => s.update);
   const pinned = useCallStore((s) => s.pinned);
   const setCall = useCallStore((s) => s.set);
@@ -128,6 +134,21 @@ export function LayoutMenu() {
             if (callSelfView) updatePrefs({ callSelfView });
           }}
         />
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Cameras</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem
+          checked={fillScreen}
+          onCheckedChange={(checked) => updatePrefs({ callFillScreen: checked === true })}
+          // Stays open, like the choices above.
+          onSelect={(event) => event.preventDefault()}
+          data-testid="layout-fill"
+        >
+          <ExpandIcon className="text-muted-foreground" />
+          <span className="flex flex-col">
+            Fill the screen
+            <span className="text-xs text-muted-foreground">Crops the edges of cameras</span>
+          </span>
+        </DropdownMenuCheckboxItem>
         {pinned && (
           <>
             <DropdownMenuSeparator />

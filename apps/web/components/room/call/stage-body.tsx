@@ -3,7 +3,7 @@
 import { Button } from "@vibe/ui/components/button";
 import { cn } from "@vibe/ui/lib/utils";
 import { MaximizeIcon, MinimizeIcon, PinIcon, PinOffIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useElementSize } from "@/hooks/use-element-size";
 import {
   clampStripSize,
@@ -22,7 +22,7 @@ import { FloatingTile } from "./floating-tile";
 import { Hint } from "./hint";
 import { PersonTile } from "./person-tile";
 import { StripResizer, TileGrid, TileStrip, WaitingNote } from "./stage-parts";
-import { useCallStage } from "./use-stage";
+import { CONTROLS_INSET, useCallStage } from "./use-stage";
 
 /** Main area first in the markup; the direction puts the strip on the chosen side. */
 const DIRECTIONS: Record<StripPlacement, string> = {
@@ -33,7 +33,22 @@ const DIRECTIONS: Record<StripPlacement, string> = {
   hidden: "flex-row",
 };
 
+/** Where the strip floats over the picture when it fills the screen. */
+const OVER_SIDES: Record<Exclude<StripPlacement, "hidden">, string> = {
+  right: "inset-y-0 right-0 flex-row",
+  left: "inset-y-0 left-0 flex-row-reverse",
+  top: "inset-x-0 top-0 flex-col-reverse",
+  bottom: "inset-x-0 bottom-0 flex-col",
+};
+
+/** The floating strip's distance from the screen's edges (p-3), and the resizer's width (w-2). */
+const OVER_PADDING = 12;
+const RESIZER_SIZE = 8;
+
 const POPOUT_STRIP_HEIGHT = 64;
+
+/** With the strip below, the floating controls cover the strip: the main area is clear of them. */
+const CLEAR_OF_CONTROLS = { [CONTROLS_INSET]: "0px" } as CSSProperties;
 
 /** Visible on hover or keyboard focus, and always on touch screens. */
 const ON_HOVER =
@@ -59,12 +74,17 @@ export function StageBody({
 }) {
   const page = variant === "page";
   const stage = useCallStage();
+  // The picture-in-picture window keeps its own layout, whatever the page does.
+  const fill = page && stage?.fill === true;
+  // "Fill the screen" also fills the area with cameras outside full screen: the one shown big,
+  // or the grid.
+  const fillScreen = usePreferencesStore((s) => s.callFillScreen);
   const setCall = useCallStore((s) => s.set);
   const stripWidth = usePreferencesStore((s) => s.callStripWidth);
   const stripHeight = usePreferencesStore((s) => s.callStripHeight);
   const updatePrefs = usePreferencesStore((s) => s.update);
   const { ref: bodyRef, element: body, width, height } = useElementSize<HTMLDivElement>();
-  const mainRef = useRef<HTMLDivElement>(null);
+  const floatingAreaRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<number | null>(null);
 
   const vertical = placement === "left" || placement === "right";
@@ -89,7 +109,13 @@ export function StageBody({
     return item.kind === "content" ? (
       <ContentTile slot={slot} onActivate={() => show(item)} />
     ) : (
-      <PersonTile id={item.id} slot={slot} onActivate={() => show(item)} hint="Show big" />
+      <PersonTile
+        id={item.id}
+        slot={slot}
+        fill={slot === "grid" && fill ? "screen" : undefined}
+        onActivate={() => show(item)}
+        hint="Show big"
+      />
     );
   }
 
@@ -100,8 +126,19 @@ export function StageBody({
         return (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">{content}</div>
         );
-      case "grid":
-        return <TileGrid items={main.items} renderItem={(item) => renderTile(item, "grid")} />;
+      case "grid": {
+        // "Fill the screen": a grid of cameras covers its area, edge to edge in full screen. A
+        // shared screen in the grid is never cropped, so that grid keeps its 16:9 tiles.
+        const cameras = main.items.every((item) => item.kind === "person");
+        return (
+          <TileGrid
+            items={main.items}
+            fill={page && fillScreen && cameras}
+            gap={fill ? 2 : undefined}
+            renderItem={(item) => renderTile(item, "grid")}
+          />
+        );
+      }
       case "empty":
         return <div className="flex-1 rounded-xl bg-secondary/40" />;
       case "person": {
@@ -111,6 +148,7 @@ export function StageBody({
           <PersonTile
             id={main.id}
             slot="main"
+            fill={fill ? "screen" : page && fillScreen ? "area" : undefined}
             onDoubleClick={fullscreen ? () => void fullscreen.toggleFullscreen() : undefined}
           >
             <div
@@ -169,51 +207,79 @@ export function StageBody({
       ? placement
       : null;
   const floating = layout.floating;
+  // Filling the screen, the picture takes all of it and the strip floats over its side.
+  const over = fill && strip !== null;
+  /** From the screen's edge to the floating strip's inner side. */
+  const overExtent = stripSize + RESIZER_SIZE + OVER_PADDING;
+
+  const stripParts = strip && (
+    <>
+      {page ? (
+        <StripResizer
+          placement={strip}
+          size={stripSize}
+          min={STRIP_SIZE[axis].min}
+          max={clampStripSize(Number.MAX_SAFE_INTEGER, axis, space)}
+          container={body}
+          inset={over ? OVER_PADDING : 0}
+          onDrag={setDraft}
+          onCommit={commitStrip}
+          onReset={() => commitStrip(STRIP_SIZE[axis].default)}
+        />
+      ) : (
+        <div className="h-1.5 shrink-0" />
+      )}
+      <TileStrip
+        items={layout.strip}
+        placement={strip}
+        size={stripSize}
+        floating={over}
+        renderItem={(item) => renderTile(item, "strip")}
+        footer={alone && contentMain ? <WaitingNote variant="inline" /> : undefined}
+      />
+    </>
+  );
 
   return (
-    <div ref={bodyRef} className={cn("flex min-h-0 min-w-0 flex-1", DIRECTIONS[strip ?? "hidden"])}>
+    <div
+      ref={bodyRef}
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1",
+        DIRECTIONS[(over ? null : strip) ?? "hidden"],
+      )}
+    >
       <div
-        ref={mainRef}
         className="relative flex min-h-0 min-w-0 flex-1"
+        style={strip === "bottom" ? CLEAR_OF_CONTROLS : undefined}
         data-testid="call-main"
         data-kind={layout.main.kind}
         data-pinned={pinned !== null}
+        data-fill={fill}
       >
         {renderMain()}
         {alone && !contentMain && <WaitingNote variant="overlay" />}
         {floating && (
-          <FloatingTile
-            key={floating}
-            id={floating}
-            areaRef={mainRef}
-            onSwap={() => show({ kind: "person", id: floating })}
-          />
+          // Where the floating tile goes: the main area, less a strip floating over its side.
+          <div
+            ref={floatingAreaRef}
+            className="pointer-events-none absolute inset-0"
+            style={over && strip ? { [strip]: overExtent } : undefined}
+          >
+            <FloatingTile
+              key={floating}
+              id={floating}
+              areaRef={floatingAreaRef}
+              onSwap={() => show({ kind: "person", id: floating })}
+            />
+          </div>
         )}
       </div>
-      {strip && (
-        <>
-          {page ? (
-            <StripResizer
-              placement={strip}
-              size={stripSize}
-              min={STRIP_SIZE[axis].min}
-              max={clampStripSize(Number.MAX_SAFE_INTEGER, axis, space)}
-              container={body}
-              onDrag={setDraft}
-              onCommit={commitStrip}
-              onReset={() => commitStrip(STRIP_SIZE[axis].default)}
-            />
-          ) : (
-            <div className="h-1.5 shrink-0" />
-          )}
-          <TileStrip
-            items={layout.strip}
-            placement={strip}
-            size={stripSize}
-            renderItem={(item) => renderTile(item, "strip")}
-            footer={alone && contentMain ? <WaitingNote variant="inline" /> : undefined}
-          />
-        </>
+      {over && strip ? (
+        <div className={cn("pointer-events-none absolute flex p-3", OVER_SIDES[strip])}>
+          {stripParts}
+        </div>
+      ) : (
+        stripParts
       )}
     </div>
   );

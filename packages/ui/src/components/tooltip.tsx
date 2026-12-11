@@ -17,7 +17,17 @@ export function Tooltip({
   const container = usePortalContainer();
   return (
     <TooltipPrimitive.Root delayDuration={300} {...props}>
-      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+      <TooltipPrimitive.Trigger
+        asChild
+        // On keyboard focus, but not when focus comes back after a menu or dialog it opened
+        // closes: that would leave the tooltip up with the pointer elsewhere (even over a full-
+        // screen call whose controls have faded away).
+        onFocus={(event) => {
+          if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+        }}
+      >
+        {children}
+      </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal container={container}>
         <TooltipPrimitive.Content
           side={side}

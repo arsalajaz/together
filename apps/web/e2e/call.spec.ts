@@ -508,6 +508,148 @@ test.describe("call layouts", () => {
     await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
   });
 
+  test("in full screen the controls float over the picture, up only while wanted", async ({
+    page,
+  }) => {
+    await createRoom(page, "Alice");
+    await joinCall(page);
+    await page.getByTestId("call-fullscreen").click();
+    await expect(page.getByTestId("call-stage")).toHaveAttribute("data-fullscreen", "true");
+    const overlay = page.getByTestId("call-controls-overlay");
+    const { width, height } = page.viewportSize()!;
+
+    // Away from the bottom they are out of sight, and the picture reaches under them.
+    await page.mouse.move(width / 2, height / 3);
+    await expect(overlay).toHaveAttribute("data-shown", "false");
+    await expect(overlay).toHaveCSS("opacity", "0");
+    const main = await box(page.getByTestId("call-main"));
+    const dock = await box(page.getByTestId("call-controls"));
+    expect(main.y + main.height).toBeGreaterThan(dock.y + dock.height / 2);
+
+    // The mouse anywhere along the bottom of the screen brings them up.
+    await page.mouse.move(8, height - 8);
+    await expect(overlay).toHaveAttribute("data-shown", "true");
+    await expect(overlay).toHaveCSS("opacity", "1");
+    await page.mouse.move(width / 2, height / 3);
+    await expect(overlay).toHaveAttribute("data-shown", "false");
+
+    // A menu opened from them keeps them up while the mouse is away in it.
+    await page.getByTestId("call-layout").click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.mouse.move(width / 2, 8);
+    await expect(overlay).toHaveAttribute("data-shown", "true");
+    await page.mouse.click(4, 4);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(overlay).toHaveAttribute("data-shown", "false");
+    // Nor is the menu button's tooltip left up over the picture.
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+    // So does keyboard focus in them.
+    await page.getByTestId("dock-people").focus();
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("call-mic")).toBeFocused();
+    await expect(overlay).toHaveAttribute("data-shown", "true");
+    await page.mouse.click(width / 2, height / 3);
+    await expect(overlay).toHaveAttribute("data-shown", "false");
+
+    await page.getByTestId("call-fullscreen").click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+    await expect(overlay).not.toHaveAttribute("data-shown");
+  });
+
+  test("the camera shown big fills the screen, unless that is turned off", async ({
+    page,
+    browser,
+  }) => {
+    await startTwoPersonCall(page, browser);
+    // On by default, and nothing to click: Bob fills his area, cropped rather than with bars.
+    const bobVideo = tile(page, "Bob").getByTestId("call-video");
+    await expect(bobVideo).toHaveAttribute("data-fit", "cover");
+    await expect(bobVideo).toHaveCSS("object-fit", "cover");
+
+    await page.getByTestId("call-fullscreen").click();
+    const stage = page.getByTestId("call-stage");
+    await expect(stage).toHaveAttribute("data-fullscreen", "true");
+    const { width, height } = page.viewportSize()!;
+
+    // In full screen he covers the whole screen.
+    await expect(stage).toHaveAttribute("data-fill", "true");
+    expect(await box(page.getByTestId("call-main"))).toEqual({ x: 0, y: 0, width, height });
+    await expect(bobVideo).toHaveAttribute("data-fit", "cover");
+    await expect(tile(page, "Bob")).toHaveCSS("border-radius", "0px");
+    // Alice still floats over him, inside the screen.
+    const floating = await box(page.getByTestId("call-floating"));
+    expect(floating.x + floating.width).toBeLessThanOrEqual(width);
+    expect(floating.y + floating.height).toBeLessThanOrEqual(height);
+
+    // Turned off (and remembered), the picture is whole and framed again.
+    await page.getByTestId("call-layout").click();
+    await page.getByTestId("layout-fill").click();
+    await expect(page.getByTestId("layout-fill")).toHaveAttribute("data-state", "unchecked");
+    await expect(stage).toHaveAttribute("data-fill", "false");
+    await expect(bobVideo).toHaveAttribute("data-fit", "contain");
+    const framed = await box(page.getByTestId("call-main"));
+    expect(framed.x).toBeGreaterThan(0);
+    expect(framed.width).toBeLessThan(width);
+    expect(
+      await page.evaluate(() => JSON.parse(localStorage.getItem("vibe:preferences")!).state),
+    ).toMatchObject({ callFillScreen: false });
+    await page.getByTestId("layout-fill").click();
+    await expect(stage).toHaveAttribute("data-fill", "true");
+  });
+
+  test("a grid of cameras fills the screen too, without clicking one", async ({ page }) => {
+    await createRoom(page, "Alice");
+    await joinCall(page);
+    await page.getByTestId("call-layout").click();
+    await page.getByTestId("layout-grid").click();
+    await closeMenu(page);
+    const me = tile(page, "Alice");
+    await expect(me).toHaveAttribute("data-slot", "grid");
+
+    // Alone in the grid, the one camera covers the grid's whole area, not a 16:9 tile in it.
+    const grid = await box(page.getByTestId("call-grid"));
+    await expect.poll(() => box(me)).toEqual(grid);
+
+    // In full screen, the whole screen, edge to edge.
+    await page.getByTestId("call-fullscreen").click();
+    await expect(page.getByTestId("call-stage")).toHaveAttribute("data-fill", "true");
+    const { width, height } = page.viewportSize()!;
+    await expect.poll(() => box(me)).toEqual({ x: 0, y: 0, width, height });
+    await expect(me).toHaveCSS("border-radius", "0px");
+    await expect(me).toHaveAttribute("data-slot", "grid");
+  });
+
+  test("a shared screen is never cropped, while a camera shown big fills the screen", async ({
+    page,
+    browser,
+  }) => {
+    const bob = await startTwoPersonCall(page, browser);
+    await page.getByTestId("call-present").click();
+    await expect(bob.getByTestId("stream-viewer")).toHaveAttribute("data-state", "connected", {
+      timeout: 20_000,
+    });
+    await bob.getByTestId("call-fullscreen").click();
+    const stage = bob.getByTestId("call-stage");
+    await expect(stage).toHaveAttribute("data-fullscreen", "true");
+
+    // The share is whole, in its frame, with the cameras beside it rather than over it.
+    await expect(stage).toHaveAttribute("data-fill", "false");
+    await expect(bob.getByTestId("remote-video")).toHaveCSS("object-fit", "contain");
+    const strip = bob.getByTestId("call-strip");
+    await expect(strip).toHaveAttribute("data-floating", "false");
+    const viewer = await box(bob.getByTestId("stream-viewer"));
+    expect(viewer.x + viewer.width).toBeLessThanOrEqual((await box(strip)).x);
+
+    // Alice's camera shown big fills the screen; the share beside it stays whole.
+    await tile(bob, "Alice").click();
+    await expect(tile(bob, "Alice")).toHaveAttribute("data-slot", "main");
+    await expect(stage).toHaveAttribute("data-fill", "true");
+    await expect(tile(bob, "Alice").getByTestId("call-video")).toHaveAttribute("data-fit", "cover");
+    await expect(strip).toHaveAttribute("data-floating", "true");
+    await expect(bob.getByTestId("content-video")).toHaveAttribute("data-fit", "contain");
+  });
+
   test("the call can be popped out into a picture-in-picture window", async ({ page, browser }) => {
     const bob = await startTwoPersonCall(page, browser);
     const supported = await page.evaluate(() => "documentPictureInPicture" in window);

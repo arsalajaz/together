@@ -3,20 +3,36 @@
 import { cn } from "@vibe/ui/lib/utils";
 import { useRef, type PointerEvent, type ReactNode } from "react";
 import { useElementSize } from "@/hooks/use-element-size";
-import { gridSize, itemKey, type StageItem, type StripPlacement } from "@/lib/call-layout";
+import {
+  fillGridSize,
+  gridSize,
+  itemKey,
+  type StageItem,
+  type StripPlacement,
+} from "@/lib/call-layout";
 
-const GRID_GAP = 8;
-
-/** Equal tiles, as large as the area allows (rows are centered, like Meet's tiled layout). */
+/**
+ * Equal tiles, as large as the area allows (rows are centered, like Meet's tiled layout). With
+ * `fill` the tiles cover the whole area, their cameras cropped to fit (`fillGridSize`).
+ */
 export function TileGrid({
   items,
+  fill = false,
+  gap = 8,
   renderItem,
 }: {
   items: StageItem[];
+  fill?: boolean;
+  gap?: number;
   renderItem: (item: StageItem) => ReactNode;
 }) {
   const { ref, width, height } = useElementSize<HTMLDivElement>();
-  const { columns, tileWidth, tileHeight } = gridSize(items.length, width, height, GRID_GAP);
+  const { columns, tileWidth, tileHeight } = (fill ? fillGridSize : gridSize)(
+    items.length,
+    width,
+    height,
+    gap,
+  );
   const rows: StageItem[][] = [];
   for (let i = 0; i < items.length; i += columns) rows.push(items.slice(i, i + columns));
 
@@ -24,17 +40,14 @@ export function TileGrid({
     <div
       ref={ref}
       className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center overflow-hidden"
-      style={{ gap: GRID_GAP }}
+      style={{ gap }}
       data-testid="call-grid"
       data-columns={columns}
+      data-fill={fill}
     >
       {tileWidth > 0 &&
         rows.map((row) => (
-          <div
-            key={row.map(itemKey).join()}
-            className="flex justify-center"
-            style={{ gap: GRID_GAP }}
-          >
+          <div key={row.map(itemKey).join()} className="flex justify-center" style={{ gap }}>
             {row.map((item) => (
               <div
                 key={itemKey(item)}
@@ -50,11 +63,15 @@ export function TileGrid({
   );
 }
 
-/** The smaller tiles beside the main area: a column on the left or right, a row above or below. */
+/**
+ * The smaller tiles beside the main area: a column on the left or right, a row above or below.
+ * `floating` over a picture that fills the screen, only the tiles themselves take the pointer.
+ */
 export function TileStrip({
   items,
   placement,
   size,
+  floating = false,
   renderItem,
   footer,
 }: {
@@ -62,29 +79,43 @@ export function TileStrip({
   placement: Exclude<StripPlacement, "hidden">;
   /** Width of a column, or height of a row (CSS pixels). */
   size: number;
+  floating?: boolean;
   renderItem: (item: StageItem) => ReactNode;
   footer?: ReactNode;
 }) {
   const vertical = placement === "left" || placement === "right";
   return (
     <div
-      className={cn("flex shrink-0 overflow-auto", vertical ? "flex-col" : "flex-row")}
+      className={cn(
+        "flex shrink-0 overflow-auto",
+        vertical ? "flex-col" : "flex-row",
+        floating && "pointer-events-none",
+      )}
       style={vertical ? { width: size } : { height: size }}
       data-testid="call-strip"
       data-placement={placement}
+      data-floating={floating}
     >
       {/* Auto margins center the tiles while they fit, and let them scroll when they don't. */}
       <ul className={cn("m-auto flex gap-2", vertical ? "w-full flex-col" : "h-full flex-row")}>
         {items.map((item) => (
           <li
             key={itemKey(item)}
-            className={cn("aspect-video shrink-0", vertical ? "w-full" : "h-full")}
+            className={cn(
+              "pointer-events-auto aspect-video shrink-0",
+              vertical ? "w-full" : "h-full",
+              floating && "rounded-xl shadow-xl ring-1 ring-white/15",
+            )}
           >
             {renderItem(item)}
           </li>
         ))}
         {footer && (
-          <li className={cn("shrink-0", vertical ? "w-full" : "w-56 self-center")}>{footer}</li>
+          <li
+            className={cn("pointer-events-auto shrink-0", vertical ? "w-full" : "w-56 self-center")}
+          >
+            {footer}
+          </li>
         )}
       </ul>
     </div>
@@ -111,6 +142,7 @@ export function StripResizer({
   min,
   max,
   container,
+  inset = 0,
   onDrag,
   onCommit,
   onReset,
@@ -121,6 +153,8 @@ export function StripResizer({
   max: number;
   /** The element holding the main area and the strip. */
   container: HTMLElement | null;
+  /** Space between the container's edge and the strip (CSS pixels). */
+  inset?: number;
   onDrag: (size: number | null) => void;
   onCommit: (size: number) => void;
   onReset: () => void;
@@ -131,10 +165,10 @@ export function StripResizer({
   function sizeAt(event: PointerEvent<HTMLDivElement>): number {
     const box = container?.getBoundingClientRect();
     if (!box) return size;
-    if (placement === "right") return box.right - event.clientX;
-    if (placement === "left") return event.clientX - box.left;
-    if (placement === "top") return event.clientY - box.top;
-    return box.bottom - event.clientY;
+    if (placement === "right") return box.right - inset - event.clientX;
+    if (placement === "left") return event.clientX - box.left - inset;
+    if (placement === "top") return event.clientY - box.top - inset;
+    return box.bottom - inset - event.clientY;
   }
 
   return (
@@ -147,7 +181,7 @@ export function StripResizer({
       aria-valuemax={max}
       tabIndex={0}
       className={cn(
-        "group/resizer flex shrink-0 touch-none items-center justify-center rounded-full outline-none focus-visible:bg-ring/20",
+        "group/resizer pointer-events-auto flex shrink-0 touch-none items-center justify-center rounded-full outline-none focus-visible:bg-ring/20",
         vertical ? "w-2 cursor-col-resize" : "h-2 cursor-row-resize",
       )}
       onPointerDown={(event) => {

@@ -32,9 +32,22 @@ export function useLayoutInput(contentLive: boolean): LayoutInput | null {
   return { me, members, contentLive, layout, pinned, selfView, activeSpeaker };
 }
 
+/**
+ * CSS custom property on the call stage: how much of its bottom the floating controls cover
+ * while shown in full screen (0px otherwise). Content with its own controls along its bottom
+ * edge keeps them above it.
+ */
+export const CONTROLS_INSET = "--call-controls-inset";
+
 export interface CallStageControls {
   /** The call stage fills the screen. */
   fullscreen: boolean;
+  /**
+   * In full screen with "Fill the screen" on, the cameras (one shown big, or a grid of them)
+   * cover the whole screen, without a frame, and the strip floats over them. A shared screen
+   * keeps its frame.
+   */
+  fill: boolean;
   toggleFullscreen: () => Promise<void>;
 }
 

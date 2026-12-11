@@ -28,6 +28,12 @@ const preferencesSchema = z.object({
   /** Strip size in CSS pixels: width beside the main area, height above or below it. */
   callStripWidth: z.number().int().min(STRIP_SIZE.width.min).max(STRIP_SIZE.width.max),
   callStripHeight: z.number().int().min(STRIP_SIZE.height.min).max(STRIP_SIZE.height.max),
+  /**
+   * "Fill the screen": cameras (the one shown big, or a grid of them) are cropped to fill their
+   * area rather than shown whole, and in full screen cover the whole screen with the strip
+   * floating over them. Shared screens are never cropped.
+   */
+  callFillScreen: z.boolean(),
 });
 
 export type Preferences = z.infer<typeof preferencesSchema>;
@@ -50,6 +56,7 @@ const defaults: Preferences = {
   callFloatingCorner: "bottom-right",
   callStripWidth: STRIP_SIZE.width.default,
   callStripHeight: STRIP_SIZE.height.default,
+  callFillScreen: true,
 };
 
 /** Where preferences were kept before the rename to Vibe: read once, then moved. */

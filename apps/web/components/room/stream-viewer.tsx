@@ -32,7 +32,7 @@ import { retryViewer } from "@/services/screen-share-service";
 import { useDiagnosticsStore } from "@/stores/diagnostics-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { useScreenStore } from "@/stores/screen-store";
-import { useCallStage } from "./call/use-stage";
+import { CONTROLS_INSET, useCallStage } from "./call/use-stage";
 
 type PlaybackGate = "playing" | "muted-autoplay" | "needs-gesture";
 
@@ -233,9 +233,11 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
 
       <div
         className={cn(
-          "absolute inset-x-0 bottom-0 flex items-center gap-1 bg-gradient-to-t from-black/70 to-transparent px-3 pt-8 pb-3 transition-opacity duration-200",
+          "absolute inset-x-0 bottom-0 flex items-center gap-1 bg-gradient-to-t from-black/70 to-transparent px-3 pt-8 transition-[opacity,padding] duration-200",
           controlsVisible ? "opacity-100" : "pointer-events-none opacity-0",
         )}
+        // Above the call's controls while they float over the bottom of a full-screen call.
+        style={{ paddingBottom: `calc(0.75rem + var(${CONTROLS_INSET}, 0px))` }}
         onFocus={wake}
       >
         <Tooltip content={effectiveMuted ? "Unmute (m)" : "Mute (m)"}>

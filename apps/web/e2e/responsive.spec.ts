@@ -35,6 +35,32 @@ test.describe("mobile layout", () => {
     expect(dock!.x + dock!.width).toBeLessThanOrEqual(360);
   });
 
+  test("in a full-screen call a tap shows or hides the controls", async ({ page }) => {
+    await createRoom(page, "Alice");
+    await joinCallFromLobby(page);
+    await page.getByTestId("call-fullscreen").tap();
+    await expect(page.getByTestId("call-stage")).toHaveAttribute("data-fullscreen", "true");
+    const overlay = page.getByTestId("call-controls-overlay");
+    // The (landscape) camera fills the upright screen, however much that crops.
+    await expect(page.getByTestId("call-video")).toHaveAttribute("data-fit", "cover");
+
+    // Up for a moment, so they can be found, then out of the way on their own.
+    await expect(overlay).toHaveAttribute("data-shown", "true");
+    await expect(overlay).toHaveAttribute("data-shown", "false", { timeout: 6_000 });
+
+    // Out of sight, a tap where one of them is brings them up without pressing it.
+    const leave = await page.getByTestId("leave-call").boundingBox();
+    expect(leave).not.toBeNull();
+    await page.touchscreen.tap(leave!.x + leave!.width / 2, leave!.y + leave!.height / 2);
+    await expect(overlay).toHaveAttribute("data-shown", "true");
+    await expect(page.getByTestId("call-stage")).toBeVisible();
+
+    // A tap on the picture hides them again.
+    const main = await page.getByTestId("call-main").boundingBox();
+    await page.touchscreen.tap(main!.x + main!.width / 2, main!.y + 16);
+    await expect(overlay).toHaveAttribute("data-shown", "false");
+  });
+
   test("the landing page fits without horizontal scrolling", async ({ page }) => {
     await page.goto("/");
     const overflow = await page.evaluate(

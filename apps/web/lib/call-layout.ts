@@ -163,6 +163,22 @@ export function gridSize(
   return best;
 }
 
+/**
+ * "Fill the screen" for a grid of cameras: equal cells covering the whole area, in the column
+ * count `gridSize` picks (so the cells stay close to the cameras' shape, which are cropped to
+ * fit). The last row is centered when it isn't full.
+ */
+export function fillGridSize(count: number, width: number, height: number, gap = 8): GridSize {
+  const { columns } = gridSize(count, width, height, gap);
+  if (count <= 0 || width <= 0 || height <= 0) return { columns, tileWidth: 0, tileHeight: 0 };
+  const rows = Math.ceil(count / columns);
+  return {
+    columns,
+    tileWidth: Math.floor((width - gap * (columns - 1)) / columns),
+    tileHeight: Math.floor((height - gap * (rows - 1)) / rows),
+  };
+}
+
 /** The corner nearest to a point inside a box of the given size. */
 export function nearestCorner(x: number, y: number, width: number, height: number): Corner {
   return `${y < height / 2 ? "top" : "bottom"}-${x < width / 2 ? "left" : "right"}`;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clampStripSize,
+  fillGridSize,
   gridSize,
   moveCorner,
   nearestCorner,
@@ -222,5 +223,19 @@ describe("stageContentOf", () => {
     // Someone else's share wins over a share this tab is still starting.
     expect(stageContentOf({ ...base, screen: live("ann"), presentingHere: true })).toBe("viewing");
     expect(stageContentOf({ ...base, screen: live("me", "extension") })).toBe("extension");
+  });
+});
+
+describe("fillGridSize", () => {
+  it("covers the whole area with equal cells", () => {
+    expect(fillGridSize(1, 1440, 900, 2)).toEqual({ columns: 1, tileWidth: 1440, tileHeight: 900 });
+    expect(fillGridSize(2, 1280, 720, 2)).toEqual({ columns: 2, tileWidth: 639, tileHeight: 720 });
+    // Three: two rows of two cells, the last row centered.
+    expect(fillGridSize(3, 1440, 900, 2)).toEqual({ columns: 2, tileWidth: 719, tileHeight: 449 });
+  });
+
+  it("has nothing to size without tiles or space", () => {
+    expect(fillGridSize(0, 1440, 900)).toMatchObject({ tileWidth: 0, tileHeight: 0 });
+    expect(fillGridSize(2, 0, 0)).toMatchObject({ tileWidth: 0, tileHeight: 0 });
   });
 });
