@@ -44,6 +44,7 @@ import { useCallStore } from "@/stores/call-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
 import { useRoomUiStore } from "@/stores/room-ui-store";
 import { useScreenStore } from "@/stores/screen-store";
+import { ChatButton } from "./chat-panel";
 import { ConnectionIndicator } from "./connection-indicator";
 import { useModeChange } from "./mode-switch";
 import { PeopleButton } from "./people-panel";
@@ -59,6 +60,7 @@ export function RoomHeader({ className }: { className?: string }) {
         <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
           <ConnectionIndicator />
           <PeopleButton variant="header" />
+          <ChatButton />
           <InviteButton />
           <LeaveButton />
           <RoomMenu />

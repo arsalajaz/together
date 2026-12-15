@@ -1,6 +1,6 @@
 import { AppError, DEFAULT_QUALITY_SETTINGS } from "@vibe/shared";
 import { describe, expect, it } from "vitest";
-import { readRuntimeConfig } from "@/lib/config";
+import { liveKitConnectSources, readRuntimeConfig } from "@/lib/config";
 import { errorMessage } from "@/lib/errors";
 import {
   avatarHue,
@@ -32,6 +32,35 @@ describe("readRuntimeConfig", () => {
 
   it("uses the separate development server by default", () => {
     expect(readRuntimeConfig({ NODE_ENV: "development" }).socketUrl).toBe("http://localhost:4000");
+  });
+});
+
+describe("liveKitConnectSources", () => {
+  it("allows a LiveKit Cloud project's regional hosts", () => {
+    expect(liveKitConnectSources("wss://my-project-abc123.livekit.cloud")).toEqual([
+      "wss://*.livekit.cloud",
+      "https://*.livekit.cloud",
+    ]);
+  });
+
+  it("allows exactly a self-hosted server, and nothing without one", () => {
+    expect(liveKitConnectSources("wss://sfu.example.com:7881/")).toEqual([
+      "wss://sfu.example.com:7881",
+      "https://sfu.example.com:7881",
+    ]);
+    expect(liveKitConnectSources("ws://localhost:7880")).toEqual([
+      "ws://localhost:7880",
+      "http://localhost:7880",
+    ]);
+    expect(liveKitConnectSources(undefined)).toEqual([]);
+    expect(liveKitConnectSources("")).toEqual([]);
+    expect(liveKitConnectSources("not a url")).toEqual([]);
+    expect(liveKitConnectSources("https://example.com")).toEqual([]);
+    // A look-alike domain is not LiveKit Cloud.
+    expect(liveKitConnectSources("wss://evil-livekit.cloud.example.com")).toEqual([
+      "wss://evil-livekit.cloud.example.com",
+      "https://evil-livekit.cloud.example.com",
+    ]);
   });
 });
 

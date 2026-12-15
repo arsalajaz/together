@@ -94,6 +94,14 @@ export const callMemberSchema = z.object({
 export type CallMember = z.infer<typeof callMemberSchema>;
 
 /**
+ * How call media travels. `mesh`: peer to peer, every member to every other member. `livekit`:
+ * through the LiveKit SFU, used from `CALL_SFU_MIN_MEMBERS` members when the server has LiveKit.
+ */
+export const CALL_TRANSPORTS = ["mesh", "livekit"] as const;
+export const callTransportSchema = z.enum(CALL_TRANSPORTS);
+export type CallTransport = z.infer<typeof callTransportSchema>;
+
+/**
  * The room's call. It runs alongside either viewing mode. `sessionId` scopes the call's WebRTC
  * signaling (like a screen-sharing session's) and is null while nobody is in the call.
  */
@@ -102,11 +110,36 @@ export const callStateSchema = z.object({
   /** In the order they joined. */
   members: z.array(callMemberSchema).max(LIMITS.callMembersMax),
   startedAt: timestampSchema.nullable(),
+  /** Decided by the server from the call's size; every member follows it. */
+  transport: callTransportSchema,
 });
 
 export type CallState = z.infer<typeof callStateSchema>;
 
-export const IDLE_CALL_STATE: CallState = { sessionId: null, members: [], startedAt: null };
+export const IDLE_CALL_STATE: CallState = {
+  sessionId: null,
+  members: [],
+  startedAt: null,
+  transport: "mesh",
+};
+
+/**
+ * What a call member needs to connect to the call's LiveKit room (`call:livekit:token`). Issued
+ * only to members of the current call, only while it runs on LiveKit.
+ */
+export const liveKitAccessSchema = z.object({
+  /** The LiveKit server's WebSocket URL. */
+  url: z.string(),
+  /** Short-lived access token for this call's LiveKit room, as this participant. */
+  token: z.string(),
+  /**
+   * Shared key for end-to-end encryption, the same for every member of this call, or null when
+   * the server does not use it (`LIVEKIT_E2EE`).
+   */
+  e2eeKey: z.string().nullable(),
+});
+
+export type LiveKitAccess = z.infer<typeof liveKitAccessSchema>;
 
 export const roomStateSchema = z.object({
   id: roomIdSchema,

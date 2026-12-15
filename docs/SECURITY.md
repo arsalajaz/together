@@ -11,14 +11,15 @@ Vibe is designed for small private groups on a self-hosted server. This page cov
 | Room settings, playback state, Netflix title id and title text        | Server memory                                                                                                                                              | Same as the room                                                                                |
 | Session tokens                                                        | Server: only the per-participant nonce (memory). Browser: `sessionStorage` and `localStorage` (web app), `chrome.storage.session` (extension, memory only) | Tokens expire after 4 h by default; the web app prunes expired entries                          |
 | Preferences (theme, diagnostics, quality, display name, call devices) | The browser's `localStorage`; the extension's `chrome.storage.local`                                                                                       | Until cleared                                                                                   |
+| Chat messages (sender's id and display name, text, time)              | Server memory (the room's last 100); the participants' browsers                                                                                            | Same as the room                                                                                |
 | Signaling (SDP, ICE candidates)                                       | Relayed by the server, never stored                                                                                                                        | Not retained                                                                                    |
-| Media (screen, tab audio, camera, microphone, Netflix video)          | Never on the server                                                                                                                                        | —                                                                                               |
+| Media (screen, tab audio, camera, microphone, Netflix video)          | Never on the Vibe server. In calls of three or more with LiveKit configured: camera and microphone pass through the LiveKit server                         | —                                                                                               |
 
-There are **no accounts, no database, no analytics, no telemetry, no third-party scripts and no cookies**. The server keeps everything in memory, so a restart erases it all.
+There are **no accounts, no database, no analytics, no telemetry, no third-party scripts and no cookies**. The server keeps everything in memory, so a restart erases it all, chat included.
 
 ## What Vibe never does
 
-- **Never proxies or records media.** WebRTC media flows peer to peer or through your own TURN server; Netflix video flows from Netflix to each participant.
+- **Never proxies or records media.** WebRTC media flows peer to peer or through your own TURN server; Netflix video flows from Netflix to each participant. The one exception is opt-in: with a LiveKit server configured, calls of three or more go through it ([Calls on LiveKit](#calls-on-livekit)). The Vibe server itself still never receives media.
 - **Never captures silently.** Screen capture always goes through the browser's picker after a click. Extension tab capture only starts from a click in the popup, and Chrome shows its sharing indicator.
 - **Never uses the microphone or camera without a click.** They are requested only when you click _Call_ / _Join_ (or turn one on during a call), and the camera is released whenever it is off. The web app's `Permissions-Policy` allows `camera` and `microphone` for its own origin only (`camera=(self)`, `microphone=(self)`). See [CALLS.md](CALLS.md#privacy).
 - **Never touches Netflix credentials, cookies, profiles or network traffic.** The extension only reads the player's `<video>` state, the `/watch/<id>` URL and the title overlay. It does not attempt to circumvent DRM.
@@ -32,6 +33,16 @@ Peer-to-peer WebRTC needs participants to exchange **ICE candidates, which conta
 - Only participants admitted to the room receive signaling. The server relays it only between the current presenter and other members of the same room, or between members of the room's call.
 - Treat invitations accordingly: share them only with people you trust with your IP address.
 - A TURN relay hides addresses from peers only if clients are forced to relay (`iceTransportPolicy: "relay"`). Vibe does not force this, because it would add latency and load on your TURN server; see [DECISIONS.md](DECISIONS.md).
+
+## Calls on LiveKit
+
+Only when `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` are set. A call moves to the LiveKit server when it has three members and back to peer to peer 15 s after it drops below three ([CALLS.md](CALLS.md#calls-of-three-or-more-livekit)).
+
+- **What LiveKit sees.** An SFU ends WebRTC's transport encryption, so the LiveKit server (LiveKit Cloud, or whoever hosts it) can **see and hear the call** and sees every member's IP address. It does not get display names or the Vibe room id: members are known by their random participant id and the LiveKit room is named after the call's random session id. Members no longer see each other's addresses while the call is on LiveKit.
+- **End-to-end encryption (`LIVEKIT_E2EE=true`).** Each call gets a random 256-bit key, sent only to call members in their access response (never in room state, broadcasts or logs). Frames are encrypted in the browser before they reach LiveKit, which then forwards what it cannot decrypt; it still sees addresses, timing and sizes. Anyone who is a member of the call has the key. Off by default.
+- **Access tokens.** The Vibe server signs them (HS256 with the API secret) only for web clients of current call members while the call is on LiveKit. They last **2 minutes**, name the member and the call's LiveKit room only, and allow publishing camera and microphone (no data messages, metadata changes or screen share).
+- **Removal.** When someone leaves the call, is removed from the room or loses their seat, the server removes them from the LiveKit room through LiveKit's API. A token already issued stays valid for the rest of its 2 minutes, so a removed member could rejoin the LiveKit room within that window; they would be seen there but are no longer in the call for everyone else's interface.
+- **Secrets.** `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` stay on the signaling server: not sent to browsers, removed from the web app process in the Docker image, and redacted from logs (`apiSecret`, `e2eeKey`). `LIVEKIT_URL` is public (browsers connect to it).
 
 ## TURN relay metadata
 
@@ -71,15 +82,18 @@ Every socket event checks the caller's membership, and these roles:
 | Playback commands and mode changes                                          | Anyone, or only the owner when _host-only controls_ is on                                                                                                                              |
 | Start a share                                                               | Any member, when nobody else is presenting                                                                                                                                             |
 | Join a call, mute, camera                                                   | Any member's web client (at most 8 in a call)                                                                                                                                          |
+| LiveKit access                                                              | The web client of a call member, while the call is on LiveKit                                                                                                                          |
+| Send or read the chat                                                       | Any member of the room                                                                                                                                                                 |
 | Signaling                                                                   | Only between the current presenter client and other members of the same room, for the current session and connection id; or between the web clients of two members of the current call |
 
 ### Input validation and limits
 
 - **Validation:** every payload is validated with Zod schemas from `@vibe/shared`; unknown or malformed payloads are rejected with an error code.
 - **Display names:** trimmed, 1–32 characters. Control characters and bidirectional-override characters are rejected.
+- **Chat messages:** trimmed, 1–500 characters on one line, with the same characters rejected. The web app shows them as plain text (no HTML, Markdown or link previews).
 - **Message size:** Socket.IO messages are capped at 96 KB, HTTP bodies at 16 KB, SDP at 48,000 characters, ICE candidates at 2,048.
 - **Rate limits:**
-  - Per socket (token buckets): general events, signaling, clock pings and status reports.
+  - Per socket (token buckets): general events, signaling, clock pings, status reports and chat messages (a burst of 10, then one a second).
   - Per IP: connections, joins (invitation previews count as joins) and room creation (`apps/server/src/middleware/rate-limiter.ts`).
   - `MAX_ROOMS` bounds memory use.
 - **Origin check:** the Socket.IO handshake checks the `Origin` header against `ALLOWED_ORIGINS` and `ALLOWED_EXTENSION_ORIGINS`. Requests with no `Origin` are refused in production unless `ALLOW_MISSING_ORIGIN=true`. CORS allows only those origins, without credentials.
@@ -92,23 +106,24 @@ The server only serves `/health`, `/ready` and the Socket.IO endpoint. Responses
 ### Logging
 
 - Logs are structured JSON (pino).
-- Redacted paths: `authorization`, `cookie`, `set-cookie`, the WebSocket key, and any `sessionToken`, `token`, `credential`, `secret`, `sdp` or `candidate` field.
+- Redacted paths: `authorization`, `cookie`, `set-cookie`, the WebSocket key, and any `sessionToken`, `token`, `credential`, `secret`, `apiSecret`, `e2eeKey`, `text`, `sdp` or `candidate` field.
 - Room and participant ids are shortened.
 - Client IP addresses and ports are redacted (including Fastify's request log and `X-Forwarded-For`).
-- Payload contents are not logged.
+- Payload contents are not logged. Chat messages are never logged.
 
 ## Web app
 
 - **Content Security Policy**, generated per request:
   - scripts: `'self'` plus a nonce and `'strict-dynamic'` (no `unsafe-eval` in production), and `'wasm-unsafe-eval'`, which lets WebAssembly compile (RNNoise for call noise reduction) but does not allow `eval()` of JavaScript;
-  - `connect-src`: only the app and the configured socket server;
+  - `connect-src`: only the app, the configured socket server and, when configured, the LiveKit server (for LiveKit Cloud: `*.livekit.cloud`, since it hands clients regional hosts);
+  - `worker-src 'self'`: the E2EE worker of LiveKit calls;
   - `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`;
   - `upgrade-insecure-requests` when served over HTTPS.
 
   `style-src` allows `'unsafe-inline'` for style attributes used by UI primitives (see [DECISIONS.md](DECISIONS.md)).
 
 - **Other headers:** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy` (display capture, fullscreen, picture-in-picture, autoplay, camera and microphone for the app itself; geolocation and payment disabled).
-- **No secrets in the bundle:** the browser receives only `PUBLIC_WEB_URL` and `PUBLIC_SOCKET_URL`.
+- **No secrets in the bundle:** the browser receives only `PUBLIC_WEB_URL` and `PUBLIC_SOCKET_URL` (and the LiveKit URL, in the CSP and with each access token).
 - **Extension messages** from `window.postMessage` are accepted only from the same window and origin, and are validated with Zod.
 - The `/harness` test page returns 404 in production unless `ENABLE_TEST_HARNESS=true`.
 
@@ -138,12 +153,14 @@ No `tabs`, `scripting`, `webRequest`, `cookies`, `history` or `<all_urls>` permi
 ## Known risks and limitations
 
 - **Invitation links are bearer secrets.** Anyone with the link can join until the room is locked or full. Lock the room once everyone is in. Before joining, the link also shows its holder the host's display name, how many people are in the room and what it is doing (`room:preview`), even when the room is locked or full.
-- **IP addresses are visible to peers** during screen sharing and calls (see above).
+- **IP addresses are visible to peers** during screen sharing and peer-to-peer calls (see above).
+- **LiveKit sees calls of three or more** when configured, unless `LIVEKIT_E2EE` is on (see above).
+- **Chat is readable by the server operator** while the room exists (in memory). It is not encrypted end to end.
 - **Single instance, in memory.** A server restart ends all rooms, which is not a data-loss risk but can disrupt sessions.
 - **Display names are not authenticated.** Anyone can choose any name; the owner can remove impostors.
-- **Self-hosting responsibilities:** you are responsible for TLS, keeping images updated, protecting `SESSION_SECRET` and `TURN_SHARED_SECRET`, and firewalling coturn as described in [DEPLOYMENT.md](DEPLOYMENT.md).
+- **Self-hosting responsibilities:** you are responsible for TLS, keeping images updated, protecting `SESSION_SECRET`, `TURN_SHARED_SECRET` and `LIVEKIT_API_SECRET`, and firewalling coturn as described in [DEPLOYMENT.md](DEPLOYMENT.md).
 - **Unverified pieces:** coturn configuration and real Netflix pages have not been exercised in this repository's automated tests; the Docker image was tested by hand only (see [TESTING.md](TESTING.md)).
-- **Single container:** the signaling server listens only on `127.0.0.1` inside the container and is reached through the web app's `/socket.io` rewrite; its `/health` and `/ready` endpoints are not public. The web app process does not receive `SESSION_SECRET` or `TURN_SHARED_SECRET`.
+- **Single container:** the signaling server listens only on `127.0.0.1` inside the container and is reached through the web app's `/socket.io` rewrite; its `/health` and `/ready` endpoints are not public. The web app process does not receive `SESSION_SECRET`, `TURN_SHARED_SECRET`, `LIVEKIT_API_KEY` or `LIVEKIT_API_SECRET`.
 
 ## Reporting a vulnerability
 

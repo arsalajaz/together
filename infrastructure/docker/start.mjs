@@ -11,7 +11,13 @@ import { fileURLToPath } from "node:url";
 /** Must match the rewrite target compiled into the web build (127.0.0.1:4000 by default). */
 const SIGNALING_PORT = "4000";
 /** Server-only secrets the web process has no use for. */
-const SERVER_SECRETS = ["SESSION_SECRET", "TURN_SHARED_SECRET"];
+// LIVEKIT_URL stays: the web app's Content Security Policy lets browsers connect to it.
+const SERVER_SECRETS = [
+  "SESSION_SECRET",
+  "TURN_SHARED_SECRET",
+  "LIVEKIT_API_KEY",
+  "LIVEKIT_API_SECRET",
+];
 
 const root = dirname(fileURLToPath(import.meta.url));
 const webPort = process.env.PORT || "3000";

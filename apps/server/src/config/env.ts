@@ -56,6 +56,11 @@ const envSchema = z.object({
   TURN_REALM: z.string().optional(),
   TURN_CREDENTIAL_TTL_SECONDS: int(3_600, 60, 86_400),
 
+  LIVEKIT_URL: z.string().optional(),
+  LIVEKIT_API_KEY: z.string().optional(),
+  LIVEKIT_API_SECRET: z.string().optional(),
+  LIVEKIT_E2EE: bool(false),
+
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 
@@ -94,8 +99,23 @@ export interface ServerConfig {
     turnRealm: string | null;
     turnCredentialTtlSeconds: number;
   };
+  /**
+   * The LiveKit SFU that calls move to from `CALL_SFU_MIN_MEMBERS` members. Null when not
+   * configured: calls then stay peer to peer at every size.
+   */
+  livekit: LiveKitConfig | null;
   ipRateLimitScale: number;
   logLevel: z.infer<typeof envSchema>["LOG_LEVEL"];
+}
+
+export interface LiveKitConfig {
+  /** WebSocket URL browsers connect to, e.g. wss://example.livekit.cloud. */
+  url: string;
+  apiKey: string;
+  /** Signs access tokens. Never leaves the server. */
+  apiSecret: string;
+  /** Encrypt call media end to end with a key the SFU never sees. */
+  e2ee: boolean;
 }
 
 const ICE_URL = /^(stun|stuns|turn|turns):[^\s]+$/;
@@ -137,6 +157,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): ServerConfi
     throw new Error("TURN_URLS is set but TURN_SHARED_SECRET is missing.");
   }
 
+  const livekit = liveKitConfig(env, production);
+
   const allowedOrigins =
     env.ALLOWED_ORIGINS.length > 0 ? env.ALLOWED_ORIGINS : [new URL(env.PUBLIC_WEB_URL).origin];
   const allowMissingOrigin =
@@ -172,9 +194,33 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): ServerConfi
       turnRealm: env.TURN_REALM ?? null,
       turnCredentialTtlSeconds: env.TURN_CREDENTIAL_TTL_SECONDS,
     },
+    livekit,
     ipRateLimitScale: env.IP_RATE_LIMIT_SCALE,
     logLevel: env.LOG_LEVEL,
   };
+}
+
+/** All three LiveKit settings, or none. */
+function liveKitConfig(env: z.infer<typeof envSchema>, production: boolean): LiveKitConfig | null {
+  const url = env.LIVEKIT_URL?.trim() ?? "";
+  const apiKey = env.LIVEKIT_API_KEY?.trim() ?? "";
+  const apiSecret = env.LIVEKIT_API_SECRET?.trim() ?? "";
+  const set = [url, apiKey, apiSecret].filter(Boolean).length;
+  if (set === 0) return null;
+  if (set < 3) {
+    throw new Error("LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET must be set together.");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Invalid LIVEKIT_URL: ${url}`);
+  }
+  // Browsers on an https page can only open wss:// sockets; ws:// is for a local LiveKit server.
+  if (parsed.protocol !== "wss:" && !(parsed.protocol === "ws:" && !production)) {
+    throw new Error("LIVEKIT_URL must start with wss:// (ws:// is accepted in development only).");
+  }
+  return { url: url.replace(/\/+$/, ""), apiKey, apiSecret, e2ee: env.LIVEKIT_E2EE };
 }
 
 function normalizeOrigin(origin: string): string {

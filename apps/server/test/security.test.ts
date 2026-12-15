@@ -2,6 +2,13 @@ import { createHmac } from "node:crypto";
 import { AppError } from "@vibe/shared";
 import pino from "pino";
 import { describe, expect, it } from "vitest";
+import {
+  LIVEKIT_TOKEN_TTL_SECONDS,
+  LiveKitClient,
+  createLiveKitToken,
+  httpOrigin,
+  liveKitRoomName,
+} from "../src/calls/livekit";
 import { loadConfig } from "../src/config/env";
 import { ManualClock } from "../src/lib/clock";
 import { loggerOptions, redactId } from "../src/lib/logger";
@@ -94,6 +101,121 @@ describe("configuration", () => {
   it("defaults allowed origins to the public web URL", () => {
     const config = testConfig({ PUBLIC_WEB_URL: "https://vibe.example.com/" });
     expect(config.allowedOrigins).toEqual(["https://vibe.example.com"]);
+  });
+
+  it("configures LiveKit only when its URL, key and secret are all set", () => {
+    const livekit = {
+      LIVEKIT_URL: "wss://example.livekit.cloud/",
+      LIVEKIT_API_KEY: "key",
+      LIVEKIT_API_SECRET: "secret",
+    };
+    expect(testConfig().livekit).toBeNull();
+    expect(testConfig(livekit).livekit).toEqual({
+      url: "wss://example.livekit.cloud",
+      apiKey: "key",
+      apiSecret: "secret",
+      e2ee: false,
+    });
+    expect(testConfig({ ...livekit, LIVEKIT_E2EE: "true" }).livekit?.e2ee).toBe(true);
+    expect(() => testConfig({ ...livekit, LIVEKIT_API_SECRET: "" })).toThrow(/set together/);
+    expect(() => testConfig({ ...livekit, LIVEKIT_URL: "https://example.com" })).toThrow(/wss/);
+    // A local LiveKit server (ws://) in development, never in production.
+    expect(testConfig({ ...livekit, LIVEKIT_URL: "ws://localhost:7880" }).livekit?.url).toBe(
+      "ws://localhost:7880",
+    );
+    expect(() =>
+      testConfig({ ...livekit, LIVEKIT_URL: "ws://localhost:7880", NODE_ENV: "production" }),
+    ).toThrow(/wss/);
+  });
+});
+
+describe("LiveKit tokens", () => {
+  const decode = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+
+  it("are HS256 JWTs signed with the API secret, as LiveKit expects", () => {
+    const token = createLiveKitToken({
+      apiKey: "APIkey",
+      apiSecret: "s3cret",
+      identity: "participant-1",
+      grant: { room: "vibe-call-x", roomJoin: true },
+      ttlSeconds: 120,
+      nowMs: 1_700_000_000_000,
+    });
+    const [header, claims, signature] = token.split(".");
+    expect(decode(header!)).toEqual({ alg: "HS256", typ: "JWT" });
+    expect(decode(claims!)).toEqual({
+      iss: "APIkey",
+      sub: "participant-1",
+      jti: "participant-1",
+      nbf: 0,
+      exp: 1_700_000_120,
+      video: { room: "vibe-call-x", roomJoin: true },
+    });
+    const expected = createHmac("sha256", "s3cret")
+      .update(`${header}.${claims}`)
+      .digest("base64url");
+    expect(signature).toBe(expected);
+  });
+
+  it("grant a call member their call's room, their camera and microphone, and nothing else", () => {
+    const client = new LiveKitClient({
+      url: "wss://example.livekit.cloud",
+      apiKey: "key",
+      apiSecret: "secret",
+      e2ee: false,
+    });
+    const access = client.access({
+      callSessionId: "AAAAAAAAAAAAAAAA",
+      participantId: "BBBBBBBBBBBBBBBB",
+      e2eeKey: null,
+      nowMs: 1_000_000,
+    });
+    expect(access.url).toBe("wss://example.livekit.cloud");
+    const claims = decode(access.token.split(".")[1]!);
+    expect(claims.sub).toBe("BBBBBBBBBBBBBBBB");
+    expect(claims.exp).toBe(1_000 + LIVEKIT_TOKEN_TTL_SECONDS);
+    expect(claims.video).toEqual({
+      room: liveKitRoomName("AAAAAAAAAAAAAAAA"),
+      roomJoin: true,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: false,
+      canPublishSources: ["camera", "microphone"],
+      canUpdateOwnMetadata: false,
+    });
+    // The LiveKit room is named after the call, never the Vibe room (whose id is the invitation).
+    expect(claims.video.room).toBe("vibe-call-AAAAAAAAAAAAAAAA");
+  });
+
+  it("remove a participant through LiveKit's RoomService API with an admin token", async () => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const fakeFetch = (async (url: URL, init: RequestInit) => {
+      requests.push({ url: url.toString(), init });
+      return new Response(null, { status: 200 });
+    }) as unknown as typeof fetch;
+    const client = new LiveKitClient(
+      { url: "wss://example.livekit.cloud", apiKey: "key", apiSecret: "secret", e2ee: false },
+      undefined,
+      fakeFetch,
+    );
+    client.removeParticipant("AAAAAAAAAAAAAAAA", "BBBBBBBBBBBBBBBB");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(requests).toHaveLength(1);
+    const [{ url, init }] = requests as [{ url: string; init: RequestInit }];
+    expect(url).toBe("https://example.livekit.cloud/twirp/livekit.RoomService/RemoveParticipant");
+    expect(JSON.parse(String(init.body))).toEqual({
+      room: "vibe-call-AAAAAAAAAAAAAAAA",
+      identity: "BBBBBBBBBBBBBBBB",
+    });
+    const auth = (init.headers as Record<string, string>).Authorization!;
+    const claims = decode(auth.replace("Bearer ", "").split(".")[1]!);
+    expect(claims.video).toEqual({ room: "vibe-call-AAAAAAAAAAAAAAAA", roomAdmin: true });
+    expect(claims.sub).toBeUndefined();
+  });
+
+  it("derive the API origin from the WebSocket URL", () => {
+    expect(httpOrigin("wss://example.livekit.cloud")).toBe("https://example.livekit.cloud");
+    expect(httpOrigin("ws://localhost:7880")).toBe("http://localhost:7880");
   });
 });
 

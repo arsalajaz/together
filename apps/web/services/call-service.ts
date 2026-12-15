@@ -22,13 +22,28 @@ const NOISE_REDUCER_ASSETS: NoiseReducerAssets = {
   simdWasmUrl: "/rnnoise/rnnoise_simd.wasm",
 };
 
+/**
+ * LiveKit's end-to-end encryption worker, for servers that encrypt calls on LiveKit
+ * (`LIVEKIT_E2EE`). Created per LiveKit connection; the bundler emits it as its own file.
+ */
+function createE2eeWorker(): Worker {
+  return new Worker(new URL("livekit-client/e2ee-worker", import.meta.url), { type: "module" });
+}
+
 let session: CallSession | null = null;
 const endListeners = new Set<(reason: CallEndReason) => void>();
+const serverErrorListeners = new Set<(error: unknown) => void>();
 
 /** Notified when this tab leaves the call for any reason (left, removed, error). */
 export function onCallEnded(listener: (reason: CallEndReason) => void): () => void {
   endListeners.add(listener);
   return () => endListeners.delete(listener);
+}
+
+/** Notified when a call on LiveKit cannot connect to it (or loses it). It keeps retrying. */
+export function onCallServerError(listener: (error: unknown) => void): () => void {
+  serverErrorListeners.add(listener);
+  return () => serverErrorListeners.delete(listener);
 }
 
 export interface JoinCallResult {
@@ -67,10 +82,15 @@ export async function joinCall(client: VibeClient, preview?: MediaStream): Promi
     stream: capture.stream,
     noiseReduction: prefs.callNoiseReduction,
     noiseReducerAssets: NOISE_REDUCER_ASSETS,
+    createE2eeWorker,
     logger: console,
   });
   session = call;
   call.events.on("peers", (peers) => useCallStore.getState().set({ peers }));
+  call.events.on("transport", (transport) => useCallStore.getState().set({ transport }));
+  call.events.on("sfuError", (error) =>
+    serverErrorListeners.forEach((listener) => listener(error)),
+  );
   let speaker: ActiveSpeaker = { id: null, since: 0 };
   call.events.on("speaking", (speaking) => {
     const me = useConnectionStore.getState().participantId;

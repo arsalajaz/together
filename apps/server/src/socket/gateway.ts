@@ -4,6 +4,7 @@ import {
   answerRequestSchema,
   bufferingRequestSchema,
   callMediaRequestSchema,
+  chatSendRequestSchema,
   clockPingRequestSchema,
   createRoomRequestSchema,
   disconnectRequestSchema,
@@ -317,6 +318,17 @@ export function attachGateway({
     on("call:leave", emptyRequestSchema, "general", room, (ctx) => service.leaveCall(must(ctx)));
     on("call:media:update", callMediaRequestSchema, "general", room, (ctx, p) =>
       service.updateCallMedia(must(ctx), p),
+    );
+    on("call:livekit:token", emptyRequestSchema, "general", room, (ctx) =>
+      service.liveKitAccess(must(ctx)),
+    );
+
+    // --- Chat ---------------------------------------------------------------
+    on("chat:send", chatSendRequestSchema, "chat", room, (ctx, p) =>
+      service.sendChat(must(ctx), p.text),
+    );
+    on("chat:history", emptyRequestSchema, "general", room, (ctx) =>
+      service.chatHistory(must(ctx)),
     );
 
     // --- WebRTC signaling (presenter ↔ viewer, or call member ↔ call member) --

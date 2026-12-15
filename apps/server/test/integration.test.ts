@@ -10,15 +10,19 @@ import { VibeClient } from "@vibe/socket-client";
 import { io as ioClient } from "socket.io-client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildApp, type VibeApp } from "../src/app";
-import { testConfig } from "./helpers";
+import type { LiveKitGateway } from "../src/calls/livekit";
+import { FakeLiveKit, testConfig } from "./helpers";
 
 let app: VibeApp;
 let url: string;
 const clients: VibeClient[] = [];
 
-async function startServer(overrides: Record<string, string> = {}) {
+async function startServer(
+  overrides: Record<string, string> = {},
+  livekit: LiveKitGateway | null = null,
+) {
   const config = { ...testConfig(overrides), host: "127.0.0.1", port: 0 };
-  app = await buildApp({ config, sweepIntervalMs: 100 });
+  app = await buildApp({ config, sweepIntervalMs: 100, livekit });
   url = await app.listen();
 }
 
@@ -383,11 +387,79 @@ describe("socket integration", () => {
     expect(carolGotSignal).toBe(false);
   });
 
+  it("moves a call of three to LiveKit and gives its members access", async () => {
+    await app.close();
+    const livekit = new FakeLiveKit();
+    await startServer({ ROOM_MAX_PARTICIPANTS: "4" }, livekit);
+    const { alice, bob, roomId, aliceId } = await twoParticipants();
+    const carol = client();
+    await carol.joinRoom(roomId, "Carol");
+    const dave = client();
+    await dave.joinRoom(roomId, "Dave");
+
+    await alice.request("call:join", { audio: true, video: true });
+    const call = await bob.request("call:join", { audio: true, video: true });
+    expect(call.transport).toBe("mesh");
+    await expectError(alice.request("call:livekit:token", {}), "LIVEKIT_UNAVAILABLE");
+
+    const moved = waitForRoom(alice, (r) => r.call.transport === "livekit");
+    expect((await carol.request("call:join", { audio: true, video: false })).transport).toBe(
+      "livekit",
+    );
+    await moved;
+    expect(await alice.request("call:livekit:token", {})).toEqual({
+      url: "wss://livekit.test",
+      token: `token:${call.sessionId}:${aliceId}`,
+      e2eeKey: null,
+    });
+    await expectError(dave.request("call:livekit:token", {}), "NOT_IN_CALL");
+
+    await alice.request("call:leave", {});
+    expect(livekit.removed).toEqual([{ callSessionId: call.sessionId, participantId: aliceId }]);
+  });
+
   it("does not let the extension join a call", async () => {
     const { alice, roomId } = await twoParticipants();
     const ext = client("extension");
     await ext.resumeRoom(roomId, alice.session!.sessionToken);
     await expectError(ext.request("call:join", { audio: true, video: false }), "FORBIDDEN");
+  });
+
+  it("relays chat messages to the room and keeps a history for newcomers", async () => {
+    await app.close();
+    await startServer({ ROOM_MAX_PARTICIPANTS: "3" });
+    const { alice, bob, roomId, aliceId } = await twoParticipants();
+
+    const received = nextEvent(bob, "chat:message");
+    const sent = await alice.request("chat:send", { text: "  Popcorn's ready  " });
+    expect(sent).toMatchObject({
+      participantId: aliceId,
+      displayName: "Alice",
+      text: "Popcorn's ready",
+    });
+    expect((await received).message).toEqual(sent);
+
+    const carol = client();
+    await carol.joinRoom(roomId, "Carol");
+    expect(await carol.request("chat:history", {})).toEqual({ messages: [sent] });
+
+    await expectError(alice.request("chat:send", { text: "   " }), "VALIDATION_FAILED");
+    await expectError(alice.request("chat:send", { text: "two\nlines" }), "VALIDATION_FAILED");
+    await expectError(alice.request("chat:send", { text: "x".repeat(501) }), "VALIDATION_FAILED");
+    const outsider = client();
+    await outsider.waitForConnection();
+    await expectError(outsider.request("chat:send", { text: "hi" }), "NOT_IN_ROOM");
+  });
+
+  it("rate-limits chat floods", async () => {
+    const { alice } = await twoParticipants();
+    const results = await Promise.allSettled(
+      Array.from({ length: 15 }, (_, i) => alice.request("chat:send", { text: `spam ${i}` })),
+    );
+    const limited = results.filter(
+      (r) => r.status === "rejected" && (r.reason as { code?: string }).code === "RATE_LIMITED",
+    );
+    expect(limited.length).toBeGreaterThan(0);
   });
 
   it("enforces a single presenter and notifies everyone when sharing ends", async () => {

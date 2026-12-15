@@ -9,6 +9,7 @@ import {
   initialVideoEncoding,
   isCallOfferer,
   orderCodecs,
+  pickCallRoute,
   planVideoEncoding,
   presenterUploadKbps,
   StatsParser,
@@ -257,6 +258,22 @@ describe("calls", () => {
     expect(callUploadKbps(0)).toBe(0);
     expect(callUploadKbps(1)).toBe(1_500);
     expect(callUploadKbps(3)).toBe(1_800);
+  });
+
+  it("hears each member through the call's transport, or the old one while moving", () => {
+    const none = { mesh: false, livekit: false };
+    // Settled.
+    expect(pickCallRoute("mesh", { ...none, mesh: true })).toBe("mesh");
+    expect(pickCallRoute("livekit", { ...none, livekit: true })).toBe("livekit");
+    // Moving to LiveKit: the mesh keeps playing until LiveKit carries them.
+    expect(pickCallRoute("livekit", { ...none, mesh: true })).toBe("mesh");
+    expect(pickCallRoute("livekit", { mesh: true, livekit: true })).toBe("livekit");
+    // Moving back: LiveKit keeps playing until the mesh is up.
+    expect(pickCallRoute("mesh", { ...none, livekit: true })).toBe("livekit");
+    expect(pickCallRoute("mesh", { mesh: true, livekit: true })).toBe("mesh");
+    // Nothing up yet: shown as connecting on the call's transport.
+    expect(pickCallRoute("livekit", none)).toBe("livekit");
+    expect(pickCallRoute("mesh", none)).toBe("mesh");
   });
 
   it("picks exactly one offerer in every pair", () => {

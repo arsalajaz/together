@@ -80,3 +80,46 @@ export async function joinCallFromLobby(page: Page): Promise<void> {
   await expect(camera).toHaveAttribute("data-on", "true");
   await page.getByTestId("call-lobby-join").click();
 }
+
+/** A call member's tile on this page's stage. */
+export function tile(page: Page, name: string) {
+  return page.locator(`[data-testid="call-tile"][data-participant-name="${name}"]`);
+}
+
+/** Joins the call from the lobby with the microphone and camera on. */
+export async function joinCall(page: Page): Promise<void> {
+  await joinCallFromLobby(page);
+  await expect(page.getByTestId("call-stage")).toBeVisible();
+  await expect(page.getByTestId("call-mic")).toHaveAttribute("data-on", "true");
+  await expect(page.getByTestId("call-camera")).toHaveAttribute("data-on", "true");
+}
+
+/** Proves the remote camera is decoded, not just negotiated. */
+export async function expectSeeing(page: Page, name: string): Promise<void> {
+  const remote = tile(page, name);
+  await expect(remote).toHaveAttribute("data-state", "connected", { timeout: 20_000 });
+  await expect(remote).toHaveAttribute("data-video", "true");
+  const video = remote.getByTestId("call-video");
+  const frames = () =>
+    video.evaluate((v: HTMLVideoElement) => v.getVideoPlaybackQuality().totalVideoFrames);
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
+  const before = await frames();
+  await expect.poll(frames, { timeout: 10_000 }).toBeGreaterThan(before + 5);
+}
+
+/** A remote audio track stops being `muted` once RTP packets arrive for it. */
+export async function expectHearingSomeone(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.getByTestId("call-audio").evaluateAll((elements) =>
+          elements.some((element) => {
+            const stream = (element as HTMLAudioElement).srcObject as MediaStream | null;
+            const track = stream?.getAudioTracks()[0];
+            return !!track && track.readyState === "live" && !track.muted;
+          }),
+        ),
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+}

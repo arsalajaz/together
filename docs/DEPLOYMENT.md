@@ -1,12 +1,13 @@
 # Deployment
 
-A production deployment has three pieces:
+A production deployment has three pieces, and an optional fourth:
 
-| Piece                                 | How it runs                                                                    | Public endpoint                                                    |
-| ------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| App: web app **and** signaling server | One Docker image (`infrastructure/docker/Dockerfile`), one container, one port | `https://vibe.example.com` (pages, plus WebSocket on `/socket.io`) |
-| TURN relay                            | coturn on a host with a public IP                                              | `turn:turn.example.com:3478`, `turns:turn.example.com:5349`        |
-| Browser extension                     | Built per deployment, then installed unpacked or published                     | —                                                                  |
+| Piece                                 | How it runs                                                                                        | Public endpoint                                                    |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| App: web app **and** signaling server | One Docker image (`infrastructure/docker/Dockerfile`), one container, one port                     | `https://vibe.example.com` (pages, plus WebSocket on `/socket.io`) |
+| TURN relay                            | coturn on a host with a public IP                                                                  | `turn:turn.example.com:3478`, `turns:turn.example.com:5349`        |
+| Browser extension                     | Built per deployment, then installed unpacked or published                                         | —                                                                  |
+| LiveKit server (optional)             | LiveKit Cloud or self-hosted, for calls of three or more ([§6](#6-calls-of-three-or-more-livekit)) | `wss://<project>.livekit.cloud`                                    |
 
 Inside the container, `infrastructure/docker/start.mjs` starts two processes:
 
@@ -46,7 +47,7 @@ TURN_REALM=turn.example.com
 - `ALLOWED_ORIGINS` defaults to the origin of `PUBLIC_WEB_URL`.
 - In production, extension origins must be listed explicitly; in development any extension origin is accepted.
 - Everything is read **at runtime**. The same image works anywhere, and the web app's CSP is generated from these values.
-- `SESSION_SECRET` and `TURN_SHARED_SECRET` are passed only to the signaling server process, not to the web app. Browsers receive time-limited TURN credentials (default validity: 1 hour).
+- `SESSION_SECRET`, `TURN_SHARED_SECRET`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` are passed only to the signaling server process, not to the web app. Browsers receive time-limited TURN credentials (default validity: 1 hour).
 - `TRUST_PROXY=true` assumes **exactly one** reverse proxy in front of the container. The client IP for rate limits is then the right-most `X-Forwarded-For` entry, the one that proxy added; entries to its left can be forged by clients. The web app's internal hop to the signaling server passes `X-Forwarded-For` through unchanged, so it does not count as a second proxy. If a CDN sits in front of your proxy (for example Cloudflare in front of CapRover), per-IP limits apply per CDN edge address instead.
 - Without a reverse proxy (`TRUST_PROXY=false`, container port reached directly), the signaling server sees every connection coming from the web app on `127.0.0.1`, so all users share one set of per-IP limits. That is fine for a quick local try, not for production.
 
@@ -182,7 +183,26 @@ node -e 'const c=require("crypto");const u=`${Math.floor(Date.now()/1000)+3600}:
 
 Enter the URL, username and password in the WebRTC "Trickle ICE" sample page and gather candidates. A `relay` candidate means TURN works. In Vibe, the viewer's statistics overlay shows **Connection: Relayed (TURN)** when a session uses it.
 
-## 6. Browser extension
+## 6. Calls of three or more (LiveKit)
+
+Optional. Without it every call is peer to peer, which works but costs each member one upload per other member. With it, calls move to the LiveKit server once a third person joins ([CALLS.md](CALLS.md#calls-of-three-or-more-livekit)).
+
+1. Get a LiveKit server: a [LiveKit Cloud](https://cloud.livekit.io) project, or a self-hosted `livekit-server` (it needs its own public UDP/TCP ports and TLS for `wss://`; follow LiveKit's deployment guide, it does not run inside the Vibe container).
+2. Create an API key and secret for it.
+3. Set on the Vibe app, then restart it:
+
+   ```env
+   LIVEKIT_URL=wss://<project>.livekit.cloud
+   LIVEKIT_API_KEY=<key>
+   LIVEKIT_API_SECRET=<secret>
+   LIVEKIT_E2EE=false   # true: encrypt call media end to end, so LiveKit cannot see it
+   ```
+
+- All three must be set together; the server refuses to start with only some of them, or with a `LIVEKIT_URL` that is not `wss://` in production. Its start-up log says whether LiveKit is on (never the key or secret).
+- The web app reads `LIVEKIT_URL` too, to allow it in its Content Security Policy (`connect-src`; for LiveKit Cloud, any `*.livekit.cloud` host, since it hands browsers regional servers).
+- Calls on LiveKit send media through that server: see [SECURITY.md](SECURITY.md#calls-on-livekit) for what it can see. LiveKit Cloud bills by participant minutes; a call is on LiveKit only while it has three or more members (plus 15 s).
+
+## 7. Browser extension
 
 The extension compiles in the web-app and socket URLs, and its bridge content script only runs on that web origin. With the single-origin deployment, **both URLs are the same**. Build it once per deployment:
 
@@ -215,7 +235,7 @@ Extension builds made before the single-origin change request `/socket.io/` with
 - Provide a privacy policy. [SECURITY.md](SECURITY.md) describes the data handled.
 - Single purpose: watch parties (Netflix sync and tab sharing to a Vibe room).
 
-## 7. Operations
+## 8. Operations
 
 - **Logs** from both processes go to the container's stdout: the signaling server writes structured JSON (pino), the web app writes Next.js's plain-text lines, and the launcher prefixes its own messages with `vibe:`. Tokens, credentials, SDP and ICE candidates are redacted, and room and participant ids are shortened. `LOG_LEVEL=info` is a good default.
 - **Restarts** end all active rooms; clients show the room as unavailable. Every deployment is a restart, so deploy during quiet times.

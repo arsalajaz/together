@@ -326,6 +326,18 @@ Together is now **Vibe**, with an interface modelled on FaceTime, SharePlay and 
 - **Tests:** web unit tests for names in sentences and room names; end-to-end tests updated for the people panel, the dock and the More menu; a new check that the theme follows the device; the Netflix sync test now also skips forward and plays from the dock. All 42 Chromium and 4 extension end-to-end tests pass.
 - **Unverified:** the look in Safari and Firefox and on real phones, screen readers, and how the faded controls feel during a long film.
 
+## Calls of three or more on LiveKit, and chat (added 2026-12-14)
+
+With a LiveKit server configured, a call moves to it once a third person joins, and back to peer to peer 15 s after it drops to two ([CALLS.md](CALLS.md#calls-of-three-or-more-livekit), [DECISIONS.md D33](DECISIONS.md#d33-calls-of-three-or-more-move-to-livekit-when-it-is-configured)). Each room also has a plain text chat kept only in server memory ([ARCHITECTURE.md](ARCHITECTURE.md#chat), [D34](DECISIONS.md#d34-a-plain-text-chat-kept-only-in-the-servers-memory)).
+
+- **Done:**
+  - server: `transport` in the call state, decided by the server; LiveKit configuration (all three variables or none); HS256 access tokens signed in-house (2 minutes, camera and microphone only, one LiveKit room per call session); `RemoveParticipant` when someone leaves the call; optional E2EE with a key per call; secrets kept out of the web process and the logs;
+  - `SfuLink` (`packages/webrtc/src/sfu.ts`) and `CallSession` switching each person make before break, with `livekit-client` loaded only when needed and an E2EE worker; the route of each person in the diagnostics; a notice when LiveKit cannot be reached;
+  - the web app's CSP allows the LiveKit server (`*.livekit.cloud` for LiveKit Cloud) and the E2EE worker;
+  - chat: `chat:send`, `chat:history` and `chat:message`, the last 100 messages per room, its own rate limit, never logged; a chat button with an unread count in the header, a floating chat panel in the people panel's place, and a notice with _Reply_ for messages that arrive while it is closed.
+- **Tests:** server unit (11 LiveKit and chat), security (5) and integration (3) tests; shared schema (3), webrtc (1) and web (2) tests. End to end: `chat.spec.ts` (3) and `livekit.spec.ts` (1, against LiveKit Cloud with E2EE off and on; skipped without `LIVEKIT_*`). `call.spec.ts` still passes.
+- **Unverified:** more than three people on LiveKit, a self-hosted LiveKit server, real devices during the switch, LiveKit's own reconnection after a network change, Firefox and Safari ([manual checklist](TESTING.md#calls)).
+
 ## Remaining work
 
 1. Run the [Netflix manual test plan](NETFLIX_INTEGRATION.md#manual-test-plan) and fix selector or player-API differences.

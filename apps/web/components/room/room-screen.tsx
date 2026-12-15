@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import { useRuntimeConfig } from "@/components/providers";
 import { RoomClientContext } from "@/hooks/use-room";
 import { detectExtension } from "@/services/extension-service";
-import { onCallEnded, watchCall } from "@/services/call-service";
+import { onCallEnded, onCallServerError, watchCall } from "@/services/call-service";
+import { watchChat } from "@/services/chat-service";
 import { enterRoom } from "@/services/room-service";
 import { onSharingEnded, watchScreenSharing } from "@/services/screen-share-service";
 import { getVibeClient } from "@/services/vibe-client";
@@ -41,6 +42,7 @@ export function RoomScreen({ roomId }: { roomId: string }) {
     if (!client) return;
     const stopWatching = watchScreenSharing(client);
     const stopWatchingCall = watchCall(client);
+    const stopWatchingChat = watchChat(client);
     const offEnded = onSharingEnded((reason) => {
       if (reason === "track-ended") toast.info("Screen sharing stopped.");
       if (reason === "server") toast.info("Screen sharing ended.");
@@ -50,11 +52,19 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       if (reason === "server" && useConnectionStore.getState().phase === "joined")
         toast.info("You’re no longer in the call.");
     });
+    const offCallServerError = onCallServerError((error) => {
+      toast.error("Can’t reach the call server. Trying again…", {
+        id: "call-server-error",
+        description: error instanceof Error ? error.message : undefined,
+      });
+    });
     return () => {
       stopWatching();
       stopWatchingCall();
+      stopWatchingChat();
       offEnded();
       offCallEnded();
+      offCallServerError();
     };
   }, [client]);
 

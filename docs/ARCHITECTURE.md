@@ -1,6 +1,6 @@
 # Architecture
 
-Vibe has four parts: the **web app**, the **browser extension**, the **signaling server**, and an optional **TURN relay**. Media never touches the server. Screen shares and calls flow peer to peer (or through TURN); Netflix video flows straight from Netflix to each participant.
+Vibe has four parts: the **web app**, the **browser extension**, the **signaling server**, and an optional **TURN relay**. An optional **LiveKit server** carries calls of three or more. Media never touches the signaling server. Screen shares and calls of two flow peer to peer (or through TURN); larger calls go through LiveKit when it is configured; Netflix video flows straight from Netflix to each participant.
 
 ```text
             ┌────────────────────── Browser A ───────────────────────┐
@@ -15,7 +15,8 @@ Vibe has four parts: the **web app**, the **browser extension**, the **signaling
             ┌──────────────────────────────────────────────┐
             │ Signaling server (Fastify + Socket.IO)       │
             │ rooms · sessions · playback authority ·      │
-            │ signaling relay · TURN credentials           │
+            │ signaling relay · TURN credentials ·         │
+            │ LiveKit access · chat (memory only)          │
             └──────────────────────────────────────────────┘
                     ▲                              ▲
             ┌───────┴──── Browser B ───────────────┴──────┐
@@ -25,6 +26,7 @@ Vibe has four parts: the **web app**, the **browser extension**, the **signaling
 
    WebRTC media:   presenter ══════════════► each viewer   (direct, or relayed by coturn)
    Call media:     each member ◄════════════► each other member (mesh, same transport)
+                   or, from 3 members: each member ◄══► LiveKit server (SFU, optional)
    Netflix video:  netflix.com ────────────► each participant's own browser
 ```
 
@@ -36,9 +38,9 @@ In production, the web app and the signaling server run in one container behind 
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
 | `@vibe/shared`        | Zod schemas for every payload, socket event typings, error codes, quality presets, the extension↔web protocol, and the platform-independent **sync engine** (`SyncController`, clock sync, drift policy, HTML5 adapter) | everything           |
 | `@vibe/socket-client` | Typed Socket.IO client: requests with acknowledgements and timeouts, session resume, token refresh, clock pings, playback transport                                                                                     | web, extension       |
-| `@vibe/webrtc`        | Display capture, `PeerSession` (perfect negotiation), `PresenterSession` / `ViewerSession`, `CallSession` (call mesh), quality and codec control, `getStats` parsing                                                    | web, extension       |
+| `@vibe/webrtc`        | Display capture, `PeerSession` (perfect negotiation), `PresenterSession` / `ViewerSession`, `CallSession` (call mesh, and LiveKit through `SfuLink`), quality and codec control, `getStats` parsing                     | web, extension       |
 | `@vibe/ui`            | shadcn/ui components and design tokens (Tailwind CSS v4, oklch colors, dark-first)                                                                                                                                      | web, extension popup |
-| `apps/server`         | Room service, authorization, playback authority, signaling relay, rate limits                                                                                                                                           | —                    |
+| `apps/server`         | Room service, authorization, playback authority, signaling relay, LiveKit access, chat, rate limits                                                                                                                     | —                    |
 | `apps/web`            | Landing page, room page, screen sharing and viewing, Netflix mode panel, settings, `/harness`                                                                                                                           | —                    |
 | `apps/extension`      | Popup, background worker, offscreen session host, Netflix and bridge content scripts                                                                                                                                    | —                    |
 
@@ -69,10 +71,13 @@ Every client-to-server event carries a payload validated by Zod and returns an a
 - `participant:update/remove`
 - `netflix:media:change/play/pause/seek/rate:change/buffering:start/buffering:end/ready/sync:request`
 - `screen:start/stop/presenter:change/quality:update`
-- `call:join/leave/media:update`
+- `call:join/leave/media:update`, `call:livekit:token`
+- `chat:send/history`
 - `webrtc:ice-servers/offer/answer/ice-candidate/restart/disconnect` (screen shares and calls)
 
-The server applies per-socket token buckets (general, signaling, clock and status categories) and per-IP limits (connections, joins, room creation). It also caps payload size and checks the `Origin` header during the handshake.
+Server-to-client events: `room:state`, `participant:*`, `netflix:state`, `screen:state`, `call:state`, `chat:message`, the `webrtc:*` relays, and a few notices (see the same file).
+
+The server applies per-socket token buckets (general, signaling, clock, status and chat categories) and per-IP limits (connections, joins, room creation). It also caps payload size and checks the `Origin` header during the handshake.
 
 ## Playback synchronization
 
@@ -102,11 +107,20 @@ A one-to-many mesh: the presenter keeps one `RTCPeerConnection` per viewer, and 
 
 ## Calls
 
-A full mesh between call members, on peer connections separate from screen sharing's. Details are in [CALLS.md](CALLS.md).
+A full mesh between call members, on peer connections separate from screen sharing's, or a LiveKit room from three members. Details are in [CALLS.md](CALLS.md).
 
 - The call runs alongside either viewing mode. Only web clients join it; it holds at most 8 people.
 - The call has its own `sessionId`. The server relays its signaling only between the web clients of two members.
 - In each pair, the member with the smaller participant id offers, which mirrors presenter and viewer.
+- With LiveKit configured, the server sets the call's `transport` to `livekit` once it has three members, and back to `mesh` 15 s after it drops below three. It signs short-lived LiveKit tokens for members (`call:livekit:token`) and removes people from the LiveKit room when they leave the call. Clients switch make before break: a person's media moves to the new transport once it is flowing there.
+
+## Chat
+
+A plain text chat per room, kept **in the server's memory only**: no database, no logs, gone when the room is deleted or the server restarts.
+
+- `chat:send` (`{ text }`, 1–500 characters on one line, no control or bidirectional-override characters) stores the message with the sender's id and current display name, and broadcasts `chat:message` to the room. `chat:history` returns the stored messages to someone who joins or reconnects.
+- The room keeps its last 100 messages. Messages are not part of `room:state` and do not bump its revision.
+- Sending has its own rate limit (a burst of 10, then one a second). Only participants of the room can send or read; the extension never shows the chat.
 
 ## Extension
 
@@ -130,5 +144,5 @@ Every message crossing a context boundary is validated with Zod (`apps/extension
 ## Web app
 
 - Next.js App Router. Pages are server-rendered per request (`connection()`) so that runtime configuration and per-request CSP nonces work with one Docker image across environments.
-- Client state is split into Zustand stores: connection, room metadata, participants, playback, screen, peers, call, diagnostics, extension status, and preferences. Only preferences are persisted (`localStorage`). Media streams and peer connections live only in memory.
+- Client state is split into Zustand stores: connection, room metadata, participants, playback, screen, peers, call, chat, diagnostics, extension status, and preferences. Only preferences are persisted (`localStorage`). Media streams and peer connections live only in memory.
 - Transport and synchronization logic lives in `services/` and the shared packages. Components only render and call services.

@@ -5,6 +5,7 @@ import { CheckIcon, ClipboardCopyIcon } from "lucide-react";
 import { useState } from "react";
 import { useMe } from "@/hooks/use-room";
 import { formatBitrate, formatDrift } from "@/lib/format";
+import { useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useDiagnosticsStore } from "@/stores/diagnostics-store";
 import { useExtensionStore } from "@/stores/extension-store";
@@ -25,6 +26,9 @@ export function DiagnosticsPanel() {
   const extension = useExtensionStore((s) => s.status);
   const extensionInstalled = useExtensionStore((s) => s.installed);
   const me = useMe();
+  const inCall = useCallStore((s) => s.joined);
+  const callTransport = useCallStore((s) => s.transport);
+  const callPeers = useCallStore((s) => s.peers);
   const [copied, setCopied] = useState(false);
 
   const rows: Array<[string, string]> = [
@@ -34,6 +38,15 @@ export function DiagnosticsPanel() {
     ["Room revision", room ? String(room.revision) : "—"],
     ["Mode", room?.mode ?? "—"],
   ];
+  if (inCall) {
+    rows.push([
+      "Call",
+      `${callTransport === "livekit" ? "via LiveKit" : "peer to peer"} · ${callPeers.length} other${callPeers.length === 1 ? "" : "s"}`,
+    ]);
+    for (const peer of callPeers) {
+      rows.push([`Call ${peer.participantId.slice(0, 4)}`, `${peer.state} · ${peer.via}`]);
+    }
+  }
   if (room?.mode === "screen") {
     rows.push([
       "Screen",

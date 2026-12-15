@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { AppErrorShape } from "./errors";
+import type { ChatHistoryResponse, ChatMessage, chatSendRequestSchema } from "./schemas/chat";
 import type {
   bufferingRequestSchema,
   callMediaRequestSchema,
@@ -30,6 +31,7 @@ import type {
 import type { ParticipantPlaybackStatus, PlaybackOrigin, PlaybackState } from "./schemas/playback";
 import type {
   CallState,
+  LiveKitAccess,
   Participant,
   RoomPreview,
   RoomState,
@@ -132,6 +134,11 @@ export interface ClientToServerEvents {
   "call:join": (payload: In<typeof callMediaRequestSchema>, ack: Ack<CallState>) => void;
   "call:leave": (payload: In<typeof emptyRequestSchema>, ack: Ack<null>) => void;
   "call:media:update": (payload: In<typeof callMediaRequestSchema>, ack: Ack<null>) => void;
+  /** Credentials for the call's LiveKit room, while the call runs on LiveKit (members only). */
+  "call:livekit:token": (payload: In<typeof emptyRequestSchema>, ack: Ack<LiveKitAccess>) => void;
+
+  "chat:send": (payload: In<typeof chatSendRequestSchema>, ack: Ack<ChatMessage>) => void;
+  "chat:history": (payload: In<typeof emptyRequestSchema>, ack: Ack<ChatHistoryResponse>) => void;
 
   "webrtc:ice-servers": (
     payload: In<typeof emptyRequestSchema>,
@@ -177,6 +184,8 @@ export interface ServerToClientEvents {
   }) => void;
 
   "call:state": (payload: { call: CallState }) => void;
+
+  "chat:message": (payload: { message: ChatMessage }) => void;
 
   "webrtc:offer": (payload: OfferMessage) => void;
   "webrtc:answer": (payload: AnswerMessage) => void;

@@ -15,7 +15,8 @@
   "dependencies": {
     "@sapphi-red/web-noise-suppressor": "^0.4.2",
     "@vibe/shared": "workspace:*",
-    "@vibe/socket-client": "workspace:*"
+    "@vibe/socket-client": "workspace:*",
+    "livekit-client": "^2.26.3"
   },
   "devDependencies": {
     "vitest": "^5.1.2"

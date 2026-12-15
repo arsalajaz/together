@@ -1,26 +1,18 @@
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import {
   createRoom,
-  joinCallFromLobby,
+  expectHearingSomeone,
+  expectSeeing,
+  joinCall,
   joinRoom,
   newParticipantPage,
   openPeople,
   test,
+  tile,
 } from "./helpers";
 
 // Chromium runs with fake capture devices (playwright.config.ts): the camera is a synthetic
 // test pattern, the microphone a beep, and permission prompts are accepted automatically.
-
-function tile(page: Page, name: string) {
-  return page.locator(`[data-testid="call-tile"][data-participant-name="${name}"]`);
-}
-
-async function joinCall(page: Page) {
-  await joinCallFromLobby(page);
-  await expect(page.getByTestId("call-stage")).toBeVisible();
-  await expect(page.getByTestId("call-mic")).toHaveAttribute("data-on", "true");
-  await expect(page.getByTestId("call-camera")).toHaveAttribute("data-on", "true");
-}
 
 /** Alice creates a room, Bob joins it, and both join the call and see each other. */
 async function startTwoPersonCall(page: Page, browser: Browser): Promise<Page> {
@@ -43,36 +35,6 @@ async function box(locator: Locator) {
   const rect = await locator.boundingBox();
   if (!rect) throw new Error("Not visible");
   return rect;
-}
-
-/** Proves the remote camera is decoded, not just negotiated. */
-async function expectSeeing(page: Page, name: string) {
-  const remote = tile(page, name);
-  await expect(remote).toHaveAttribute("data-state", "connected", { timeout: 20_000 });
-  await expect(remote).toHaveAttribute("data-video", "true");
-  const video = remote.getByTestId("call-video");
-  const frames = () =>
-    video.evaluate((v: HTMLVideoElement) => v.getVideoPlaybackQuality().totalVideoFrames);
-  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
-  const before = await frames();
-  await expect.poll(frames, { timeout: 10_000 }).toBeGreaterThan(before + 5);
-}
-
-/** A remote audio track stops being `muted` once RTP packets arrive for it. */
-async function expectHearingSomeone(page: Page) {
-  await expect
-    .poll(
-      () =>
-        page.getByTestId("call-audio").evaluateAll((elements) =>
-          elements.some((element) => {
-            const stream = (element as HTMLAudioElement).srcObject as MediaStream | null;
-            const track = stream?.getAudioTracks()[0];
-            return !!track && track.readyState === "live" && !track.muted;
-          }),
-        ),
-      { timeout: 15_000 },
-    )
-    .toBe(true);
 }
 
 /**

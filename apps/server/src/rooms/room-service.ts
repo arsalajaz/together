@@ -1,5 +1,6 @@
 import {
   AppError,
+  CALL_SFU_MIN_MEMBERS,
   EMPTY_PARTICIPANT_PLAYBACK_STATUS,
   IDLE_CALL_STATE,
   IDLE_SCREEN_STATE,
@@ -9,8 +10,11 @@ import {
   type AppErrorShape,
   type CallMediaRequest,
   type CallState,
+  type ChatHistoryResponse,
+  type ChatMessage,
   type ClientKind,
   type IceServersResponse,
+  type LiveKitAccess,
   type ParticipantLeaveReason,
   type PeerAddress,
   type PlaybackReadyRequest,
@@ -26,9 +30,11 @@ import {
   type SessionRefreshResponse,
   type ViewingMode,
 } from "@vibe/shared";
+import { generateE2eeKey, type LiveKitGateway } from "../calls/livekit";
 import type { ServerConfig } from "../config/env";
 import type { Clock } from "../lib/clock";
 import {
+  generateMessageId,
   generateNonce,
   generateParticipantId,
   generateRoomId,
@@ -87,11 +93,18 @@ export interface RoomServiceDeps {
   tokens: SessionTokenService;
   clock: Clock;
   sink: RoomEventSink;
+  /** LiveKit, when configured: calls of `CALL_SFU_MIN_MEMBERS` or more move to it. */
+  livekit?: LiveKitGateway | null;
   logger?: { info(obj: object, msg?: string): void; warn(obj: object, msg?: string): void };
 }
 
 const READY_BROADCAST_MIN_INTERVAL_MS = 2_000;
 const READY_DRIFT_DELTA_MS = 150;
+/**
+ * How long a call on LiveKit must stay smaller than `CALL_SFU_MIN_MEMBERS` before it goes back to
+ * the mesh. Someone who leaves (or reloads) and joins again soon does not move everyone twice.
+ */
+export const CALL_SFU_RELEASE_DELAY_MS = 15_000;
 
 /**
  * Authoritative room state machine. All mutations go through this service, which validates
@@ -103,6 +116,7 @@ export class RoomService {
   private readonly tokens: SessionTokenService;
   private readonly clock: Clock;
   private readonly sink: RoomEventSink;
+  private readonly livekit: LiveKitGateway | null;
   private readonly logger: RoomServiceDeps["logger"];
   /** socket id → connection identity. */
   private readonly connections = new Map<string, ConnectionContext>();
@@ -113,6 +127,7 @@ export class RoomService {
     this.tokens = deps.tokens;
     this.clock = deps.clock;
     this.sink = deps.sink;
+    this.livekit = deps.livekit ?? null;
     this.logger = deps.logger;
   }
 
@@ -158,6 +173,10 @@ export class RoomService {
       presenterDisconnectedAt: null,
       call: IDLE_CALL_STATE,
       callDisconnectedAt: new Map(),
+      callShrankAt: null,
+      callE2eeKey: null,
+      callLiveKitMembers: new Set(),
+      chat: [],
       playback: initialPlaybackState(now),
       settings: {
         maxParticipants: this.config.rooms.defaultMaxParticipants,
@@ -572,6 +591,7 @@ export class RoomService {
     if (room.call.members.length >= LIMITS.callMembersMax) throw new AppError("CALL_FULL");
     const now = this.clock.now();
     room.call = {
+      ...room.call,
       sessionId: room.call.sessionId ?? generateSessionId(),
       startedAt: room.call.startedAt ?? now,
       members: [
@@ -579,6 +599,7 @@ export class RoomService {
         { participantId: ctx.participantId, audio: media.audio, video: media.video, joinedAt: now },
       ],
     };
+    this.updateCallTransport(room);
     this.sink.broadcast(room.id, "call:state", { call: room.call });
     this.commit(room);
     return room.call;
@@ -631,9 +652,56 @@ export class RoomService {
     return { socketId: connection.socketId, from };
   }
 
+  /**
+   * Credentials for the call's LiveKit room. Only for a member's web client, and only while the
+   * call runs on LiveKit. The member is removed from LiveKit when they leave the call.
+   */
+  liveKitAccess(ctx: ConnectionContext): LiveKitAccess {
+    const { room } = this.requireMember(ctx);
+    if (ctx.client !== "web" || !isCallMember(room, ctx.participantId))
+      throw new AppError("NOT_IN_CALL");
+    const sessionId = room.call.sessionId;
+    if (!this.livekit || room.call.transport !== "livekit" || !sessionId)
+      throw new AppError("LIVEKIT_UNAVAILABLE");
+    room.callLiveKitMembers.add(ctx.participantId);
+    return this.livekit.access({
+      callSessionId: sessionId,
+      participantId: ctx.participantId,
+      e2eeKey: room.callE2eeKey,
+      nowMs: this.clock.now(),
+    });
+  }
+
   iceServers(ctx: ConnectionContext): IceServersResponse {
     this.requireMember(ctx);
     return buildIceServers(this.config.ice, ctx.participantId, this.clock.now());
+  }
+
+  // -------------------------------------------------------------------------
+  // Chat (memory only: messages last as long as the room, and are never logged)
+  // -------------------------------------------------------------------------
+
+  sendChat(ctx: ConnectionContext, text: string): ChatMessage {
+    const { room, participant } = this.requireMember(ctx);
+    const message: ChatMessage = {
+      id: generateMessageId(),
+      participantId: participant.id,
+      displayName: participant.displayName,
+      text,
+      sentAt: this.clock.now(),
+    };
+    room.chat.push(message);
+    if (room.chat.length > LIMITS.chatHistoryMax) {
+      room.chat.splice(0, room.chat.length - LIMITS.chatHistoryMax);
+    }
+    this.repository.save(room);
+    this.sink.broadcast(room.id, "chat:message", { message });
+    return message;
+  }
+
+  chatHistory(ctx: ConnectionContext): ChatHistoryResponse {
+    const { room } = this.requireMember(ctx);
+    return { messages: [...room.chat] };
   }
 
   // -------------------------------------------------------------------------
@@ -663,6 +731,18 @@ export class RoomService {
         if (now - since >= this.config.rooms.callGraceMs) {
           if (this.removeCallMember(room, participantId)) changed = true;
         }
+      }
+
+      if (
+        room.call.transport === "livekit" &&
+        room.callShrankAt !== null &&
+        now - room.callShrankAt >= CALL_SFU_RELEASE_DELAY_MS
+      ) {
+        // Small again for a while: back to peer to peer. Members move over on their own.
+        room.callShrankAt = null;
+        room.call = { ...room.call, transport: "mesh" };
+        this.sink.broadcast(room.id, "call:state", { call: room.call });
+        changed = true;
       }
 
       const hold = room.playback.hold;
@@ -811,10 +891,40 @@ export class RoomService {
   private removeCallMember(room: RoomRecord, participantId: string): boolean {
     room.callDisconnectedAt.delete(participantId);
     if (!isCallMember(room, participantId)) return false;
+    // Their own client disconnects from LiveKit when it leaves; this makes sure of it (a removed
+    // participant must not keep receiving the call).
+    if (room.callLiveKitMembers.delete(participantId) && room.call.sessionId) {
+      this.livekit?.removeParticipant(room.call.sessionId, participantId);
+    }
     const members = room.call.members.filter((m) => m.participantId !== participantId);
-    room.call = members.length === 0 ? IDLE_CALL_STATE : { ...room.call, members };
+    if (members.length === 0) {
+      room.call = IDLE_CALL_STATE;
+      room.callShrankAt = null;
+      room.callE2eeKey = null;
+      room.callLiveKitMembers.clear();
+    } else {
+      room.call = { ...room.call, members };
+      this.updateCallTransport(room);
+    }
     this.sink.broadcast(room.id, "call:state", { call: room.call });
     return true;
+  }
+
+  /**
+   * Moves a call to LiveKit as soon as it reaches `CALL_SFU_MIN_MEMBERS` (when LiveKit is
+   * configured). A call that gets smaller is moved back by `sweep` after a delay.
+   */
+  private updateCallTransport(room: RoomRecord): void {
+    const large = room.call.members.length >= CALL_SFU_MIN_MEMBERS;
+    if (large) {
+      room.callShrankAt = null;
+      if (this.livekit && room.call.transport === "mesh") {
+        room.call = { ...room.call, transport: "livekit" };
+        if (this.livekit.e2ee && !room.callE2eeKey) room.callE2eeKey = generateE2eeKey();
+      }
+    } else if (room.call.transport === "livekit" && room.callShrankAt === null) {
+      room.callShrankAt = this.clock.now();
+    }
   }
 
   private resetPlaybackStatus(room: RoomRecord, participant: ParticipantRecord, now: number): void {

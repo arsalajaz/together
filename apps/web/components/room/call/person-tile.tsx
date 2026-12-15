@@ -103,6 +103,7 @@ export function PersonTile({
       data-participant-name={name}
       data-self={self}
       data-state={state}
+      data-via={self ? undefined : peer?.via}
       data-video={showVideo}
       data-muted={!member.audio}
       data-speaking={speaking}

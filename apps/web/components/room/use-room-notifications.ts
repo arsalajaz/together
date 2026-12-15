@@ -3,12 +3,15 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { useRoomClient } from "@/hooks/use-room";
+import { onChatMessage } from "@/services/chat-service";
 import { useCallStore } from "@/stores/call-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
+import { useRoomUiStore } from "@/stores/room-ui-store";
 
 /**
- * Toasts only for what someone may want to act on: a call starting, an invitation to present.
- * Arrivals and departures are the presence ticker's (presence-ticker.tsx).
+ * Toasts only for what someone may want to act on: a call starting, an invitation to present, a
+ * chat message while the chat is closed. Arrivals and departures are the presence ticker's
+ * (presence-ticker.tsx).
  */
 export function useRoomNotifications(): void {
   const client = useRoomClient();
@@ -39,6 +42,15 @@ export function useRoomNotifications(): void {
           toast.info("You’re invited to share your screen", {
             description: "Pick what to share whenever you’re ready.",
           });
+      }),
+      onChatMessage((message) => {
+        if (useRoomUiStore.getState().chatOpen) return;
+        // One toast at a time: a newer message replaces the last one.
+        toast(message.displayName, {
+          id: "chat-message",
+          description: message.text,
+          action: { label: "Reply", onClick: () => useRoomUiStore.getState().setChatOpen(true) },
+        });
       }),
     ];
     return () => offs.forEach((off) => off());

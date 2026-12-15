@@ -6,7 +6,8 @@ import {
   type ErrorCode,
 } from "@vibe/shared";
 import { describe, expect, it } from "vitest";
-import { createTestService } from "./helpers";
+import { CALL_SFU_RELEASE_DELAY_MS } from "../src/rooms/room-service";
+import { FakeLiveKit, createTestService } from "./helpers";
 
 function expectCode(fn: () => unknown, code: ErrorCode) {
   try {
@@ -713,6 +714,7 @@ describe("calls", () => {
       sessionId: null,
       members: [],
       startedAt: null,
+      transport: "mesh",
     });
     // Leaving again is harmless; a new call gets a new session id.
     t.service.leaveCall(bob.ctx);
@@ -849,5 +851,193 @@ describe("calls", () => {
       () => t.service.routeSignal(bob.ctx, sessionId, web(owner.ctx)),
       "NO_ACTIVE_SESSION",
     );
+  });
+});
+
+describe("calls on LiveKit", () => {
+  const both = { audio: true, video: true };
+
+  /** `null`: the server has no LiveKit. */
+  function liveKitRoom(livekit: FakeLiveKit | null = new FakeLiveKit()) {
+    const t = createTestService({ ROOM_MAX_PARTICIPANTS: "6" }, { livekit: livekit ?? undefined });
+    const alice = t.create("Alice");
+    const roomId = alice.grant.roomId;
+    const bob = t.join(roomId, "Bob");
+    const carol = t.join(roomId, "Carol");
+    const call = () => t.service.getPublicState(roomId)!.call;
+    return { t, livekit, alice, bob, carol, roomId, call };
+  }
+
+  it("stays peer to peer at every size without LiveKit", () => {
+    const { t, alice, bob, carol, call } = liveKitRoom(null);
+    for (const p of [alice, bob, carol]) t.service.joinCall(p.ctx, both);
+    expect(call().transport).toBe("mesh");
+    expectCode(() => t.service.liveKitAccess(alice.ctx), "LIVEKIT_UNAVAILABLE");
+  });
+
+  it("moves to LiveKit with the third member and back after the call shrinks for a while", () => {
+    const { t, alice, bob, carol, call } = liveKitRoom();
+    t.service.joinCall(alice.ctx, both);
+    t.service.joinCall(bob.ctx, both);
+    expect(call().transport).toBe("mesh");
+    t.sink.clear();
+    t.service.joinCall(carol.ctx, both);
+    expect(call().transport).toBe("livekit");
+    // Everyone learns it from the same broadcast that adds the third member.
+    expect(t.sink.named("call:state").at(-1)!.payload).toMatchObject({
+      call: { transport: "livekit" },
+    });
+
+    t.service.leaveCall(carol.ctx);
+    expect(call().transport).toBe("livekit");
+    t.clock.advance(CALL_SFU_RELEASE_DELAY_MS - 1);
+    t.service.sweep();
+    expect(call().transport).toBe("livekit");
+    t.clock.advance(1);
+    t.sink.clear();
+    t.service.sweep();
+    expect(call().transport).toBe("mesh");
+    expect(t.sink.named("call:state")).toHaveLength(1);
+    expect(t.sink.named("room:state")).toHaveLength(1);
+  });
+
+  it("stays on LiveKit when someone leaves and joins again within the delay", () => {
+    const { t, alice, bob, carol, call } = liveKitRoom();
+    for (const p of [alice, bob, carol]) t.service.joinCall(p.ctx, both);
+    t.service.leaveCall(carol.ctx);
+    t.clock.advance(CALL_SFU_RELEASE_DELAY_MS / 2);
+    t.service.joinCall(carol.ctx, both);
+    t.clock.advance(CALL_SFU_RELEASE_DELAY_MS);
+    t.service.sweep();
+    expect(call().transport).toBe("livekit");
+  });
+
+  it("starts each new call peer to peer", () => {
+    const { t, alice, bob, carol, call } = liveKitRoom();
+    for (const p of [alice, bob, carol]) t.service.joinCall(p.ctx, both);
+    for (const p of [alice, bob, carol]) t.service.leaveCall(p.ctx);
+    expect(call()).toMatchObject({ sessionId: null, transport: "mesh" });
+    t.service.joinCall(alice.ctx, both);
+    t.service.joinCall(bob.ctx, both);
+    expect(call().transport).toBe("mesh");
+  });
+
+  it("gives LiveKit access only to members' web clients while the call is on LiveKit", () => {
+    const { t, alice, bob, carol, roomId, call } = liveKitRoom();
+    const dave = t.join(roomId, "Dave");
+    t.service.joinCall(alice.ctx, both);
+    t.service.joinCall(bob.ctx, both);
+    expectCode(() => t.service.liveKitAccess(alice.ctx), "LIVEKIT_UNAVAILABLE");
+    t.service.joinCall(carol.ctx, both);
+
+    const access = t.service.liveKitAccess(alice.ctx);
+    expect(access).toEqual({
+      url: "wss://livekit.test",
+      token: `token:${call().sessionId}:${alice.ctx.participantId}`,
+      e2eeKey: null,
+    });
+    // Someone in the room but not in the call, and the extension, get nothing.
+    expectCode(() => t.service.liveKitAccess(dave.ctx), "NOT_IN_CALL");
+    const ext = t.resume(roomId, alice.grant.sessionToken, "extension");
+    expectCode(() => t.service.liveKitAccess(ext.ctx), "NOT_IN_CALL");
+  });
+
+  it("shares one end-to-end encryption key per call, never in the public state", () => {
+    const { t, alice, bob, carol, roomId } = liveKitRoom(new FakeLiveKit(true));
+    for (const p of [alice, bob, carol]) t.service.joinCall(p.ctx, both);
+    const key = t.service.liveKitAccess(alice.ctx).e2eeKey;
+    expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(t.service.liveKitAccess(bob.ctx).e2eeKey).toBe(key);
+    expect(JSON.stringify(t.service.getPublicState(roomId))).not.toContain(key);
+    expect(JSON.stringify(t.sink.events)).not.toContain(key);
+
+    for (const p of [alice, bob, carol]) t.service.leaveCall(p.ctx);
+    for (const p of [alice, bob, carol]) t.service.joinCall(p.ctx, both);
+    expect(t.service.liveKitAccess(alice.ctx).e2eeKey).not.toBe(key);
+  });
+
+  it("removes people from LiveKit when they leave the call, the room, or lose their seat", () => {
+    const { t, livekit, alice, bob, carol, roomId, call } = liveKitRoom();
+    const dave = t.join(roomId, "Dave");
+    for (const p of [alice, bob, carol, dave]) t.service.joinCall(p.ctx, both);
+    const sessionId = call().sessionId!;
+    for (const p of [alice, bob, carol, dave]) t.service.liveKitAccess(p.ctx);
+
+    t.service.leaveCall(bob.ctx);
+    t.service.kickParticipant(alice.ctx, carol.ctx.participantId);
+    t.service.detachSocket(dave.ctx.socketId);
+    t.clock.advance(60_000);
+    t.service.sweep();
+    expect(livekit!.removed).toEqual([
+      { callSessionId: sessionId, participantId: bob.ctx.participantId },
+      { callSessionId: sessionId, participantId: carol.ctx.participantId },
+      { callSessionId: sessionId, participantId: dave.ctx.participantId },
+    ]);
+    // Never connected to LiveKit: nothing to remove.
+    const erin = t.join(roomId, "Erin");
+    t.service.joinCall(erin.ctx, both);
+    t.service.leaveCall(erin.ctx);
+    expect(livekit!.removed).toHaveLength(3);
+  });
+});
+
+describe("chat", () => {
+  function chatRoom() {
+    const t = createTestService({ ROOM_MAX_PARTICIPANTS: "3" });
+    const alice = t.create("Alice");
+    const bob = t.join(alice.grant.roomId, "Bob");
+    return { t, alice, bob, roomId: alice.grant.roomId };
+  }
+
+  it("broadcasts a message to the room and remembers it", () => {
+    const { t, alice, bob } = chatRoom();
+    t.clock.advance(1_000);
+    t.sink.clear();
+    const message = t.service.sendChat(alice.ctx, "Hello!");
+    expect(message).toEqual({
+      id: expect.stringMatching(/^[A-Za-z0-9_-]{12}$/),
+      participantId: alice.ctx.participantId,
+      displayName: "Alice",
+      text: "Hello!",
+      sentAt: t.clock.now(),
+    });
+    expect(t.sink.events).toEqual([
+      { target: `room:${alice.ctx.roomId}`, event: "chat:message", payload: { message } },
+    ]);
+    // Chat does not touch the room state.
+    expect(t.sink.named("room:state")).toHaveLength(0);
+    expect(t.service.chatHistory(bob.ctx).messages).toEqual([message]);
+  });
+
+  it("keeps the most recent messages only", () => {
+    const { t, alice, bob } = chatRoom();
+    for (let i = 0; i < LIMITS.chatHistoryMax + 5; i++) t.service.sendChat(alice.ctx, `#${i}`);
+    const { messages } = t.service.chatHistory(bob.ctx);
+    expect(messages).toHaveLength(LIMITS.chatHistoryMax);
+    expect(messages[0]!.text).toBe("#5");
+    expect(messages.at(-1)!.text).toBe(`#${LIMITS.chatHistoryMax + 4}`);
+  });
+
+  it("keeps a sender's name as it was, after they rename or leave", () => {
+    const { t, alice, bob } = chatRoom();
+    t.service.sendChat(bob.ctx, "brb");
+    t.service.updateParticipant(bob.ctx, "Robert");
+    t.service.leave(bob.ctx);
+    expect(t.service.chatHistory(alice.ctx).messages[0]).toMatchObject({
+      displayName: "Bob",
+      text: "brb",
+    });
+  });
+
+  it("is only for people in the room, and ends with it", () => {
+    const { t, alice, bob, roomId } = chatRoom();
+    t.service.sendChat(alice.ctx, "hi");
+    t.service.leave(bob.ctx);
+    expectCode(() => t.service.sendChat(bob.ctx, "still here?"), "UNAUTHORIZED");
+    expectCode(() => t.service.chatHistory(bob.ctx), "UNAUTHORIZED");
+    t.service.leave(alice.ctx);
+    t.clock.advance(t.config.rooms.expirationMs);
+    t.service.sweep();
+    expect(t.repository.get(roomId)).toBeUndefined();
   });
 });

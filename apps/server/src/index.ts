@@ -14,6 +14,14 @@ async function main(): Promise<void> {
   if (config.ice.turnUrls.length === 0) {
     log.warn("TURN is not configured; peers behind restrictive NATs may fail to connect.");
   }
+  if (config.livekit) {
+    log.info(
+      { e2ee: config.livekit.e2ee },
+      "LiveKit is configured; calls of three or more people use it",
+    );
+  } else {
+    log.info("LiveKit is not configured; every call stays peer to peer");
+  }
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {

@@ -1,4 +1,5 @@
-import type { AppErrorShape, ServerToClientEvents } from "@vibe/shared";
+import type { AppErrorShape, LiveKitAccess, ServerToClientEvents } from "@vibe/shared";
+import type { LiveKitGateway } from "../src/calls/livekit";
 import { loadConfig, type ServerConfig } from "../src/config/env";
 import { ManualClock } from "../src/lib/clock";
 import { SessionTokenService } from "../src/participants/session-tokens";
@@ -59,13 +60,46 @@ export class RecordingSink implements RoomEventSink {
   }
 }
 
-export function createTestService(overrides: Record<string, string> = {}) {
+/** Stands in for LiveKit: records who it was asked to remove, and hands out readable tokens. */
+export class FakeLiveKit implements LiveKitGateway {
+  readonly removed: Array<{ callSessionId: string; participantId: string }> = [];
+
+  constructor(readonly e2ee = false) {}
+
+  access(input: {
+    callSessionId: string;
+    participantId: string;
+    e2eeKey: string | null;
+  }): LiveKitAccess {
+    return {
+      url: "wss://livekit.test",
+      token: `token:${input.callSessionId}:${input.participantId}`,
+      e2eeKey: input.e2eeKey,
+    };
+  }
+
+  removeParticipant(callSessionId: string, participantId: string): void {
+    this.removed.push({ callSessionId, participantId });
+  }
+}
+
+export function createTestService(
+  overrides: Record<string, string> = {},
+  options: { livekit?: LiveKitGateway } = {},
+) {
   const config = testConfig(overrides);
   const clock = new ManualClock();
   const sink = new RecordingSink();
   const repository = new InMemoryRoomRepository();
   const tokens = new SessionTokenService(config.session.secret, config.session.ttlMs, clock);
-  const service = new RoomService({ config, repository, tokens, clock, sink });
+  const service = new RoomService({
+    config,
+    repository,
+    tokens,
+    clock,
+    sink,
+    livekit: options.livekit,
+  });
   let socketCounter = 0;
   const nextSocket = () => `socket-${++socketCounter}`;
 

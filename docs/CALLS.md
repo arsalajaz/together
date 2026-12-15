@@ -1,12 +1,13 @@
 # Audio and video calls (WebRTC)
 
-Everyone in a room can join its call: voice and camera, alongside either viewing mode. Calls use native WebRTC, peer to peer, the same way as screen sharing ([WEBRTC.md](WEBRTC.md)). The Vibe server only keeps track of who is in the call and relays signaling. **It never receives, proxies or records media.**
+Everyone in a room can join its call: voice and camera, alongside either viewing mode. A call of two uses native WebRTC, peer to peer, the same way as screen sharing ([WEBRTC.md](WEBRTC.md)). When a [LiveKit](https://livekit.io) server is configured, a call of three or more moves to it, so that each member sends their camera once instead of once per person ([Calls of three or more](#calls-of-three-or-more-livekit)). The Vibe server only keeps track of who is in the call, relays signaling and signs LiveKit access. **It never receives, proxies or records media.**
 
 > **Verification status:**
 >
 > - The end-to-end tests (`apps/web/e2e/call.spec.ts`) run two real participants in Chromium with Chrome's fake camera and microphone. They assert that camera frames are decoded and microphone audio arrives in both directions. They also cover muting, the camera off and back on, leaving, a call running next to a screen share, and a reload during a call.
 > - Layouts: the rules are unit tested (`apps/web/test/call-layout.test.ts`), and the end-to-end tests drive the two-person view, swapping, dragging the floating tile, the grid, strip placement and resizing, a share beside the cameras, presenting from the call, full screen (with the stream settings dialog and menus working inside it) and the picture-in-picture window.
-> - Not verified: real cameras and microphones, echo behaviour with speakers, more than two people, TURN relaying, automatic picture-in-picture on switching tabs, touch dragging, and browsers other than Chromium. These need the manual checklist in [TESTING.md](TESTING.md#calls).
+> - LiveKit (`apps/web/e2e/livekit.spec.ts`, run against a real LiveKit server when `LIVEKIT_*` is set, see [TESTING.md](TESTING.md#calls-on-livekit)): three participants move to LiveKit, every one sees and hears the others through it, and the two left go back to peer to peer after the third leaves, still seeing each other. It passes with and without `LIVEKIT_E2EE`. The transport switch, token grants, removal from LiveKit and the one key per call are unit and integration tested in the server.
+> - Not verified: real cameras and microphones, echo behaviour with speakers, more than three people, a peer-to-peer call of three or more (without LiveKit), a self-hosted LiveKit server, TURN relaying, automatic picture-in-picture on switching tabs, touch dragging, and browsers other than Chromium. These need the manual checklist in [TESTING.md](TESTING.md#calls).
 
 ## Using it
 
@@ -55,7 +56,7 @@ The rules live in one pure function, `resolveCallLayout()` in `apps/web/lib/call
 
 ## Topology
 
-A **full mesh**: each member keeps one `RTCPeerConnection` to every other member, sending their microphone and camera and receiving the other person's. A call holds at most **8 people** (`LIMITS.callMembersMax`). Each member's upload and encoding work grows with every other member, so the camera's bitrate and resolution go down as the call grows:
+Without LiveKit, and in every call of two, a **full mesh**: each member keeps one `RTCPeerConnection` to every other member, sending their microphone and camera and receiving the other person's. A call holds at most **8 people** (`LIMITS.callMembersMax`). Each member's upload and encoding work grows with every other member, so the camera's bitrate and resolution go down as the call grows:
 
 | Other members | Camera per connection     | Upload for camera (total) |
 | ------------- | ------------------------- | ------------------------- |
@@ -66,7 +67,48 @@ A **full mesh**: each member keeps one `RTCPeerConnection` to every other member
 
 Voice adds about 32 kbps per connection (Opus, mono, with echo cancellation, noise suppression and automatic gain control, and RNNoise when _Reduce background noise_ is on). Voice has high network priority, so under congestion the picture degrades before the sound does.
 
+With LiveKit configured, a call of three or more uses it instead ([below](#calls-of-three-or-more-livekit)), and the table applies only to calls of two.
+
 Call connections are **separate from screen-sharing connections**. Two people in a call while one of them shares a screen have two connections between them: the call's (both ways) and the share's (presenter to viewer). Each keeps its own lifecycle, codec settings and recovery.
+
+## Calls of three or more (LiveKit)
+
+In a mesh, every member uploads and encodes their camera once per other member. From three people a **selective forwarding unit** (SFU) is more efficient: each member uploads once and the SFU forwards to everyone else. Vibe uses [LiveKit](https://livekit.io), either LiveKit Cloud or a self-hosted server, and only when it is configured (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`; see [DEPLOYMENT.md](DEPLOYMENT.md#6-calls-of-three-or-more-livekit)). Without it every call stays a mesh, as before.
+
+### When a call moves
+
+The server decides, and announces it in the call state as `transport: "mesh" | "livekit"`:
+
+- **To LiveKit** as soon as the call has **3 members** (`CALL_SFU_MIN_MEMBERS`).
+- **Back to peer to peer** once it has had fewer than 3 for **15 s** (`CALL_SFU_RELEASE_DELAY_MS`), so that someone reloading or briefly dropping out does not make everyone switch twice. A call of two stays on LiveKit for those 15 s.
+- A new call always starts peer to peer.
+
+### Switching without a gap
+
+Clients switch **make before break**, in both directions, one person at a time:
+
+- **Mesh → LiveKit:** each member connects to LiveKit and publishes while their existing peer connections keep running. A person's tile and voice switch to LiveKit once their tracks arrive there (or at once if they send nothing), and only then is the peer connection to that person closed. A member who joins a call already on LiveKit gets no peer connections at all.
+- **LiveKit → mesh:** members open peer connections to each other (the usual [Connections](#connections) rules) while LiveKit keeps carrying the media. Each person switches back once their peer connection is connected, and LiveKit is left once everyone is.
+- **What is shown** for each person follows `pickCallRoute()`: the transport the call is meant to use if that person's media is ready there, otherwise the other one if it is ready, otherwise the intended one (_Connecting_). Tiles carry `data-via="mesh" | "livekit"` and _Show diagnostics_ lists the route of every person.
+- **If LiveKit cannot be reached,** the client retries every 3 s and shows a notice; people whose peer connections still work are still seen and heard. If the call has gone back to peer to peer in the meantime (the server answers `LIVEKIT_UNAVAILABLE`), it stops trying without a notice.
+
+### Access
+
+- A member asks for access with `call:livekit:token` and gets `{ url, token, e2eeKey }`. Only **web clients of call members** get it, and only while the call is on LiveKit.
+- The token is a **2-minute** JWT signed by the Vibe server (HS256 with the API secret, the format LiveKit expects). It names the member (identity = participant id) and a LiveKit room made for this call only: `vibe-call-<call session id>`, never the Vibe room's id. It allows joining, publishing the camera and microphone only, and subscribing; no data messages, no metadata changes, no screen share. Reconnecting within LiveKit does not need a new token; joining again does, and the client asks for one each time.
+- When a member **leaves the call, is removed from the room or loses their seat** after the grace period, the server removes them from the LiveKit room (`RoomService.RemoveParticipant`), so that their token's remaining minutes cannot keep them in the call.
+- The API key and secret never leave the signaling server, are not logged, and are removed from the web app's environment in the Docker image.
+
+### End-to-end encryption (optional)
+
+An SFU ends WebRTC's transport encryption: the LiveKit server decrypts the media it forwards, so whoever runs it could see and hear the call. With **`LIVEKIT_E2EE=true`**, each call gets a random 256-bit key that is sent to members only with their access and never appears in room state or logs. Clients encrypt and decrypt every frame with it in a worker (insertable streams), so LiveKit forwards frames it cannot read. A new call gets a new key. It is off by default: it costs CPU on every member's device, and a browser without encoded transforms cannot join such a call (it gets a notice).
+
+### Media
+
+- Each member publishes their microphone and camera **once**. The camera is sent in simulcast (as captured, up to 720p, plus 360p and 180p layers), and with _dynacast_ LiveKit stops sending layers that nobody watches. Voice uses LiveKit's speech preset with DTX and redundant audio (RED).
+- The SFU publishes **copies** of the call's tracks, so the mesh, the self view and mute keep working on the originals while both transports run. Mute and camera changes go through LiveKit's own mute and track replacement, and do not republish.
+- Speaking rings use the received audio level, as on the mesh.
+- `livekit-client` (about 630 kB before compression) is downloaded only when a call first moves to LiveKit, and the E2EE worker only when the call is encrypted.
 
 ## Background noise reduction
 
@@ -88,32 +130,35 @@ microphone (echo cancellation, browser noise suppression)
 
 ## Code map
 
-| File                                       | Contents                                                                                     |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `packages/webrtc/src/call.ts`              | `CallSession` (the mesh), `captureCallMedia()`, voice and camera constraints, encoding tiers |
-| `packages/webrtc/src/signaling.ts`         | `webrtc:*` signaling shared with screen sharing; ICE server cache                            |
-| `packages/webrtc/src/peer-session.ts`      | `PeerSession`: perfect negotiation; `beforeAnswer` and `opusStereo` are used by calls        |
-| `packages/webrtc/src/audio-level.ts`       | Microphone level meter (the local "speaking" ring)                                           |
-| `packages/webrtc/src/noise-reduction.ts`   | `NoiseReducer`: RNNoise in an AudioWorklet between the microphone and the peers              |
-| `apps/server/src/rooms/room-service.ts`    | `joinCall`, `leaveCall`, `updateCallMedia`, call grace period, call signaling rules          |
-| `apps/web/services/call-service.ts`        | Web app glue: join, leave, mute, camera, devices, noise reduction; leaves a stale seat       |
-| `apps/web/scripts/copy-rnnoise.mjs`        | Copies RNNoise's worklet and WebAssembly files into `public/rnnoise/`                        |
-| `apps/web/lib/call-layout.ts`              | Layout rules: what is big, in the strip or floating; grid size; spotlight speaker; corners   |
-| `apps/web/components/room/call/`           | The call stage: tiles, floating tile, strip and grid, controls, layout menu, pop-out window  |
-| `apps/web/services/call-popout-service.ts` | Opens and closes the picture-in-picture window; automatic picture-in-picture                 |
-| `apps/web/components/room/call-audio.tsx`  | Plays every member's voice, independent of the tiles                                         |
+| File                                       | Contents                                                                                                                                        |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/webrtc/src/call.ts`              | `CallSession` (the mesh, the switch to and from LiveKit, `pickCallRoute()`), `captureCallMedia()`, voice and camera constraints, encoding tiers |
+| `packages/webrtc/src/sfu.ts`               | `SfuLink`: one member's LiveKit connection (publishes copies of the call's tracks, E2EE)                                                        |
+| `apps/server/src/calls/livekit.ts`         | LiveKit access tokens, room names, per-call E2EE keys, `RemoveParticipant`                                                                      |
+| `packages/webrtc/src/signaling.ts`         | `webrtc:*` signaling shared with screen sharing; ICE server cache                                                                               |
+| `packages/webrtc/src/peer-session.ts`      | `PeerSession`: perfect negotiation; `beforeAnswer` and `opusStereo` are used by calls                                                           |
+| `packages/webrtc/src/audio-level.ts`       | Microphone level meter (the local "speaking" ring)                                                                                              |
+| `packages/webrtc/src/noise-reduction.ts`   | `NoiseReducer`: RNNoise in an AudioWorklet between the microphone and the peers                                                                 |
+| `apps/server/src/rooms/room-service.ts`    | `joinCall`, `leaveCall`, `updateCallMedia`, call grace period, call signaling rules, transport switch, `liveKitAccess`                          |
+| `apps/web/services/call-service.ts`        | Web app glue: join, leave, mute, camera, devices, noise reduction; leaves a stale seat                                                          |
+| `apps/web/scripts/copy-rnnoise.mjs`        | Copies RNNoise's worklet and WebAssembly files into `public/rnnoise/`                                                                           |
+| `apps/web/lib/call-layout.ts`              | Layout rules: what is big, in the strip or floating; grid size; spotlight speaker; corners                                                      |
+| `apps/web/components/room/call/`           | The call stage: tiles, floating tile, strip and grid, controls, layout menu, pop-out window                                                     |
+| `apps/web/services/call-popout-service.ts` | Opens and closes the picture-in-picture window; automatic picture-in-picture                                                                    |
+| `apps/web/components/room/call-audio.tsx`  | Plays every member's voice, independent of the tiles                                                                                            |
 
 ## State and events
 
-The call is part of room state: `room.call = { sessionId, members[], startedAt }`. Each member has `participantId`, `audio` (microphone on), `video` (camera on) and `joinedAt`. The call is independent of the viewing mode: switching modes, starting a share or ending one does not affect it.
+The call is part of room state: `room.call = { sessionId, members[], startedAt, transport }`, with `transport` either `"mesh"` or `"livekit"` ([Calls of three or more](#calls-of-three-or-more-livekit)). Each member has `participantId`, `audio` (microphone on), `video` (camera on) and `joinedAt`. The call is independent of the viewing mode: switching modes, starting a share or ending one does not affect it.
 
-| Event               | Direction       | Payload / result                                                             |
-| ------------------- | --------------- | ---------------------------------------------------------------------------- |
-| `call:join`         | client → server | `{ audio, video }` → the call state. Starts the call if it is empty          |
-| `call:leave`        | client → server | `{}`. The call ends (session id cleared) when its last member leaves         |
-| `call:media:update` | client → server | `{ audio, video }`: mute, unmute, camera on or off                           |
-| `call:state`        | server → room   | `{ call }`, plus the usual `room:state`                                      |
-| `webrtc:*`          | both            | The screen-sharing signaling events, with the call's `sessionId` (see below) |
+| Event                | Direction       | Payload / result                                                                                             |
+| -------------------- | --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `call:join`          | client → server | `{ audio, video }` → the call state. Starts the call if it is empty                                          |
+| `call:leave`         | client → server | `{}`. The call ends (session id cleared) when its last member leaves                                         |
+| `call:media:update`  | client → server | `{ audio, video }`: mute, unmute, camera on or off                                                           |
+| `call:livekit:token` | client → server | `{}` → `{ url, token, e2eeKey }` while the call is on LiveKit; else `LIVEKIT_UNAVAILABLE` (or `NOT_IN_CALL`) |
+| `call:state`         | server → room   | `{ call }`, plus the usual `room:state`                                                                      |
+| `webrtc:*`           | both            | The screen-sharing signaling events, with the call's `sessionId` (see below)                                 |
 
 Server rules:
 
@@ -162,11 +207,13 @@ For each pair of members, **the one with the smaller participant id offers**. It
 
 - The microphone and camera are requested **only when you click Join call** (or turn one on). The camera is released whenever it is off. The `Permissions-Policy` allows `camera` and `microphone` for the app's own origin only.
 - As with screen sharing, peer-to-peer connections expose each member's IP address to the other members of the call ([SECURITY.md](SECURITY.md#network-address-exposure-important)). A TURN relay sees encrypted packets and connection metadata only.
+- On LiveKit, members connect to the LiveKit server instead of to each other, so they no longer see each other's IP addresses, but **the LiveKit server (LiveKit Cloud, or whoever runs it) receives everyone's media and IP address**. It can see the media unless `LIVEKIT_E2EE` is on. It knows each member only by their random participant id and the call by its random session id, not their names or the Vibe room.
 - Device choices are stored in the browser's `localStorage`. Browsers make device ids specific to each site.
 
 ## Limitations
 
-- Mesh: each member's upload and CPU grow with the call size; 8 people at most.
+- 8 people at most, on LiveKit too (`LIMITS.callMembersMax`). Without LiveKit, each member's upload and CPU grow with the call size.
+- LiveKit is all or nothing per call: everyone switches together, and a call of three or more cannot stay peer to peer while LiveKit is configured. The switch takes a second or two, during which a person can briefly show _Connecting_ if neither transport is ready for them.
 - No per-person volume, no moderation (mute others, remove from the call only), and no blur or background effects.
 - Layouts are personal: nobody can spotlight someone for everyone.
 - The picture-in-picture window needs Chrome or Edge 116+. It shows the people only; the shared screen has its own picture-in-picture button.

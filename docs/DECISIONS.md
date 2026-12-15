@@ -63,6 +63,8 @@ Each entry records a decision, why it was made, and what it costs. Newest decisi
 
 ### D7. Mesh WebRTC, no SFU
 
+> **Amended by [D33](#d33-calls-of-three-or-more-move-to-livekit-when-it-is-configured):** calls of three or more can go through a LiveKit server. Screen sharing is still a mesh.
+
 **Decision:** the presenter keeps one peer connection per viewer.
 
 **Why:** the specification forbids the server from proxying media. Rooms are small (2–16), and a mesh needs no media server.
@@ -109,7 +111,7 @@ In `wxt dev` only, the pattern leaves out the port (`http://localhost/*` rather 
 
 **Why:** no other website should be able to talk to the extension or obtain session tokens.
 
-**Cost:** the extension must be built for each deployment (documented in [DEPLOYMENT.md](DEPLOYMENT.md#6-browser-extension)).
+**Cost:** the extension must be built for each deployment (documented in [DEPLOYMENT.md](DEPLOYMENT.md#7-browser-extension)).
 
 ### D13. Netflix seeks go through the page's player object
 
@@ -214,7 +216,7 @@ _The web app's three buttons were replaced by one "Share your screen" that leave
 
 ### D25. Out of scope, deliberately
 
-> **Amended by [D27](#d27-audio-and-video-calls-as-a-peer-to-peer-mesh-beside-screen-sharing):** voice and webcams were added later as calls.
+> **Amended by [D27](#d27-audio-and-video-calls-as-a-peer-to-peer-mesh-beside-screen-sharing):** voice and webcams were added later as calls. **Amended by [D34](#d34-a-plain-text-chat-kept-only-in-the-servers-memory):** a plain text chat was added later.
 
 Chat, accounts, public rooms, analytics, recording, downloads, other streaming services and native apps are excluded by the specification. Voice and webcams were excluded too until D27.
 
@@ -245,6 +247,8 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 **Revisit:** if rooms must survive deployments, split the server back out (D16 lists what several instances would need).
 
 ### D27. Audio and video calls as a peer-to-peer mesh beside screen sharing
+
+> **Amended by [D33](#d33-calls-of-three-or-more-move-to-livekit-when-it-is-configured):** with LiveKit configured, calls of three or more move to it.
 
 **Decision:**
 
@@ -364,3 +368,40 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 - The page-to-extension message sources changed (`vibe:page`, `vibe:extension`), so the web app and the extension must be updated together: an extension built before the rename doesn't talk to the renamed web app.
 - The deploy workflow pushes `ghcr.io/<owner>/<repo>/vibe` instead of `.../together`: a new package on GitHub, private by default, that CapRover must be able to pull.
 - Choosing a window or the whole screen now happens in the browser's picker rather than in the app.
+
+### D33. Calls of three or more move to LiveKit when it is configured
+
+**Decision:**
+
+- A call stays a peer-to-peer mesh (D27) while it has two members. When a LiveKit server is configured (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`), the server moves the call to it as soon as a third member joins (`transport: "livekit"` in the call state), and back to the mesh once the call has had fewer than three members for 15 s. Without LiveKit nothing changes.
+- The whole call switches at once; clients switch each person's media **make before break**: the old route is closed only once that person's media flows on the new one.
+- The Vibe server signs the LiveKit tokens itself (HS256 JWT, 2 minutes, camera and microphone only, one LiveKit room per call session, named after the session id) and removes people from the LiveKit room when they leave the call. It calls LiveKit's Twirp API directly instead of using `livekit-server-sdk`.
+- Optional end-to-end encryption (`LIVEKIT_E2EE`) with a random key per call, sent only to members with their access.
+- The web app loads `livekit-client` only when a call first moves to LiveKit.
+- Details: [CALLS.md](CALLS.md#calls-of-three-or-more-livekit).
+
+**Why:**
+
+- In a mesh every member uploads and encodes their camera once per other member. From three people that costs more upload and CPU than many home connections and laptops have, and the camera has to step down to compensate. An SFU makes each member's cost constant: one upload, however big the call.
+- Two people gain nothing from an SFU: the mesh is one connection, with lower latency and no third party. Keeping small calls peer to peer keeps D7's "media never leaves the participants" for the common case.
+- The 15 s delay before going back avoids switching twice when someone reloads or drops out briefly.
+- Signing tokens and removing participants are two small HTTP/JWT operations; doing them by hand avoids a dependency with its own JWT library and protobuf client, and keeps the secret's handling in one short file.
+- Make before break means nobody loses sound or picture while the call switches.
+
+**Cost:**
+
+- A third party, whoever runs the LiveKit server, receives everyone's media and IP address in calls of three or more, and can see and hear them unless E2EE is on ([SECURITY.md](SECURITY.md#calls-on-livekit)). This is a deliberate exception to D7's "the server never handles media", opted into by configuring LiveKit.
+- Two transports to keep working, plus the switch between them, in `CallSession`.
+- About 630 kB more JavaScript (before compression) downloaded the first time a call moves to LiveKit.
+- A removed member's token stays valid for at most 2 minutes. They are removed from the LiveKit room at once, but could rejoin it with the same token within that window.
+- The LiveKit end-to-end test needs a real LiveKit server, so it is skipped unless `LIVEKIT_*` is set.
+
+**Alternatives rejected:** an SFU for every call, including calls of two (higher latency and a third party for no gain); a self-hosted SFU required by Vibe's own image (heavier deployment; LiveKit stays optional and either cloud or self-hosted); deciding the transport on each client (members could disagree); break before make (a gap in sound and picture on every switch).
+
+### D34. A plain text chat, kept only in the server's memory
+
+**Decision:** each room has a text chat. Messages (one line, at most 500 characters) are stored in the room's in-memory record, the last 100 per room, and sent to everyone in the room. They are never written to disk or logged, and disappear when the room is deleted or the server restarts. Someone who joins or reconnects gets the stored history. There are no reactions, edits, deletions, attachments, link previews or private messages.
+
+**Why:** people watching together want to say something without unmuting or joining a call. Keeping it in memory matches the rest of the room state (D16) and keeps Vibe free of any stored user content.
+
+**Cost:** a restart loses the chat with the rooms. The server operator could still read messages in memory while the room exists. Messages carry the sender's display name at the time they were sent. The extension does not show the chat.

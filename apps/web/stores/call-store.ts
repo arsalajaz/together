@@ -1,3 +1,4 @@
+import type { CallTransport } from "@vibe/shared";
 import type { CallPeerInfo } from "@vibe/webrtc";
 import { create } from "zustand";
 import type { StageItem } from "@/lib/call-layout";
@@ -20,6 +21,8 @@ interface CallStore {
   localStream: MediaStream | null;
   /** One entry per other call member. */
   peers: CallPeerInfo[];
+  /** Peer to peer, or through LiveKit (the server picks it from the call's size). */
+  transport: CallTransport;
   /** Participant ids of members currently speaking. */
   speaking: string[];
   /** The last other member who spoke: the spotlight follows them. */
@@ -43,6 +46,7 @@ const idle = {
   noiseReduction: false,
   localStream: null,
   peers: [],
+  transport: "mesh",
   speaking: [],
   activeSpeaker: null,
   pinned: null,

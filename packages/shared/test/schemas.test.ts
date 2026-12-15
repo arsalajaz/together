@@ -5,6 +5,8 @@ import {
   QUALITY_PRESETS,
   callMediaRequestSchema,
   callStateSchema,
+  chatMessageSchema,
+  chatSendRequestSchema,
   createCommandId,
   createRoomRequestSchema,
   displayNameSchema,
@@ -174,10 +176,55 @@ describe("calls", () => {
       sessionId: "AAAAAAAAAAAAAAAA",
       startedAt: 1,
       members: Array.from({ length: LIMITS.callMembersMax }, (_, i) => member(i)),
+      transport: "livekit",
     };
     expect(callStateSchema.safeParse(full).success).toBe(true);
     expect(
       callStateSchema.safeParse({ ...full, members: [...full.members, member(99)] }).success,
     ).toBe(false);
+    expect(IDLE_CALL_STATE.transport).toBe("mesh");
+    expect(callStateSchema.safeParse({ ...full, transport: "sfu" }).success).toBe(false);
+    const { transport: _transport, ...withoutTransport } = full;
+    expect(callStateSchema.safeParse(withoutTransport).success).toBe(false);
+  });
+});
+
+describe("chat", () => {
+  const send = (text: unknown) => chatSendRequestSchema.safeParse({ text });
+
+  it("accepts one line of text, trimmed, up to the limit", () => {
+    expect(send("  Popcorn’s ready 🍿  ")).toEqual({
+      success: true,
+      data: { text: "Popcorn’s ready 🍿" },
+    });
+    expect(send("x".repeat(LIMITS.chatMessageMaxLength)).success).toBe(true);
+    expect(send("x".repeat(LIMITS.chatMessageMaxLength + 1)).success).toBe(false);
+  });
+
+  it("refuses empty messages, line breaks, control and bidirectional-override characters", () => {
+    for (const text of [
+      "",
+      "   ",
+      "two\nlines",
+      "tab\there",
+      "bell\u0007",
+      "\u202Egnp.exe",
+      "a\u2066b",
+      42,
+    ]) {
+      expect(send(text).success).toBe(false);
+    }
+  });
+
+  it("describes a stored message", () => {
+    const message = {
+      id: "AAAAAAAAAAAA",
+      participantId: "participant00001",
+      displayName: "Alice",
+      text: "Hi",
+      sentAt: 1,
+    };
+    expect(chatMessageSchema.safeParse(message).success).toBe(true);
+    expect(chatMessageSchema.safeParse({ ...message, id: "short" }).success).toBe(false);
   });
 });

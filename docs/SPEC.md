@@ -477,6 +477,8 @@ If more viewers join, maintain separate peer connections and document the result
 
 Do not introduce an SFU unless future scalability requirements justify it.
 
+> **Amendment (2026-12-14, [DECISIONS.md D33](DECISIONS.md#d33-calls-of-three-or-more-move-to-livekit-when-it-is-configured)):** calls of three or more move to a LiveKit SFU when one is configured. Screen sharing and calls of two stay peer to peer.
+
 ### Stream viewer
 
 The viewer must support:
@@ -1139,6 +1141,8 @@ Do not implement the following during the MVP:
 - Webcam video calls.
 
 > **Amendment (2026-12-06, [DECISIONS.md D27](DECISIONS.md#d27-audio-and-video-calls-as-a-peer-to-peer-mesh-beside-screen-sharing)):** voice chat and webcam video calls were added after the MVP at the owner's request. They are a native WebRTC peer-to-peer mesh between call members, using the same signaling server and STUN/TURN; the server still never proxies, processes, records or transcodes media. The microphone and camera are only requested after an explicit click. See [CALLS.md](CALLS.md).
+
+> **Amendment (2026-12-14, [DECISIONS.md D33–D34](DECISIONS.md#d33-calls-of-three-or-more-move-to-livekit-when-it-is-configured)):** with a LiveKit server configured, calls of three or more go through it. A plain text chat, kept only in the server's memory, was added.
 - Public room discovery.
 - Social profiles.
 - Friends lists.

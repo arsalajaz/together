@@ -19,3 +19,8 @@ export function generateSessionId(): string {
 export function generateNonce(): string {
   return randomBytes(9).toString("base64url");
 }
+
+/** 72-bit chat message identifier (12 base64url chars). */
+export function generateMessageId(): string {
+  return randomBytes(9).toString("base64url");
+}

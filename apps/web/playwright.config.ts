@@ -6,6 +6,15 @@ const WEB_URL = `http://localhost:${WEB_PORT}`;
 const SOCKET_URL = `http://localhost:${SERVER_PORT}`;
 /** `dev` runs `next dev` (no build needed); the default serves the production build. */
 const useDevServer = process.env.E2E_WEB_MODE === "dev";
+/**
+ * LiveKit, for the tests of calls of three or more (e2e/livekit.spec.ts, skipped without it).
+ * Only these variables are passed on: export them before running the tests.
+ */
+const LIVEKIT_ENV = Object.fromEntries(
+  ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LIVEKIT_E2EE"].flatMap((name) =>
+    process.env[name] ? [[name, process.env[name]!]] : [],
+  ),
+);
 
 export default defineConfig({
   testDir: "./e2e",
@@ -63,6 +72,7 @@ export default defineConfig({
         // Short grace so "participant left" flows finish within a test.
         PARTICIPANT_RECONNECT_GRACE_SECONDS: "10",
         LOG_LEVEL: "warn",
+        ...LIVEKIT_ENV,
       },
     },
     {
@@ -77,6 +87,8 @@ export default defineConfig({
         PUBLIC_WEB_URL: WEB_URL,
         PUBLIC_SOCKET_URL: SOCKET_URL,
         ENABLE_TEST_HARNESS: "true",
+        // The Content Security Policy allows the LiveKit server.
+        ...(LIVEKIT_ENV.LIVEKIT_URL ? { LIVEKIT_URL: LIVEKIT_ENV.LIVEKIT_URL } : {}),
       },
     },
   ],

@@ -1,8 +1,11 @@
 import {
+  AppError,
   NO_CONNECTION_ID,
   randomBase64Url,
   type CallMediaRequest,
+  type CallMember,
   type CallState,
+  type CallTransport,
   type PeerAddress,
   type RoomState,
 } from "@vibe/shared";
@@ -15,6 +18,7 @@ import {
   type NoiseReducerAssets,
 } from "./noise-reduction";
 import { PeerSession } from "./peer-session";
+import { SfuLink, type SfuLocalMedia } from "./sfu";
 import { IceServerCache, onSignals, sendSignal, type IncomingSignal } from "./signaling";
 
 // ---------------------------------------------------------------------------
@@ -178,6 +182,20 @@ export function isCallOfferer(self: string, remote: string): boolean {
   return self < remote;
 }
 
+/**
+ * Which transport to show and hear a member through while a call runs on `preferred`: that one
+ * once it carries them, otherwise the other one if it still does (the call is moving between
+ * them), otherwise `preferred` (connecting).
+ */
+export function pickCallRoute(
+  preferred: CallTransport,
+  ready: Record<CallTransport, boolean>,
+): CallTransport {
+  if (ready[preferred]) return preferred;
+  const other: CallTransport = preferred === "mesh" ? "livekit" : "mesh";
+  return ready[other] ? other : preferred;
+}
+
 // ---------------------------------------------------------------------------
 // Session
 // ---------------------------------------------------------------------------
@@ -189,6 +207,8 @@ export interface CallPeerInfo {
   state: CallPeerState;
   /** Received camera and microphone. A new stream object whenever its tracks change. */
   stream: MediaStream | null;
+  /** How this member's media reaches us right now. */
+  via: CallTransport;
 }
 
 export interface CallLocalMedia {
@@ -214,6 +234,10 @@ type CallEvents = {
   media: CallLocalMedia;
   /** Participant ids of the members currently speaking, this one included. Sent on change. */
   speaking: string[];
+  /** The transport the call runs on (the server decides it from the call's size). */
+  transport: CallTransport;
+  /** Could not connect to the call's LiveKit room, or lost it. It is retried. */
+  sfuError: unknown;
   ended: CallEndReason;
 };
 
@@ -225,6 +249,11 @@ export interface CallSessionOptions {
   noiseReduction?: boolean;
   /** Where RNNoise's files are served. Without them, noise reduction is unavailable. */
   noiseReducerAssets?: NoiseReducerAssets;
+  /**
+   * Creates LiveKit's end-to-end encryption worker (`livekit-client/e2ee-worker`), for servers
+   * that encrypt calls on LiveKit. Without it, such calls cannot be joined over LiveKit.
+   */
+  createE2eeWorker?: () => Worker;
   logger?: Pick<Console, "debug" | "warn">;
 }
 
@@ -250,10 +279,18 @@ const OFFER_TIMEOUT_MS = 3_000;
 const CONNECT_TIMEOUT_MS = 10_000;
 /** Offering side: rebuild a connection still not up after this long (normally the answerer asks first). */
 const OFFERER_REBUILD_MS = 15_000;
+/** Wait before connecting to LiveKit again after a failure. */
+const SFU_RETRY_MS = 3_000;
 
 /**
- * This participant's side of the room's call: a full mesh with one peer connection to every
- * other member, each sending and receiving a microphone and a camera.
+ * This participant's side of the room's call. Small calls are a full mesh with one peer
+ * connection to every other member, each sending and receiving a microphone and a camera. From
+ * `CALL_SFU_MIN_MEMBERS` members (when the server has LiveKit) the server switches the call's
+ * `transport` to LiveKit, and every member sends once to the SFU instead (`SfuLink`).
+ *
+ * Moving between the two is make-before-break: the new transport connects while the old one keeps
+ * playing, each member is switched over once the new transport carries them, and the old
+ * transport is closed after that (docs/CALLS.md).
  *
  * Both media lines always exist, so turning the camera or microphone on and off, or switching
  * devices, only replaces tracks and never renegotiates. Connection ids, perfect negotiation and
@@ -264,7 +301,16 @@ export class CallSession {
   private readonly client: VibeClient;
   private readonly ice: IceServerCache;
   private readonly logger: CallSessionOptions["logger"];
+  /** Mesh connections, by participant id. */
   private readonly peers = new Map<string, CallPeer>();
+  /** The other members, in the order they joined, as the room state lists them. */
+  private others: CallMember[] = [];
+  private transport: CallTransport = "mesh";
+  private sfu: SfuLink | null = null;
+  private sfuConnecting = false;
+  private sfuFailed = false;
+  private sfuRetryAt = 0;
+  private readonly createE2eeWorker: (() => Worker) | undefined;
   private readonly offs: Array<() => void> = [];
   /** Groups the outgoing tracks under one msid, so receivers keep audio and video in sync. */
   private readonly syncStream = new MediaStream();
@@ -297,6 +343,7 @@ export class CallSession {
     this.cameraTrack = options.stream.getVideoTracks()[0] ?? null;
     this.noiseReducerAssets = options.noiseReducerAssets ?? null;
     this.noiseReduction = (options.noiseReduction ?? false) && this.canReduceNoise();
+    this.createE2eeWorker = options.createE2eeWorker;
     this.watchTrack(this.micTrack);
     this.watchTrack(this.cameraTrack);
     this.rebuildPreview();
@@ -357,6 +404,7 @@ export class CallSession {
     this.onRoom(this.client.room);
     early.splice(0).forEach((signal) => this.onSignal(signal));
     this.emitMedia();
+    this.events.emit("transport", this.transport);
     return call;
   }
 
@@ -368,6 +416,7 @@ export class CallSession {
     this.offs.splice(0).forEach((off) => off());
     for (const entry of this.peers.values()) this.teardown(entry);
     this.peers.clear();
+    this.closeSfu();
     this.meter?.close();
     this.meter = null;
     this.reducer?.close();
@@ -433,12 +482,14 @@ export class CallSession {
     this.publishMedia();
   }
 
+  /** One entry per other member, through whichever transport carries them right now. */
   peerInfo(): CallPeerInfo[] {
-    return [...this.peers.values()].map((entry) => ({
-      participantId: entry.participantId,
-      state: entry.state,
-      stream: entry.stream,
-    }));
+    return this.others.map((member) => this.peerView(member.participantId));
+  }
+
+  /** The transport the call runs on. */
+  get currentTransport(): CallTransport {
+    return this.transport;
   }
 
   // -------------------------------------------------------------------------
@@ -460,21 +511,182 @@ export class CallSession {
       if (!this.rejoining) void this.stop("server", false);
       return;
     }
-    const others = room.call.members.filter((m) => m.participantId !== me);
-    const wanted = new Set(others.map((m) => m.participantId));
+    this.others = room.call.members.filter((m) => m.participantId !== me);
+    if (room.call.transport !== this.transport) {
+      this.transport = room.call.transport;
+      this.events.emit("transport", this.transport);
+    }
+    const wanted = new Set(this.others.map((m) => m.participantId));
     const before = this.peers.size;
     for (const [id, entry] of this.peers) {
       if (!wanted.has(id)) {
         this.teardown(entry);
         this.peers.delete(id);
-        this.loudAt.delete(id);
       }
     }
-    for (const member of others) {
-      if (!this.peers.has(member.participantId)) this.addPeer(member.participantId);
+    for (const id of this.loudAt.keys()) {
+      if (id !== me && !wanted.has(id)) this.loudAt.delete(id);
     }
+    if (this.transport === "mesh") {
+      for (const member of this.others) {
+        if (!this.peers.has(member.participantId)) this.addPeer(member.participantId);
+      }
+    } else {
+      // On LiveKit, no new mesh connections: the existing ones carry on until LiveKit carries
+      // the same people (see retire()).
+      void this.ensureSfu();
+    }
+    this.retire();
     if (this.peers.size !== before) this.applyVideoEncodings();
     this.emitPeers();
+  }
+
+  // -------------------------------------------------------------------------
+  // Transports
+  // -------------------------------------------------------------------------
+
+  /** The mesh connection to a member is up. */
+  private meshReady(participantId: string): boolean {
+    return this.peers.get(participantId)?.state === "connected";
+  }
+
+  /**
+   * LiveKit carries a member: connected, with their tracks subscribed. Someone who sends
+   * nothing (microphone and camera off) is carried as soon as they are in the LiveKit room.
+   */
+  private sfuReady(participantId: string): boolean {
+    const remote = this.sfu?.state === "connected" ? this.sfu.remote(participantId) : null;
+    if (!remote) return false;
+    const member = this.others.find((m) => m.participantId === participantId);
+    return remote.tracks > 0 || !(member?.audio || member?.video);
+  }
+
+  private routeOf(participantId: string): CallTransport {
+    return pickCallRoute(this.transport, {
+      mesh: this.meshReady(participantId),
+      livekit: this.sfuReady(participantId),
+    });
+  }
+
+  private peerView(participantId: string): CallPeerInfo {
+    const mesh = this.peers.get(participantId);
+    const meshView: CallPeerInfo | null = mesh
+      ? { participantId, state: mesh.state, stream: mesh.stream, via: "mesh" }
+      : null;
+    const sfuView: CallPeerInfo | null =
+      this.sfu || this.transport === "livekit"
+        ? {
+            participantId,
+            state: this.sfuPeerState(participantId),
+            stream: this.sfu?.remote(participantId)?.stream ?? null,
+            via: "livekit",
+          }
+        : null;
+    const view = this.routeOf(participantId) === "mesh" ? meshView : sfuView;
+    return (
+      view ??
+      meshView ??
+      sfuView ?? { participantId, state: "connecting", stream: null, via: this.transport }
+    );
+  }
+
+  private sfuPeerState(participantId: string): CallPeerState {
+    const sfu = this.sfu;
+    if (!sfu || sfu.state === "closed") return this.sfuFailed ? "failed" : "connecting";
+    if (sfu.state === "reconnecting") return "reconnecting";
+    if (sfu.state === "connecting") return this.sfuFailed ? "reconnecting" : "connecting";
+    return sfu.remote(participantId) ? "connected" : "connecting";
+  }
+
+  /**
+   * Make before break: on LiveKit, each mesh connection closes once LiveKit carries that member;
+   * back on the mesh, the LiveKit room is left once every member is connected peer to peer.
+   * A member the new transport cannot reach keeps the old one.
+   */
+  private retire(): void {
+    if (this.stopped) return;
+    if (this.transport === "livekit") {
+      let closed = false;
+      for (const [id, entry] of this.peers) {
+        if (!this.sfuReady(id)) continue;
+        this.teardown(entry);
+        this.peers.delete(id);
+        closed = true;
+      }
+      if (closed) this.applyVideoEncodings();
+    } else if (this.sfu && this.others.every((m) => this.meshReady(m.participantId))) {
+      this.closeSfu();
+    }
+  }
+
+  /** Connects to the call's LiveKit room, unless connected, connecting or waiting to retry. */
+  private async ensureSfu(): Promise<void> {
+    if (this.stopped || this.transport !== "livekit" || this.sfu || this.sfuConnecting) return;
+    if (Date.now() < this.sfuRetryAt || !this.client.socket.connected) return;
+    this.sfuConnecting = true;
+    const sessionId = this.sessionIdValue;
+    const link: SfuLink = new SfuLink({
+      createE2eeWorker: this.createE2eeWorker,
+      logger: this.logger,
+      onChange: () => {
+        if (this.sfu !== link) return;
+        this.retire();
+        this.emitPeers();
+      },
+      onClosed: (error) => {
+        if (this.sfu === link) this.sfuLost(error);
+      },
+    });
+    try {
+      const access = await this.client.request("call:livekit:token", {});
+      if (this.stopped || sessionId !== this.sessionIdValue) {
+        link.close();
+        return;
+      }
+      this.sfu = link;
+      void link.update(this.sfuMedia());
+      await link.connect(access);
+      if (this.sfu === link) this.sfuFailed = false;
+    } catch (error) {
+      link.close();
+      if (this.sfu === link || this.sfu === null) this.sfuLost(error);
+    } finally {
+      this.sfuConnecting = false;
+    }
+    this.retire();
+    this.emitPeers();
+  }
+
+  /** The LiveKit connection failed or dropped: try again shortly (from checkHealth). */
+  private sfuLost(error: unknown): void {
+    this.sfu?.close();
+    this.sfu = null;
+    if (this.stopped || this.transport !== "livekit") return;
+    this.sfuRetryAt = Date.now() + SFU_RETRY_MS;
+    // The call just moved back to the mesh and we have not heard yet: nothing is wrong.
+    if (error instanceof AppError && error.code === "LIVEKIT_UNAVAILABLE") return;
+    this.sfuFailed = true;
+    this.logger?.warn("[vibe] could not connect to the call server", error);
+    this.events.emit("sfuError", error);
+    this.emitPeers();
+  }
+
+  private closeSfu(): void {
+    this.sfu?.close();
+    this.sfu = null;
+    this.sfuFailed = false;
+  }
+
+  private sfuMedia(): SfuLocalMedia {
+    return {
+      microphone: this.outgoingMic,
+      microphoneEnabled: this.flags().audio,
+      camera: this.cameraTrack,
+    };
+  }
+
+  private syncSfu(): Promise<void> {
+    return this.sfu?.update(this.sfuMedia()) ?? Promise.resolve();
   }
 
   /** After a socket reconnect: reclaim our seat (or join again) and repair broken connections. */
@@ -487,12 +699,15 @@ export class CallSession {
         // The old call ended while we were away; this is a new one.
         for (const entry of this.peers.values()) this.teardown(entry);
         this.peers.clear();
+        this.closeSfu();
         this.sessionIdValue = call.sessionId;
       }
       this.rejoining = false;
       this.onRoom(this.client.room);
-      for (const entry of this.peers.values()) {
-        if (!entry.offerer && entry.state !== "connected") this.requestConnection(entry);
+      if (this.transport === "mesh") {
+        for (const entry of this.peers.values()) {
+          if (!entry.offerer && entry.state !== "connected") this.requestConnection(entry);
+        }
       }
     } catch (error) {
       this.logger?.warn("[vibe] could not rejoin the call", error);
@@ -601,8 +816,9 @@ export class CallSession {
 
     if (entry.offerer) {
       if (message.type === "restart" && signal.connectionId !== entry.connectionId) {
-        // The other side has no connection matching ours (it reloaded or gave up): start fresh.
-        if (!signal.disconnect) this.connect(entry);
+        // The other side has no connection matching ours (it reloaded or gave up): start fresh,
+        // unless the call is moving to LiveKit, where this connection is on its way out anyway.
+        if (!signal.disconnect && this.transport === "mesh") this.connect(entry);
         return;
       }
       if (signal.connectionId !== entry.connectionId) return;
@@ -637,6 +853,8 @@ export class CallSession {
         entry.state = "connected";
         entry.lastProgressAt = Date.now();
         void this.applySenderParameters(entry);
+        // Back on the mesh, this may be the last member LiveKit was still needed for.
+        if (this.transport === "mesh") queueMicrotask(() => this.retire());
         break;
       case "disconnected":
         entry.state = "reconnecting";
@@ -669,6 +887,7 @@ export class CallSession {
 
   private checkHealth(): void {
     if (this.stopped || this.rejoining) return;
+    if (this.transport === "livekit") void this.ensureSfu();
     const now = Date.now();
     let changed = false;
     for (const entry of this.peers.values()) {
@@ -676,6 +895,8 @@ export class CallSession {
         entry.lastProgressAt = now;
         continue;
       }
+      // On LiveKit the remaining mesh connections are on their way out: never rebuilt.
+      if (this.transport !== "mesh") continue;
       const stuckFor = now - entry.lastProgressAt;
       if (entry.offerer) {
         if (stuckFor > OFFERER_REBUILD_MS) {
@@ -725,6 +946,7 @@ export class CallSession {
 
   private publishMedia(): void {
     this.emitMedia();
+    void this.syncSfu();
     if (!this.sessionIdValue || this.stopped || !this.client.socket.connected) return;
     void this.client.request("call:media:update", this.flags()).catch(() => undefined);
   }
@@ -814,8 +1036,8 @@ export class CallSession {
   }
 
   private async replaceOutgoing(kind: "audio" | "video", track: MediaStreamTrack | null) {
-    await Promise.all(
-      [...this.peers.values()].map(async (entry) => {
+    await Promise.all([
+      ...[...this.peers.values()].map(async (entry) => {
         const transceiver = kind === "audio" ? entry.audio : entry.video;
         try {
           await transceiver?.sender.replaceTrack(track);
@@ -823,7 +1045,9 @@ export class CallSession {
           this.logger?.warn("[vibe] could not replace a call track", error);
         }
       }),
-    );
+      // LiveKit publishes copies; done before the caller stops or retires the old track.
+      this.syncSfu(),
+    ]);
   }
 
   private videoEncoding(): CallVideoEncoding {
@@ -871,10 +1095,18 @@ export class CallSession {
     if (me && this.meter && this.flags().audio && this.meter.level() >= SPEAKING_LEVEL) {
       this.loudAt.set(me, now);
     }
-    for (const entry of this.peers.values()) {
-      if (entry.state !== "connected" || !entry.audio) continue;
-      const [source] = entry.audio.receiver.getSynchronizationSources?.() ?? [];
-      if ((source?.audioLevel ?? 0) >= SPEAKING_LEVEL) this.loudAt.set(entry.participantId, now);
+    for (const member of this.others) {
+      const id = member.participantId;
+      let level: number;
+      if (this.routeOf(id) === "livekit") {
+        level = this.sfu?.audioLevel(id) ?? 0;
+      } else {
+        const entry = this.peers.get(id);
+        if (entry?.state !== "connected" || !entry.audio) continue;
+        const [source] = entry.audio.receiver.getSynchronizationSources?.() ?? [];
+        level = source?.audioLevel ?? 0;
+      }
+      if (level >= SPEAKING_LEVEL) this.loudAt.set(id, now);
     }
     const speaking = [...this.loudAt]
       .filter(([, at]) => now - at < SPEAKING_HOLD_MS)

@@ -12,6 +12,7 @@ import { useScreenStore } from "@/stores/screen-store";
 import { CallAudio } from "./call-audio";
 import { CallLobby } from "./call/call-lobby";
 import { CallStage } from "./call/call-stage";
+import { ChatPanel } from "./chat-panel";
 import { InviteDialog } from "./invite-dialog";
 import { NetflixPanel } from "./netflix-panel";
 import { PeoplePanel } from "./people-panel";
@@ -35,7 +36,13 @@ export function RoomLayout() {
   const { ref, idle } = useIdle<HTMLDivElement>(3_000);
   useShortcutsKey();
   // The people panel follows the room again in the next room.
-  useEffect(() => () => useRoomUiStore.getState().setPeopleOpen(null), []);
+  useEffect(
+    () => () => {
+      useRoomUiStore.getState().setPeopleOpen(null);
+      useRoomUiStore.getState().setChatOpen(false);
+    },
+    [],
+  );
 
   const content = mode === "screen" ? <ScreenStage /> : <NetflixPanel />;
   // Faded, not removed: still clickable and focusable, and back on any pointer movement.
@@ -73,6 +80,7 @@ export function RoomLayout() {
       </main>
       {!theater && !inCall && <RoomDock className={cn(resting)} />}
       <PeoplePanel />
+      <ChatPanel />
       <CallAudio />
       <PresenceTicker />
       <CallLobby />

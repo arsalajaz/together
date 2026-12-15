@@ -1,8 +1,8 @@
 import type { LoggerOptions } from "pino";
 
 /**
- * Structured logging options. Secrets, session tokens, TURN credentials, signaling payloads and
- * client network addresses never reach the log output.
+ * Structured logging options. Secrets, session tokens, TURN and LiveKit credentials, signaling
+ * payloads, chat messages and client network addresses never reach the log output.
  */
 export function loggerOptions(level: string, pretty: boolean): LoggerOptions {
   return {
@@ -22,6 +22,9 @@ export function loggerOptions(level: string, pretty: boolean): LoggerOptions {
         "*.token",
         "*.credential",
         "*.secret",
+        "*.apiSecret",
+        "*.e2eeKey",
+        "*.text",
         "*.sdp",
         "*.candidate",
       ],

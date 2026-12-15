@@ -4,6 +4,7 @@ import rateLimit from "@fastify/rate-limit";
 import { LIMITS, SOCKET_PATH } from "@vibe/shared";
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import { Server } from "socket.io";
+import { LiveKitClient, type LiveKitGateway } from "./calls/livekit";
 import type { ServerConfig } from "./config/env";
 import { systemClock, type Clock } from "./lib/clock";
 import { loggerOptions } from "./lib/logger";
@@ -23,6 +24,8 @@ export interface AppOptions {
   config: ServerConfig;
   clock?: Clock;
   repository?: RoomRepository;
+  /** Replaces the LiveKit client built from `config.livekit` (tests). */
+  livekit?: LiveKitGateway | null;
   /** Disable the periodic sweeper (tests drive `service.sweep()` manually). */
   sweepIntervalMs?: number | null;
   prettyLogs?: boolean;
@@ -90,12 +93,19 @@ export async function buildApp(options: AppOptions): Promise<VibeApp> {
 
   const repository = options.repository ?? new InMemoryRoomRepository();
   const tokens = new SessionTokenService(config.session.secret, config.session.ttlMs, clock);
+  const livekit =
+    options.livekit !== undefined
+      ? options.livekit
+      : config.livekit
+        ? new LiveKitClient(config.livekit, fastify.log)
+        : null;
   const service = new RoomService({
     config,
     repository,
     tokens,
     clock,
     sink: createSink(io),
+    livekit,
     logger: fastify.log,
   });
   const ipLimiter = new RateLimiter<IpRateCategory>(

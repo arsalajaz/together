@@ -60,7 +60,7 @@ export class RateLimiter<Category extends string> {
   }
 }
 
-export type SocketRateCategory = "general" | "signaling" | "clock" | "status";
+export type SocketRateCategory = "general" | "signaling" | "clock" | "status" | "chat";
 export type IpRateCategory = "connection" | "join" | "create";
 
 export const SOCKET_RATE_LIMITS: Record<SocketRateCategory, BucketSpec> = {
@@ -69,6 +69,8 @@ export const SOCKET_RATE_LIMITS: Record<SocketRateCategory, BucketSpec> = {
   signaling: { capacity: 300, refillPerSecond: 60 },
   clock: { capacity: 20, refillPerSecond: 4 },
   status: { capacity: 20, refillPerSecond: 4 },
+  // A short burst of messages, then about one a second.
+  chat: { capacity: 10, refillPerSecond: 1 },
 };
 
 export const IP_RATE_LIMITS: Record<IpRateCategory, BucketSpec> = {

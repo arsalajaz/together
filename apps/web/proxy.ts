@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { readRuntimeConfig } from "@/lib/config";
+import { liveKitConnectSources, readRuntimeConfig } from "@/lib/config";
 
 function originOf(url: string | undefined): string | null {
   if (!url) return null;
@@ -19,6 +19,8 @@ export function proxy(request: NextRequest) {
   const isDev = process.env.NODE_ENV === "development";
   const socketOrigin = originOf(readRuntimeConfig().socketUrl) ?? "http://localhost:4000";
   const socketWs = socketOrigin.replace(/^http/, "ws");
+  // Calls of three or more people go through LiveKit when the server has it configured.
+  const liveKit = liveKitConnectSources(process.env.LIVEKIT_URL);
   // Only force HTTPS subresources when the app itself is served over HTTPS (plain-HTTP LAN
   // deployments would otherwise break).
   const servedOverHttps = (process.env.PUBLIC_WEB_URL ?? "").startsWith("https://");
@@ -32,7 +34,9 @@ export function proxy(request: NextRequest) {
     "img-src 'self' blob: data:",
     "font-src 'self'",
     "media-src 'self' blob:",
-    `connect-src 'self' ${socketOrigin} ${socketWs}`,
+    [`connect-src 'self' ${socketOrigin} ${socketWs}`, ...liveKit].join(" "),
+    // LiveKit's end-to-end encryption worker, bundled with the app.
+    "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

@@ -8,6 +8,7 @@ export * from "./schemas/playback";
 export * from "./schemas/room";
 export * from "./schemas/signaling";
 export * from "./schemas/payloads";
+export * from "./schemas/chat";
 export * from "./sync/clock";
 export * from "./sync/position";
 export * from "./sync/drift";

@@ -1,6 +1,7 @@
 import {
   CLIENT_KINDS,
   type CallState,
+  type ChatMessage,
   type ClientKind,
   type Participant,
   type ParticipantPlaybackStatus,
@@ -40,6 +41,17 @@ export interface RoomRecord {
   call: CallState;
   /** Call members whose web client disconnected, and when (grace period running). */
   callDisconnectedAt: Map<string, number>;
+  /**
+   * When a call on LiveKit became smaller than `CALL_SFU_MIN_MEMBERS`: it goes back to the mesh
+   * once that has lasted a while, so someone leaving and rejoining does not move everyone twice.
+   */
+  callShrankAt: number | null;
+  /** The current call's end-to-end encryption key (LiveKit with `LIVEKIT_E2EE`), never public. */
+  callE2eeKey: string | null;
+  /** Participants given LiveKit access for the current call: removed from LiveKit when they leave. */
+  callLiveKitMembers: Set<string>;
+  /** Recent chat messages, oldest first (at most `LIMITS.chatHistoryMax`). Memory only. */
+  chat: ChatMessage[];
   playback: PlaybackState;
   settings: RoomSettings;
   createdAt: number;

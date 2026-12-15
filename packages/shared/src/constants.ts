@@ -19,7 +19,17 @@ export const LIMITS = {
    * microphone to everyone else, so upload and encoder work grow with each member.
    */
   callMembersMax: 8,
+  /** Longest chat message, in characters. */
+  chatMessageMaxLength: 500,
+  /** Chat messages a room remembers (the oldest are dropped). Kept in server memory only. */
+  chatHistoryMax: 100,
 } as const;
+
+/**
+ * From this many members, a call moves from the peer-to-peer mesh to the LiveKit SFU (when the
+ * server has LiveKit configured). Below it, the call goes back to the mesh after a short delay.
+ */
+export const CALL_SFU_MIN_MEMBERS = 3;
 
 export const DEFAULTS = {
   roomMaxParticipants: 2,

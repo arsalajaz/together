@@ -13,6 +13,7 @@ import {
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { resolveCallLayout } from "@/lib/call-layout";
 import { enableAutoPopout } from "@/services/call-popout-service";
+import { useCallStore } from "@/stores/call-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { CallControls } from "./call-controls";
 import { CallPopout } from "./call-popout";
@@ -34,6 +35,7 @@ export function CallStage({ content, resting = false }: { content: ReactNode; re
   const input = useLayoutInput(stageContent !== null);
   const preferredPlacement = usePreferencesStore((s) => s.callStripPlacement);
   const fillScreen = usePreferencesStore((s) => s.callFillScreen);
+  const transport = useCallStore((s) => s.transport);
   // No room for a column of tiles on phones: they go below instead.
   const wide = useMediaQuery("(min-width: 768px)");
   const placement =
@@ -94,6 +96,7 @@ export function CallStage({ content, resting = false }: { content: ReactNode; re
           )}
           style={{ [CONTROLS_INSET]: `${controlsInset}px` } as CSSProperties}
           data-testid="call-stage"
+          data-transport={transport}
           data-fullscreen={fullscreen}
           data-fill={fill}
         >
