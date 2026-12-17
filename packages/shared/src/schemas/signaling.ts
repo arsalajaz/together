@@ -73,6 +73,17 @@ export const restartRequestSchema = z.object({
   ...signalBase,
   to: peerAddressSchema,
 });
+/** Directional camera ceilings. Only these coarse choices cross the signaling channel. */
+export const callQualitySchema = z.object({
+  sessionId: sessionIdSchema,
+  to: peerAddressSchema,
+  send: z.int().min(0).max(5),
+  receive: z.int().min(0).max(5),
+  congestion: z.int().min(0).max(5),
+});
+export type CallQualityRequest = z.infer<typeof callQualitySchema>;
+export type CallQualityMessage = Relayed<CallQualityRequest>;
+
 export const disconnectRequestSchema = z.object({
   ...signalBase,
   to: peerAddressSchema,

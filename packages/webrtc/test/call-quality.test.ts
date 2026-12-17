@@ -1,0 +1,233 @@
+import { DEFAULT_QUALITY_SETTINGS } from "@vibe/shared";
+import { describe, expect, it, vi } from "vitest";
+import {
+  cameraLimit,
+  enableOpusVoice,
+  LinkQuality,
+  PAUSED,
+  shareBudget,
+  StatsParser,
+  tileLimit,
+  type StreamStats,
+} from "../src";
+import { CallNetwork, MediaPath, tuneVoiceBuffer } from "../src/call-network";
+
+function sample(timestamp: number, loss = 0, k: number | null = null): StreamStats {
+  return {
+    ...new StatsParser().parse(
+      [
+        { id: "out", type: "outbound-rtp", kind: "video", timestamp },
+        { id: "voice", type: "outbound-rtp", kind: "audio", timestamp },
+        {
+          id: "report",
+          type: "remote-inbound-rtp",
+          kind: "audio",
+          timestamp,
+          fractionLost: loss / 100,
+        },
+      ],
+      "outbound",
+      "connected",
+    ),
+    availableOutgoingKbps: k,
+  };
+}
+
+describe("call bandwidth policy", () => {
+  it("preserves HD on fast links even with a long RTT, a quiet camera and brief loss", () => {
+    const link = new LinkQuality();
+    for (let t = 1; t <= 80; t++) {
+      const s = sample(t, t % 5 === 0 ? 10 : 0, t % 2 ? 80 : null);
+      s.rttMs = 430;
+      s.video!.qualityLimitationReason = "cpu";
+      s.video!.fps = 2;
+      expect(link.observe(s)).toBe(0);
+    }
+    expect(cameraLimit(link.level, 720)).toEqual({
+      active: true,
+      maxBitrate: 1500000,
+      maxFramerate: 30,
+      scaleResolutionDownBy: 1,
+    });
+    expect(shareBudget(DEFAULT_QUALITY_SETTINGS, 0)).toEqual({
+      video: DEFAULT_QUALITY_SETTINGS,
+      audio: 192000,
+    });
+  });
+
+  it("lets WebRTC probe from a low start without imposing an application cap", () => {
+    const link = new LinkQuality();
+    [80, 90, 100, 120, 140, 180, 240, 320, 430, 590, 800, 1100, 1500].forEach((k, index) => {
+      const s = sample(index + 1, 0, k);
+      s.video!.qualityLimitationReason = "bandwidth";
+      expect(link.observe(s)).toBe(0);
+    });
+  });
+
+  it.each([
+    [1200, 1, 800],
+    [600, 2, 400],
+    [450, 3, 200],
+    [200, 4, 100],
+    [110, 5, 100],
+  ])("caps bandwidth-limited cameras at %i kbps of available upload", (kbps, level, target) => {
+    const link = new LinkQuality();
+    for (let t = 1; t <= 8; t++) {
+      const report = sample(t, 0, kbps);
+      report.video!.qualityLimitationReason = "bandwidth";
+      link.observe(report);
+    }
+    expect(link.level).toBe(level);
+    expect(cameraLimit(link.level, 120)).toMatchObject({
+      active: level !== PAUSED,
+      maxBitrate: target * 1000,
+      scaleResolutionDownBy: 1,
+    });
+  });
+
+  it("steps down only on sustained congestion, holds and recovers one step every 12 good samples", () => {
+    const link = new LinkQuality();
+    expect(link.observe(sample(1, 9))).toBe(0);
+    expect(link.observe(sample(1, 9))).toBe(0);
+    expect(link.observe(sample(2, 9))).toBe(4);
+    for (let t = 3; t < 14; t++) expect(link.observe(sample(t))).toBe(4);
+    expect(link.observe(sample(14))).toBe(3);
+    for (let t = 15; t <= 50; t++) link.observe(sample(t));
+    expect(link.level).toBe(0);
+  });
+
+  it("protects late voice immediately, releases the jitter hint and probes after pausing", () => {
+    const link = new LinkQuality();
+    const report = sample(1);
+    report.direction = "inbound";
+    report.audio!.concealedPercent = 21;
+    report.audio!.jitterMs = 40;
+    const receiver = { jitterBufferTarget: null } as RTCRtpReceiver;
+    expect(link.observe(report)).toBe(PAUSED);
+    tuneVoiceBuffer(receiver, link);
+    expect(receiver.jitterBufferTarget).toBe(100);
+    for (let t = 2; t <= 61; t++) link.observe(sample(t));
+    tuneVoiceBuffer(receiver, link);
+    expect(receiver.jitterBufferTarget).toBeNull();
+    expect(link.level).toBe(0);
+    expect(() => tuneVoiceBuffer({} as RTCRtpReceiver, link)).not.toThrow();
+  });
+
+  it("isolates directions, viewers, group publishing, preferences and layout", () => {
+    const network = new CallNetwork();
+    network.sync(new Set(["a", "b"]));
+    const a = network.members.get("a")!;
+    a.layout = PAUSED;
+    a.remote = { send: 0, receive: 4, congestion: 0 };
+    expect(network.diagnostics("a", "mesh")).toMatchObject({
+      receiveLevel: 5,
+      sendLevel: 4,
+      congestion: 0,
+    });
+    expect(network.sharePressure("mesh").viewers[0]?.level).toBe(0);
+    expect(network.diagnostics("b", "mesh")).toMatchObject({ receiveLevel: 0, sendLevel: 0 });
+    a.mesh.up.level = 3;
+    expect(network.sharePressure("mesh").viewers.map((v) => v.level)).toEqual([3, 0]);
+    expect(network.sharePressure("livekit").viewers.map((v) => v.level)).toEqual([0, 0]);
+    network.publisher.up.level = 3;
+    expect(network.diagnostics("b", "livekit")).toMatchObject({ sendLevel: 3, receiveLevel: 0 });
+    network.mode = "saver";
+    expect(network.diagnostics("b", "mesh")).toMatchObject({ sendLevel: 2, receiveLevel: 2 });
+    network.mode = "audio";
+    expect(network.diagnostics("b", "mesh")).toMatchObject({ sendLevel: 5, receiveLevel: 5 });
+    network.sync(new Set(["b"]));
+    expect(network.members.has("a")).toBe(false);
+  });
+
+  it("preserves main quality, scales thumbnails and pauses hidden tiles", () => {
+    expect(tileLimit(384, 216, true, 1)).toBe(0);
+    expect(tileLimit(320, 180, false, 1)).toBe(4);
+    expect(tileLimit(320, 180, false, 2)).toBe(2);
+    expect(tileLimit(0, 0, false, 1)).toBe(PAUSED);
+  });
+  it("leaves manual share caps intact under pressure and does not change the saved preset", () => {
+    const settings = { ...DEFAULT_QUALITY_SETTINGS, maxBitrateKbps: 700 };
+    expect(shareBudget(settings, 3)).toMatchObject({
+      video: { maxBitrateKbps: 700 },
+      audio: 96000,
+    });
+    expect(shareBudget(settings, 5).video.maxBitrateKbps).toBe(250);
+    expect(shareBudget(settings, 0).video).toEqual(settings);
+    expect(settings.maxBitrateKbps).toBe(700);
+  });
+});
+
+describe("call reports and speech", () => {
+  it("computes concealment, jitter buffer and freeze deltas and tolerates counter resets", () => {
+    const parser = new StatsParser();
+    const receive = (t: number, n: number) =>
+      parser.parse(
+        [
+          {
+            id: "a",
+            type: "inbound-rtp",
+            kind: "audio",
+            timestamp: t,
+            totalSamplesReceived: n * 48000,
+            concealedSamples: n * 480,
+            jitterBufferEmittedCount: n * 48000,
+            jitterBufferDelay: n * 2400,
+          },
+          {
+            id: "v",
+            type: "inbound-rtp",
+            kind: "video",
+            timestamp: t,
+            totalFreezesDuration: n * 0.5,
+          },
+        ],
+        "inbound",
+        "connected",
+      );
+    expect(receive(1, 5).audio?.concealedPercent).toBeNull();
+    const result = receive(2, 6);
+    expect(result.audio).toMatchObject({ concealedPercent: 1, bufferMs: 50 });
+    expect(result.video?.frozenMs).toBe(500);
+    expect(receive(3, 1).audio?.concealedPercent).toBeNull();
+  });
+
+  it("shares one getStats call and ignores stale remote feedback and failed polls", async () => {
+    const path = new MediaPath();
+    let t = 0;
+    const read = vi.fn(async () => [
+      new Map([
+        ["a", { id: "a", type: "outbound-rtp", kind: "audio", timestamp: ++t }],
+        [
+          "remote",
+          {
+            id: "remote",
+            type: "remote-inbound-rtp",
+            kind: "audio",
+            timestamp: 1,
+            fractionLost: 0.25,
+          },
+        ],
+        ["in", { id: "in", type: "inbound-rtp", kind: "audio", timestamp: t, jitter: 0.02 }],
+      ]) as unknown as RTCStatsReport,
+    ]);
+    await Promise.all([path.sample(read), path.sample(read)]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(path.up.latest?.audio?.packetLossPercent).toBe(25);
+    expect(path.down.latest?.audio?.jitterMs).toBe(20);
+    await path.sample(read);
+    expect(path.up.latest?.audio?.packetLossPercent).toBeNull();
+    await path.sample(async () => {
+      throw new Error("closed");
+    });
+    expect(path.up.level).toBe(0);
+  });
+
+  it("requests mono, FEC and DTX only for Opus and preserves other options", () => {
+    const original =
+      "a=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=0\r\na=rtpmap:63 red/48000/2\r\n";
+    const voice = enableOpusVoice(original);
+    expect(voice).toContain("minptime=10;useinbandfec=1;stereo=0;usedtx=1");
+    expect(enableOpusVoice(voice)).toBe(voice);
+    expect(enableOpusVoice("a=rtpmap:0 PCMU/8000")).toBe("a=rtpmap:0 PCMU/8000");
+  });
+});

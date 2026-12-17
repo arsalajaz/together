@@ -158,6 +158,8 @@ export default defineBackground(() => {
       case "ping":
         await refreshSession();
         return toExtensionStatus(version, session, netflixStatus, persisted.netflixTabId !== null);
+      case "share:budget":
+        return session.sharing.active && (await hasOffscreen()) ? toOffscreen(req) : null;
       case "session:handoff":
         if (
           persisted.session?.roomId === req.roomId &&

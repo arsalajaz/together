@@ -10,12 +10,17 @@ export interface VideoStats {
   packetLossPercent: number | null;
   jitterMs: number | null;
   framesDropped: number | null;
+  /** New time frozen since the preceding report. */
+  frozenMs: number | null;
   codec: string | null;
   /** Outbound only: why the encoder is limiting quality (cpu, bandwidth, …). */
   qualityLimitationReason: string | null;
 }
 
 export interface AudioStats {
+  /** Portion of the last interval the receiver had to synthesize. */
+  concealedPercent: number | null;
+  bufferMs: number | null;
   bitrateKbps: number | null;
   packetLossPercent: number | null;
   jitterMs: number | null;
@@ -46,14 +51,24 @@ interface Counters {
   bytes: number;
   packets: number;
   lost: number;
+  samples: number | null;
+  concealed: number | null;
+  delay: number | null;
+  emitted: number | null;
+  frozen: number | null;
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
+function delta(current: number | null, previous?: number | null): number | null {
+  return current !== null && previous != null && current >= previous ? current - previous : null;
+}
+
 /** Parses one getStats() report into UI-friendly numbers, using the previous sample for rates. */
 export class StatsParser {
   private prev = new Map<string, Counters>();
+  private feedback = new Map<string, number>();
 
   parse(
     entries: Iterable<StatsEntry>,
@@ -73,17 +88,25 @@ export class StatsParser {
     let remoteCandidateType: string | null = null;
     let transportProtocol: string | null = null;
     let timestamp = 0;
-    let remoteLossPercent: Record<string, number | null> = {};
+    const remoteLossPercent: Record<string, number> = {};
+    const remoteJitter: Record<string, number> = {};
+    let selectedPair: string | null = null;
+    let totalVideoKbps: number | null = null;
 
     // Remote-inbound reports carry loss/RTT as seen by the receiver, for outbound streams.
     for (const entry of byId.values()) {
-      if (entry.type === "remote-inbound-rtp") {
+      if (entry.type === "transport")
+        selectedPair = str(entry.selectedCandidatePairId) ?? selectedPair;
+      if (entry.type === "remote-inbound-rtp" && direction === "outbound") {
+        // RTCP may report less often than we poll. Never count one loss burst repeatedly.
+        if (this.feedback.get(entry.id) === entry.timestamp) continue;
+        this.feedback.set(entry.id, entry.timestamp);
         const kind = str(entry.kind) ?? "video";
         const fraction = num(entry.fractionLost);
-        remoteLossPercent = {
-          ...remoteLossPercent,
-          [kind]: fraction === null ? null : fraction * 100,
-        };
+        if (fraction !== null)
+          remoteLossPercent[kind] = Math.max(remoteLossPercent[kind] ?? 0, fraction * 100);
+        const jitter = num(entry.jitter);
+        if (jitter !== null) remoteJitter[kind] = jitter;
         const rtt = num(entry.roundTripTime);
         if (rtt !== null && rttMs === null) rttMs = rtt * 1000;
       }
@@ -98,7 +121,18 @@ export class StatsParser {
           num(direction === "inbound" ? entry.packetsReceived : entry.packetsSent) ?? 0;
         const lost = num(entry.packetsLost) ?? 0;
         const previous = this.prev.get(entry.id);
-        this.prev.set(entry.id, { timestamp: entry.timestamp, bytes, packets, lost });
+        const counters = {
+          timestamp: entry.timestamp,
+          bytes,
+          packets,
+          lost,
+          samples: num(entry.totalSamplesReceived),
+          concealed: num(entry.concealedSamples),
+          delay: num(entry.jitterBufferDelay),
+          emitted: num(entry.jitterBufferEmittedCount),
+          frozen: num(entry.totalFreezesDuration),
+        };
+        this.prev.set(entry.id, counters);
         const seconds = previous ? (entry.timestamp - previous.timestamp) / 1000 : 0;
         const bitrateKbps =
           previous && seconds > 0
@@ -115,9 +149,18 @@ export class StatsParser {
         }
         const codecEntry = typeof entry.codecId === "string" ? byId.get(entry.codecId) : undefined;
         const codec = codecEntry ? (str(codecEntry.mimeType)?.split("/")[1] ?? null) : null;
-        const jitter = num(entry.jitter);
+        const jitter = num(entry.jitter) ?? remoteJitter[kind ?? ""] ?? null;
 
         if (kind === "video") {
+          // Multiple simulcast layers may be present. Report the largest active layer and
+          // aggregate the actual traffic without adding independent bandwidth estimates.
+          if (bitrateKbps !== null) totalVideoKbps = (totalVideoKbps ?? 0) + bitrateKbps;
+          if (
+            entry.active === false ||
+            (video && (video.height ?? 0) > (num(entry.frameHeight) ?? 0) && video.bitrateKbps)
+          )
+            continue;
+          const frozen = delta(counters.frozen, previous?.frozen);
           video = {
             width: num(entry.frameWidth),
             height: num(entry.frameHeight),
@@ -126,11 +169,19 @@ export class StatsParser {
             packetLossPercent,
             jitterMs: jitter === null ? null : jitter * 1000,
             framesDropped: num(entry.framesDropped),
+            frozenMs: frozen === null ? null : frozen * 1000,
             codec,
             qualityLimitationReason: str(entry.qualityLimitationReason),
           };
         } else if (kind === "audio") {
+          const samples = delta(counters.samples, previous?.samples);
+          const concealed = delta(counters.concealed, previous?.concealed);
+          const emitted = delta(counters.emitted, previous?.emitted);
+          const delay = delta(counters.delay, previous?.delay);
           audio = {
+            concealedPercent:
+              samples && concealed !== null ? Math.min(100, (100 * concealed) / samples) : null,
+            bufferMs: emitted && delay !== null ? (1000 * delay) / emitted : null,
             bitrateKbps,
             packetLossPercent,
             jitterMs: jitter === null ? null : jitter * 1000,
@@ -139,7 +190,9 @@ export class StatsParser {
         }
       } else if (
         entry.type === "candidate-pair" &&
-        (entry.nominated === true || entry.selected === true) &&
+        (selectedPair
+          ? entry.id === selectedPair
+          : entry.nominated === true || entry.selected === true) &&
         entry.state === "succeeded"
       ) {
         const rtt = num(entry.currentRoundTripTime);
@@ -158,6 +211,7 @@ export class StatsParser {
       }
     }
 
+    if (video) video.bitrateKbps = totalVideoKbps;
     const connectionType: ConnectionType =
       localCandidateType === null && remoteCandidateType === null
         ? "unknown"
@@ -194,6 +248,7 @@ export class StatsParser {
 
   reset(): void {
     this.prev.clear();
+    this.feedback.clear();
   }
 }
 

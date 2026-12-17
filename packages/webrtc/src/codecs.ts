@@ -63,6 +63,7 @@ export function orderCodecs<T extends CodecLike>(
  */
 export async function rankCodecsForHardware(
   preset: QualityPreset,
+  requireSmooth = false,
 ): Promise<Array<Exclude<VideoCodecPreference, "auto">>> {
   const supported = browserVideoCodecs();
   const capabilities = typeof navigator !== "undefined" ? navigator.mediaCapabilities : undefined;
@@ -86,7 +87,10 @@ export async function rankCodecsForHardware(
           });
           return {
             codec,
-            score: (info.supported ? 1 : 0) + (info.powerEfficient ? 2 : 0) + (info.smooth ? 1 : 0),
+            score:
+              requireSmooth && !(info.supported && info.smooth && info.powerEfficient)
+                ? 0
+                : (info.supported ? 1 : 0) + (info.powerEfficient ? 2 : 0) + (info.smooth ? 1 : 0),
           };
         } catch {
           return { codec, score: 0 };

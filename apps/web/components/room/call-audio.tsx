@@ -13,18 +13,21 @@ export function CallAudio() {
   return (
     <>
       {peers.map((peer) =>
-        peer.stream ? <PeerAudio key={peer.participantId} stream={peer.stream} /> : null,
+        peer.stream?.getAudioTracks()[0] ? (
+          <PeerAudio key={peer.participantId} track={peer.stream.getAudioTracks()[0]!} />
+        ) : null,
       )}
     </>
   );
 }
 
-function PeerAudio({ stream }: { stream: MediaStream }) {
+function PeerAudio({ track }: { track: MediaStreamTrack }) {
   const ref = useRef<HTMLAudioElement>(null);
   useEffect(() => {
     const audio = ref.current;
     if (!audio) return;
-    audio.srcObject = stream;
+    // Changes to the camera subscription must not interrupt playout.
+    audio.srcObject = new MediaStream([track]);
     audio.play().catch((error: unknown) => {
       // Joining is a click, so this is rare; one more click on the page allows sound.
       if (!(error instanceof DOMException) || error.name !== "NotAllowedError") return;
@@ -34,6 +37,6 @@ function PeerAudio({ stream }: { stream: MediaStream }) {
         action: { label: "Turn on sound", onClick: () => void audio.play().catch(() => undefined) },
       });
     });
-  }, [stream]);
+  }, [track]);
   return <audio ref={ref} autoPlay data-testid="call-audio" />;
 }

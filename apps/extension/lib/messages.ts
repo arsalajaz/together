@@ -25,7 +25,11 @@ import {
   titleSchema,
   viewingModeSchema,
 } from "@vibe/shared";
-import { extensionStatusSchema, pageRequestSchema } from "@vibe/shared/extension-protocol";
+import {
+  extensionStatusSchema,
+  pageRequestSchema,
+  shareBudgetRequestSchema,
+} from "@vibe/shared/extension-protocol";
 import { z } from "zod";
 
 const commandBase = { commandId: commandIdSchema, baseRevision: z.number().int().nonnegative() };
@@ -203,6 +207,7 @@ export type BackgroundRequest = z.infer<typeof backgroundRequestSchema>;
 // ---------------------------------------------------------------------------
 
 export const offscreenRequestSchema = z.discriminatedUnion("type", [
+  shareBudgetRequestSchema,
   z.object({ type: z.literal("state:get") }),
   z.object({
     type: z.literal("session:resume"),

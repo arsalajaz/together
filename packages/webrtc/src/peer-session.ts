@@ -1,5 +1,5 @@
 import { SerialQueue } from "@vibe/shared/playback";
-import { enableOpusStereo } from "./sdp";
+import { enableOpusStereo, enableOpusVoice } from "./sdp";
 
 export type SignalMessage =
   | { type: "description"; description: RTCSessionDescriptionInit }
@@ -49,6 +49,7 @@ export class PeerSession {
   private renegotiationPending = false;
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private restarts = 0;
+  private lastRestart = -Infinity;
   private disconnectedTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
 
@@ -105,7 +106,8 @@ export class PeerSession {
 
   /** Restart ICE (offering side) or ask the remote side to do it. */
   restartIce(): void {
-    if (this.closed) return;
+    if (this.closed || Date.now() - this.lastRestart < 1_000) return;
+    this.lastRestart = Date.now();
     if (this.options.polite) {
       this.options.signal({ type: "restart" });
     } else {
@@ -159,6 +161,13 @@ export class PeerSession {
     this.options.onStateChange?.("closed");
   }
 
+  private localDescription(description: RTCSessionDescription): RTCSessionDescriptionInit {
+    const payload = description.toJSON();
+    if (this.options.opusStereo === false && payload.sdp)
+      payload.sdp = enableOpusVoice(payload.sdp);
+    return payload;
+  }
+
   private async negotiate(): Promise<void> {
     if (this.closed) return;
     try {
@@ -169,7 +178,7 @@ export class PeerSession {
       if (this.pc.localDescription) {
         this.options.signal({
           type: "description",
-          description: this.pc.localDescription.toJSON(),
+          description: this.localDescription(this.pc.localDescription),
         });
       }
     } catch (error) {
@@ -209,7 +218,7 @@ export class PeerSession {
       if (this.pc.localDescription) {
         this.options.signal({
           type: "description",
-          description: this.pc.localDescription.toJSON(),
+          description: this.localDescription(this.pc.localDescription),
         });
       }
     }
@@ -245,6 +254,7 @@ export class PeerSession {
     this.options.onStateChange?.(state);
     if (state === "connected") {
       this.restarts = 0;
+      this.lastRestart = -Infinity;
       if (this.disconnectedTimer) clearTimeout(this.disconnectedTimer);
       this.disconnectedTimer = null;
     } else if (state === "disconnected") {
@@ -259,7 +269,8 @@ export class PeerSession {
 
   private recover(): void {
     if (this.closed) return;
-    if (this.restarts >= (this.options.maxRestarts ?? 5)) return;
+    if (this.restarts >= (this.options.maxRestarts ?? 5) || Date.now() - this.lastRestart < 1000)
+      return;
     this.restarts += 1;
     this.restartIce();
   }

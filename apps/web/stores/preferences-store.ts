@@ -1,4 +1,5 @@
 import { DEFAULT_QUALITY_SETTINGS, qualitySettingsSchema } from "@vibe/shared";
+import { CALL_MODES } from "@vibe/webrtc";
 import { z } from "zod";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -14,6 +15,7 @@ const preferencesSchema = z.object({
   callMicrophone: z.boolean(),
   /** Join calls with the camera on. */
   callCamera: z.boolean(),
+  callMode: z.enum(CALL_MODES),
   /** "Reduce background noise": clean the microphone with RNNoise in calls. */
   callNoiseReduction: z.boolean(),
   /** Chosen devices (null: the browser's default). Device ids are specific to this site. */
@@ -47,6 +49,7 @@ const defaults: Preferences = {
   callMicrophone: true,
   // Off until chosen: the call lobby shows a preview before anyone sees you.
   callCamera: false,
+  callMode: "auto",
   callNoiseReduction: true,
   microphoneId: null,
   cameraId: null,

@@ -1,5 +1,6 @@
 export * from "./audio-level";
 export * from "./call";
+export * from "./call-quality";
 export * from "./capture";
 export * from "./codecs";
 export * from "./noise-reduction";

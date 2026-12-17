@@ -1,5 +1,6 @@
 "use client";
 
+import { PAUSED } from "@vibe/webrtc";
 import { PortalContainer } from "@vibe/ui/components/portal-container";
 import { cn } from "@vibe/ui/lib/utils";
 import {
@@ -14,6 +15,7 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import { resolveCallLayout } from "@/lib/call-layout";
 import { enableAutoPopout } from "@/services/call-popout-service";
 import { useCallStore } from "@/stores/call-store";
+import { useRoomStore } from "@/stores/room-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { CallControls } from "./call-controls";
 import { CallPopout } from "./call-popout";
@@ -100,6 +102,7 @@ export function CallStage({ content, resting = false }: { content: ReactNode; re
           data-fullscreen={fullscreen}
           data-fill={fill}
         >
+          <NetworkNotice />
           <StageBody
             input={input}
             layout={layout}
@@ -140,5 +143,25 @@ export function CallStage({ content, resting = false }: { content: ReactNode; re
       {stageContent === "viewing" && !contentShown && <ShareAudio />}
       <CallPopout />
     </CallStageContext>
+  );
+}
+
+function NetworkNotice() {
+  const mode = usePreferencesStore((s) => s.callMode);
+  const level = useCallStore((s) => Math.max(0, ...s.network.map((n) => n.congestion)));
+  const hasVideo = useRoomStore((s) => s.room?.call.members.some((m) => m.video));
+  if (mode === "audio" || !hasVideo || !level) return null;
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3"
+      role="status"
+      data-testid="call-network-notice"
+    >
+      <span className="rounded-full bg-black/75 px-3 py-1.5 text-center text-xs text-white">
+        {level === PAUSED
+          ? "Weak connection. Video paused to keep audio clear."
+          : "Weak connection. Reducing video quality to keep audio clear."}
+      </span>
+    </div>
   );
 }

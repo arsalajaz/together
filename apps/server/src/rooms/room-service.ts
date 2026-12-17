@@ -628,11 +628,12 @@ export class RoomService {
     ctx: ConnectionContext,
     sessionId: string,
     to: PeerAddress,
+    callOnly = false,
   ): { socketId: string; from: PeerAddress } {
     const { room } = this.requireMember(ctx);
     const call = room.call.sessionId !== null && room.call.sessionId === sessionId;
     const screen = room.screen.status === "live" && room.screen.sessionId === sessionId;
-    if (!call && !screen) throw new AppError("NO_ACTIVE_SESSION");
+    if (!call && (callOnly || !screen)) throw new AppError("NO_ACTIVE_SESSION");
     const from: PeerAddress = { participantId: ctx.participantId, client: ctx.client };
     if (to.participantId === from.participantId) throw new AppError("INVALID_TARGET");
     if (call) {

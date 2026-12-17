@@ -7,7 +7,10 @@ import {
   stopStream,
   type DisplayCaptureOptions,
   type PresenterEndReason,
+  type SharePressure,
 } from "@vibe/webrtc";
+import { sharePressureSchema } from "@vibe/shared/extension-protocol";
+import { extensionBridge } from "./extension-bridge";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useDiagnosticsStore } from "@/stores/diagnostics-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
@@ -82,6 +85,14 @@ export async function startSharing(client: VibeClient, choice: CaptureChoice = {
     hasAudio: session.hasAudio,
     audioEnabled: prefs.shareAudio,
   });
+}
+
+export async function coordinateCall(sessionId: string, pressure: SharePressure) {
+  if (presenter?.sessionId === sessionId) return presenter.coordinateCall(pressure);
+  if (useRoomStore.getState().room?.screen.presenterClient !== "extension") return null;
+  const reply = await extensionBridge.request({ type: "share:budget", sessionId, pressure });
+  const parsed = sharePressureSchema.safeParse(reply);
+  return parsed.success ? parsed.data : null;
 }
 
 export async function stopSharing(): Promise<void> {

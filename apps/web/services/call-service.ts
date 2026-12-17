@@ -4,6 +4,9 @@ import {
   captureCallMedia,
   captureCamera,
   captureMicrophone,
+  tileLimit,
+  PAUSED,
+  type CallMode,
   type CallEndReason,
   type NoiseReducerAssets,
 } from "@vibe/webrtc";
@@ -13,6 +16,7 @@ import { useConnectionStore } from "@/stores/connection-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
+import { coordinateCall } from "./screen-share-service";
 import { closeCallPopout } from "./call-popout-service";
 
 /** RNNoise's files, copied into public/ by scripts/copy-rnnoise.mjs. */
@@ -72,7 +76,7 @@ export async function joinCall(client: VibeClient, preview?: MediaStream): Promi
     ? { stream: preview, audioError: null, videoError: null }
     : await captureCallMedia({
         audio: prefs.callMicrophone,
-        video: prefs.callCamera,
+        video: prefs.callMode !== "audio" && prefs.callCamera,
         audioDeviceId: prefs.microphoneId,
         videoDeviceId: prefs.cameraId,
       });
@@ -80,13 +84,19 @@ export async function joinCall(client: VibeClient, preview?: MediaStream): Promi
   const call = new CallSession({
     client,
     stream: capture.stream,
+    mode: prefs.callMode,
+    sharePressure: coordinateCall,
     noiseReduction: prefs.callNoiseReduction,
     noiseReducerAssets: NOISE_REDUCER_ASSETS,
     createE2eeWorker,
     logger: console,
   });
   session = call;
-  call.events.on("peers", (peers) => useCallStore.getState().set({ peers }));
+  call.events.on("network", (network) => useCallStore.getState().set({ network }));
+  call.events.on("peers", (peers) => {
+    useCallStore.getState().set({ peers });
+    scheduleLayout();
+  });
   call.events.on("transport", (transport) => useCallStore.getState().set({ transport }));
   call.events.on("sfuError", (error) =>
     serverErrorListeners.forEach((listener) => listener(error)),
@@ -143,10 +153,69 @@ export async function toggleMicrophone(): Promise<void> {
   usePreferencesStore.getState().update({ callMicrophone: true });
 }
 
+export async function setCallMode(mode: CallMode) {
+  // Switching back to Automatic must never reopen a released camera.
+  usePreferencesStore
+    .getState()
+    .update({ callMode: mode, ...(mode === "audio" && { callCamera: false }) });
+  await session?.setMode(mode);
+}
+
+const tiles = new Map<HTMLElement, { id: string; level: number }>();
+let scheduled: ReturnType<typeof setTimeout> | null = null;
+function scheduleLayout() {
+  if (scheduled) return;
+  scheduled = setTimeout(() => {
+    scheduled = null;
+    const limits = new Map<string, number>();
+    for (const { id, level } of tiles.values())
+      limits.set(id, Math.min(level, limits.get(id) ?? PAUSED));
+    if (useCallStore.getState().joined) session?.setLayout(limits);
+  }, 180);
+}
+
+/** Observe the tile container even when video is paused, so revealing it resumes delivery.
+ * The stage and document picture-in-picture window can show the same person. */
+export function observeCallTile(element: HTMLElement, id: string, main: boolean) {
+  const doc = element.ownerDocument;
+  let visible = true;
+  const refresh = () => {
+    const level =
+      !visible || doc.hidden
+        ? PAUSED
+        : tileLimit(
+            element.clientWidth,
+            element.clientHeight,
+            main,
+            doc.defaultView?.devicePixelRatio ?? 1,
+          );
+    if (tiles.get(element)?.level === level) return;
+    tiles.set(element, { id, level });
+    scheduleLayout();
+  };
+  const resize = new ResizeObserver(refresh);
+  const intersection = new IntersectionObserver(([entry]) => {
+    visible = !!entry?.isIntersecting;
+    refresh();
+  });
+  doc.addEventListener("visibilitychange", refresh);
+  resize.observe(element);
+  intersection.observe(element);
+  refresh();
+  return () => {
+    doc.removeEventListener("visibilitychange", refresh);
+    resize.disconnect();
+    intersection.disconnect();
+    tiles.delete(element);
+    scheduleLayout();
+  };
+}
+
 /** Turn the camera on (asking for it) or off (releasing it, so its light goes off). */
 export async function toggleCamera(): Promise<void> {
   const call = session;
   if (!call) return;
+  if (usePreferencesStore.getState().callMode === "audio") return;
   if (call.media.video) {
     await call.setCamera(null);
     usePreferencesStore.getState().update({ callCamera: false });
@@ -154,7 +223,7 @@ export async function toggleCamera(): Promise<void> {
   }
   const track = await captureCamera(usePreferencesStore.getState().cameraId);
   await call.setCamera(track);
-  usePreferencesStore.getState().update({ callCamera: true });
+  if (call.media.video) usePreferencesStore.getState().update({ callCamera: true });
 }
 
 /**

@@ -62,6 +62,19 @@ test.describe("calls on LiveKit", () => {
       await expectHearingSomeone(p);
     }
 
+    // Pausing Bob's subscriptions should leave Alice and Carol's conversation intact.
+    await bob.getByTestId("call-devices").click();
+    await bob.getByTestId("call-mode-audio").click();
+    await expect(tile(bob, "Alice")).toHaveAttribute("data-video", "false");
+    await expect(tile(bob, "Carol")).toHaveAttribute("data-video", "false");
+    await expectHearingSomeone(bob);
+    await expectSeeingVia(page, "Carol", "livekit");
+    await bob.getByTestId("call-devices").click();
+    await bob.getByTestId("call-mode-auto").click();
+    await expectSeeingVia(bob, "Alice", "livekit");
+    await bob.getByTestId("call-camera").click();
+    await expectSeeingVia(page, "Bob", "livekit");
+
     // Carol leaves: after a short delay the two left go back to peer to peer.
     await carol.getByTestId("leave-call").click();
     await expect(tile(page, "Carol")).toHaveCount(0);

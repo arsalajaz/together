@@ -1,5 +1,6 @@
 "use client";
 
+import { CAMERA_LEVELS, type StreamStats } from "@vibe/webrtc";
 import { Button } from "@vibe/ui/components/button";
 import { CheckIcon, ClipboardCopyIcon } from "lucide-react";
 import { useState } from "react";
@@ -11,6 +12,26 @@ import { useDiagnosticsStore } from "@/stores/diagnostics-store";
 import { useExtensionStore } from "@/stores/extension-store";
 import { usePlaybackStore, useRoomStore } from "@/stores/room-store";
 import { usePeerStore, useScreenStore } from "@/stores/screen-store";
+
+function callStats(s: StreamStats, level: number) {
+  const value = (n: number | null | undefined, unit: string) =>
+    n == null ? "—" : Math.round(n) + unit;
+  const audio = s.audio;
+  const camera = CAMERA_LEVELS[level];
+  return [
+    s.connectionType,
+    `RTT ${value(s.rttMs, " ms")}`,
+    `voice ${formatBitrate(audio?.bitrateKbps)} · loss ${value(audio?.packetLossPercent, "%")} · jitter ${value(audio?.jitterMs, " ms")}`,
+    ...(s.direction === "inbound"
+      ? [
+          `concealed ${value(audio?.concealedPercent, "%")} · buffer ${value(audio?.bufferMs, " ms")} · frozen ${value(s.video?.frozenMs, " ms")}`,
+        ]
+      : [`available ${formatBitrate(s.availableOutgoingKbps)}`]),
+    camera
+      ? `video ${value(s.video?.height, "p")} · ${value(s.video?.fps, " FPS")} · ${formatBitrate(s.video?.bitrateKbps)} · ${s.video?.codec ?? "—"} · ${s.video?.qualityLimitationReason ?? "—"}`
+      : "video paused",
+  ].join(" · ");
+}
 
 /** Technical details for troubleshooting. Contains no network addresses, tokens or ids. */
 export function DiagnosticsPanel() {
@@ -28,6 +49,7 @@ export function DiagnosticsPanel() {
   const me = useMe();
   const inCall = useCallStore((s) => s.joined);
   const callTransport = useCallStore((s) => s.transport);
+  const network = useCallStore((s) => s.network);
   const callPeers = useCallStore((s) => s.peers);
   const [copied, setCopied] = useState(false);
 
@@ -43,8 +65,22 @@ export function DiagnosticsPanel() {
       "Call",
       `${callTransport === "livekit" ? "via LiveKit" : "peer to peer"} · ${callPeers.length} other${callPeers.length === 1 ? "" : "s"}`,
     ]);
-    for (const peer of callPeers) {
-      rows.push([`Call ${peer.participantId.slice(0, 4)}`, `${peer.state} · ${peer.via}`]);
+    let publisherShown = false;
+    for (const [index, peer] of callPeers.entries()) {
+      const number = index + 1;
+      rows.push([`Call ${number}`, `${peer.state} · ${peer.via}`]);
+      const n = network.find((entry) => entry.participantId === peer.participantId);
+      if (n?.inbound) rows.push([`Receiving ${number}`, callStats(n.inbound, n.receiveLevel)]);
+      if (n?.outbound && (peer.via === "mesh" || !publisherShown)) {
+        rows.push([
+          peer.via === "mesh" ? `Sending ${number}` : "To LiveKit",
+          callStats(
+            n.outbound,
+            peer.via === "mesh" ? n.sendLevel : Math.min(...network.map((item) => item.sendLevel)),
+          ),
+        ]);
+        if (peer.via === "livekit") publisherShown = true;
+      }
     }
   }
   if (room?.mode === "screen") {
@@ -119,7 +155,7 @@ export function DiagnosticsPanel() {
         {rows.map(([label, value]) => (
           <div key={label} className="contents">
             <dt className="text-muted-foreground">{label}</dt>
-            <dd className="truncate text-right tabular-nums" title={value}>
+            <dd className="min-w-0 text-right tabular-nums wrap-anywhere" title={value}>
               {value}
             </dd>
           </div>

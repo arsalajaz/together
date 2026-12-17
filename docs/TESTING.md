@@ -158,6 +158,18 @@ Record the browser and OS versions, the date and the results in the log below wh
 
 - [ ] Chat in a room of three: messages arrive in order, the notice and badge appear while it is closed, long words wrap, and an emoji-only message shows fine.
 
+### Call quality
+
+The WebRTC tests exercise startup probing, sustained congestion, slow recovery, a lost rejoin acknowledgement and independent sender and receiver limits. The Chromium suite in `apps/web/e2e/call-quality.spec.ts` uses real browser media with synthetic devices. It injects loss into the statistics returned to the app for deterministic tests. It checks actual sender parameters and decoded video, including the full preset on a healthy link, thumbnail and hidden tile requests, voice during a pause, and restoration of the screen share after leaving the call.
+
+For field validation use a network conditioner that affects UDP media. Run the same conversation in both directions, with and without a share, and record the following from **Show connection details**.
+
+- [ ] Start on a stable connection. Confirm a large camera uses the normal limits, with no warning during initial bandwidth probing. Compare actual bitrate, frame rate and audio concealment with a baseline build.
+- [ ] Limit one uplink to 500 kbps, then 200 kbps. Separately limit one downlink. Check which camera becomes smaller, and verify the unaffected links keep their quality.
+- [ ] Try 3%, 6% and 10% loss and bursts of jitter. Compare speech interruptions, time frozen and recovery after restoring connectivity. Check that a manual camera-off choice survives recovery.
+- [ ] Test a Wi-Fi to mobile handoff and a temporary signaling outage. Verify speech can resume without another Join click.
+- [ ] Repeat with a web share, an extension tab capture, picture-in-picture and a LiveKit group. Confirm that hiding a tile preserves its voice and that switching to Audio only leaves the shared screen playing.
+
 ### TURN and networks
 
 - [ ] Presenter on home Wi-Fi, viewer on mobile data (CGNAT). The stream connects; the statistics show _Relayed (TURN)_.

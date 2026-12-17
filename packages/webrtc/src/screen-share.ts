@@ -14,12 +14,14 @@ import {
 import type { VibeClient } from "@vibe/socket-client";
 import { TypedEmitter } from "@vibe/socket-client";
 import { applyCodecPreferences, rankCodecsForHardware } from "./codecs";
+import { LinkQuality, type SharePressure } from "./call-quality";
 import { PeerSession } from "./peer-session";
 import {
   applyAudioSenderQuality,
   applyTrackQuality,
   applyVideoSenderQuality,
   initialVideoEncoding,
+  shareBudget,
 } from "./quality";
 import { IceServerCache, onSignals, sendSignal, type IncomingSignal } from "./signaling";
 import { StatsCollector, type StreamStats } from "./stats";
@@ -41,6 +43,9 @@ interface PresenterPeer {
   stats: StatsCollector;
   state: RTCPeerConnectionState;
   latest: StreamStats | null;
+  network: LinkQuality;
+  pressure: number;
+  changes: Promise<void>;
 }
 
 export type PresenterEndReason = "stopped" | "track-ended" | "server" | "error";
@@ -73,6 +78,8 @@ export class PresenterSession {
   private stream: MediaStream;
   private source: CaptureSource;
   private quality: QualitySettings;
+  private call: SharePressure | null = null;
+  private expiresAt = 0;
   private audioEnabled: boolean;
   private codecOrder: Codec[] = [];
   private sessionIdValue: string | null = null;
@@ -237,15 +244,40 @@ export class PresenterSession {
 
   // -------------------------------------------------------------------------
 
+  /** Pressure is directional. A single slow viewer must never downgrade other viewers.
+   * The lease expires if the call or its tab disappears without a leave event. */
+  coordinateCall(call: SharePressure): SharePressure {
+    this.call = call;
+    this.expiresAt = Date.now() + 6000;
+    const viewers = Array.from(this.peers.values(), (entry) => {
+      this.updateBudget(entry);
+      return { participantId: entry.address.participantId, level: entry.network.level };
+    });
+    return { uplink: 0, viewers };
+  }
+
+  private updateBudget(entry: PresenterPeer) {
+    const call = Date.now() < this.expiresAt ? this.call : null;
+    const viewer = call?.viewers.find((v) => v.participantId === entry.address.participantId);
+    const pressure = call ? Math.max(call.uplink, viewer?.level ?? 0, entry.network.level) : 0;
+    if (entry.pressure === pressure) return;
+    entry.pressure = pressure;
+    if (entry.state === "connected") void this.applyVideoQuality(entry);
+  }
+
   /** Applies the current encoder parameters to one viewer's video sender. Never throws. */
-  private async applyVideoQuality(entry: PresenterPeer): Promise<void> {
-    try {
-      await applyVideoSenderQuality(entry.video.sender, this.quality);
-    } catch (error) {
-      // Not fatal (the stream keeps the browser's defaults), but quality settings then have
-      // no effect on this viewer, so say so.
-      this.logger?.warn("[vibe] could not apply video quality settings", error);
-    }
+  private applyVideoQuality(entry: PresenterPeer): Promise<void> {
+    entry.changes = entry.changes
+      .then(async () => {
+        if (entry.peer.state === "closed") return;
+        const budget = shareBudget(this.quality, entry.pressure);
+        await Promise.all([
+          applyVideoSenderQuality(entry.video.sender, budget.video),
+          applyAudioSenderQuality(entry.audio.sender, budget.audio),
+        ]);
+      })
+      .catch((error) => this.logger?.warn("[vibe] could not apply share settings", error));
+    return entry.changes;
   }
 
   private applyAudioEnabled(): void {
@@ -346,6 +378,8 @@ export class PresenterSession {
       (s) => {
         if (!entry) return;
         entry.latest = s;
+        entry.network.observe(s);
+        this.updateBudget(entry);
         this.emitPeers();
       },
       { targetFps: () => getQualityPreset(this.quality.presetId).frameRate },
@@ -360,6 +394,9 @@ export class PresenterSession {
       stats,
       state: peer.pc.connectionState,
       latest: null,
+      network: new LinkQuality(),
+      pressure: 0,
+      changes: Promise.resolve(),
     };
     this.peers.set(key, entry);
     stats.start();
@@ -368,7 +405,6 @@ export class PresenterSession {
     peer.pc.addEventListener("connectionstatechange", () => {
       if (peer.pc.connectionState === "connected") {
         void this.applyVideoQuality(created);
-        void applyAudioSenderQuality(created.audio.sender);
       }
     });
     return entry;

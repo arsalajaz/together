@@ -116,6 +116,10 @@ export class SessionHost {
       case "session:disconnect":
         await this.disconnectSession();
         return null;
+      case "share:budget":
+        return this.presenter?.sessionId === message.sessionId
+          ? this.presenter.coordinateCall(message.pressure)
+          : null;
       case "share:start":
         await this.startSharing(message.streamId, message.audio, message.quality);
         return null;

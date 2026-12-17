@@ -1,10 +1,12 @@
 "use client";
 
 import { cn } from "@vibe/ui/lib/utils";
-import type { CallPeerState } from "@vibe/webrtc";
+import { PAUSED, type CallPeerState } from "@vibe/webrtc";
 import { LoaderCircleIcon, MicOffIcon } from "lucide-react";
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Avatar } from "@/components/avatar";
+import { observeCallTile } from "@/services/call-service";
+import { InPopoutContext } from "./hint";
 import { useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
@@ -74,17 +76,32 @@ export function PersonTile({
   const peer = useCallStore((s) => s.peers.find((p) => p.participantId === id));
   const localStream = useCallStore((s) => s.localStream);
   const speaking = useCallStore((s) => s.speaking.includes(id));
+  const paused = useCallStore(
+    (s) => s.network.find((n) => n.participantId === id)?.receiveLevel === PAUSED,
+  );
+  const ref = useRef<HTMLDivElement>(null);
+  const popout = useContext(InPopoutContext);
+  const present = !!member;
+  useEffect(() => {
+    if (id !== me && ref.current)
+      return observeCallTile(ref.current, id, slot === "main" && !popout);
+  }, [id, me, slot, popout, present]);
   if (!member) return null;
 
   const self = id === me;
   const stream = self ? localStream : (peer?.stream ?? null);
   const state: CallPeerState = self ? "connected" : (peer?.state ?? "connecting");
   const showVideo =
-    member.video && state === "connected" && !!stream && stream.getVideoTracks().length > 0;
+    !paused &&
+    member.video &&
+    state === "connected" &&
+    !!stream &&
+    stream.getVideoTracks().length > 0;
   const main = slot === "main";
 
   return (
     <div
+      ref={ref}
       role={onActivate ? "button" : undefined}
       tabIndex={onActivate ? 0 : undefined}
       onClick={onActivate}

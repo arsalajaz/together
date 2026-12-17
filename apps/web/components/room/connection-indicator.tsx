@@ -3,6 +3,7 @@
 import type { ConnectionQuality } from "@vibe/webrtc";
 import { Tooltip } from "@vibe/ui/components/tooltip";
 import { cn } from "@vibe/ui/lib/utils";
+import { useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useDiagnosticsStore } from "@/stores/diagnostics-store";
 import { usePeerStore, useScreenStore } from "@/stores/screen-store";
@@ -53,6 +54,10 @@ export function ConnectionIndicator() {
   const presenting = useScreenStore((s) => s.presenting);
   const peers = usePeerStore((s) => s.peers);
 
+  const callPressure = useCallStore((s) => Math.max(0, ...s.network.map((n) => n.congestion)));
+  const callRecovering = useCallStore((s) =>
+    s.peers.some((p) => p.state === "reconnecting" || p.state === "failed"),
+  );
   let level: Level;
   let detail: string;
   if (status === "connected") {
@@ -80,6 +85,14 @@ export function ConnectionIndicator() {
                 ? "fair"
                 : "poor";
       detail = "Your connection to the room.";
+    }
+    const callLevel = callPressure >= 3 ? "poor" : callPressure >= 1 ? "fair" : "excellent";
+    if (callRecovering) {
+      level = "reconnecting";
+      detail = "Restoring a call connection.";
+    } else if (RANK.indexOf(callLevel) < RANK.indexOf(level)) {
+      level = callLevel;
+      detail = "Call quality is adapting to a weak connection.";
     }
   } else if (status === "connecting" || status === "reconnecting") {
     level = status === "connecting" ? "connecting" : "reconnecting";

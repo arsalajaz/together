@@ -7,11 +7,18 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@vibe/ui/components/dropdown-menu";
 import { cn } from "@vibe/ui/lib/utils";
-import { isDisplayCaptureSupported, isNoiseReductionSupported } from "@vibe/webrtc";
+import {
+  CALL_MODES,
+  type CallMode,
+  isDisplayCaptureSupported,
+  isNoiseReductionSupported,
+} from "@vibe/webrtc";
 import {
   CheckIcon,
   ChevronUpIcon,
@@ -38,12 +45,14 @@ import {
   listCallDevices,
   selectCamera,
   selectMicrophone,
+  setCallMode,
   setNoiseReduction,
   toggleCamera,
   toggleMicrophone,
   type CallDevices,
 } from "@/services/call-service";
 import { startSharing, stopSharing } from "@/services/screen-share-service";
+import { usePreferencesStore } from "@/stores/preferences-store";
 import { useCallStore } from "@/stores/call-store";
 import { useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
@@ -143,7 +152,12 @@ function MicrophoneButton() {
 function CameraButton() {
   const on = useCallStore((s) => s.cameraOn);
   const [busy, setBusy] = useState(false);
-  const label = on ? "Turn camera off" : "Turn camera on";
+  const audioOnly = usePreferencesStore((s) => s.callMode === "audio");
+  const label = audioOnly
+    ? "Camera unavailable in Audio only"
+    : on
+      ? "Turn camera off"
+      : "Turn camera on";
   return (
     <Hint label={label}>
       <Button
@@ -152,7 +166,7 @@ function CameraButton() {
         className={cn(!on && offClass)}
         aria-label={label}
         aria-pressed={!on}
-        disabled={busy}
+        disabled={busy || audioOnly}
         onClick={async () => {
           setBusy(true);
           await run(toggleCamera, "device");
@@ -168,6 +182,7 @@ function CameraButton() {
 }
 
 function DeviceMenu() {
+  const mode = usePreferencesStore((s) => s.callMode);
   const [devices, setDevices] = useState<CallDevices | null>(null);
   return (
     <DropdownMenu
@@ -191,7 +206,23 @@ function DeviceMenu() {
           </Button>
         </DropdownMenuTrigger>
       </Hint>
-      <DropdownMenuContent side="top" align="start" className="w-72">
+      <DropdownMenuContent
+        side="top"
+        align="start"
+        className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-72 overflow-y-auto"
+      >
+        <DropdownMenuLabel>Call quality</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={mode}
+          onValueChange={(value) => void run(() => setCallMode(value as CallMode))}
+        >
+          {CALL_MODES.map((value) => (
+            <DropdownMenuRadioItem key={value} value={value} data-testid={`call-mode-${value}`}>
+              {value === "auto" ? "Automatic" : value === "saver" ? "Data saver" : "Audio only"}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
         <DeviceGroup
           label="Microphone"
           devices={devices?.microphones}

@@ -4,6 +4,7 @@ import {
   answerRequestSchema,
   bufferingRequestSchema,
   callMediaRequestSchema,
+  callQualitySchema,
   chatSendRequestSchema,
   clockPingRequestSchema,
   createRoomRequestSchema,
@@ -338,6 +339,7 @@ export function attachGateway({
 
     const relay = <
       E extends
+        | "call:quality"
         | "webrtc:offer"
         | "webrtc:answer"
         | "webrtc:ice-candidate"
@@ -351,10 +353,16 @@ export function attachGateway({
       }>,
     ) =>
       on(event, schema, "signaling", room, (ctx, payload) => {
-        const { socketId, from } = service.routeSignal(must(ctx), payload.sessionId, payload.to);
+        const { socketId, from } = service.routeSignal(
+          must(ctx),
+          payload.sessionId,
+          payload.to,
+          event === "call:quality",
+        );
         const { to: _to, ...rest } = payload;
         (io.to(socketId) as unknown as LooseEmitter).emit(event, { ...rest, from });
       });
+    relay("call:quality", callQualitySchema);
     relay("webrtc:offer", offerRequestSchema);
     relay("webrtc:answer", answerRequestSchema);
     relay("webrtc:ice-candidate", iceCandidateRequestSchema);

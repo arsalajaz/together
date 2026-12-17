@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "@vibe/ui/components/select";
 import { cn } from "@vibe/ui/lib/utils";
-import { AudioLevelMeter, captureCamera, captureMicrophone } from "@vibe/webrtc";
+import { type CallMode, AudioLevelMeter, captureCamera, captureMicrophone } from "@vibe/webrtc";
 import {
   LoaderCircleIcon,
   MicIcon,
@@ -32,6 +32,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Avatar } from "@/components/avatar";
 import { useMe, useRoomClient } from "@/hooks/use-room";
 import { deviceErrorMessage } from "@/lib/errors";
+import { setCallMode } from "@/services/call-service";
 import { useCallStore } from "@/stores/call-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
@@ -132,7 +133,8 @@ function LobbyBody() {
     const { callMicrophone, callCamera, microphoneId, cameraId } = usePreferencesStore.getState();
     void (async () => {
       if (callMicrophone) await capture("audio", microphoneId);
-      if (callCamera && token.live) await capture("video", cameraId);
+      if (callCamera && usePreferencesStore.getState().callMode !== "audio" && token.live)
+        await capture("video", cameraId);
     })();
     return () => {
       token.live = false;
@@ -207,10 +209,32 @@ function LobbyBody() {
           <LobbyToggle
             kind="video"
             on={!!videoTrack}
-            busy={busy === "video"}
+            busy={busy === "video" || prefs.callMode === "audio"}
             onClick={() => void toggle("video")}
           />
         </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor="lobby-call-quality">Call quality</Label>
+        <Select
+          value={prefs.callMode}
+          disabled={!!busy}
+          onValueChange={(value) => {
+            if (value === "audio") releaseTracks(stream, "video");
+            void setCallMode(value as CallMode);
+            refresh();
+          }}
+        >
+          <SelectTrigger id="lobby-call-quality" className="w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">Automatic</SelectItem>
+            <SelectItem value="saver">Data saver</SelectItem>
+            <SelectItem value="audio">Audio only</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
       {problems.length > 0 && (
@@ -252,8 +276,12 @@ function LobbyBody() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        Your browser may ask before using your microphone or camera. Nothing is recorded, and you
-        can switch either off at any time.
+        {prefs.callMode === "audio"
+          ? "You won’t send or receive camera video. Shared screens still play."
+          : prefs.callMode === "saver"
+            ? "Limits camera quality in both directions to save data."
+            : "Camera quality adjusts to your connection. You can switch either device off at any time."}{" "}
+        Nothing is recorded.
       </p>
 
       <DialogFooter>

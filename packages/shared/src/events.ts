@@ -39,6 +39,8 @@ import type {
   SessionGrant,
 } from "./schemas/room";
 import type {
+  CallQualityMessage,
+  CallQualityRequest,
   AnswerMessage,
   AnswerRequest,
   DisconnectMessage,
@@ -147,6 +149,7 @@ export interface ClientToServerEvents {
   "webrtc:offer": (payload: OfferRequest, ack: Ack<null>) => void;
   "webrtc:answer": (payload: AnswerRequest, ack: Ack<null>) => void;
   "webrtc:ice-candidate": (payload: IceCandidateRequest, ack: Ack<null>) => void;
+  "call:quality": (payload: CallQualityRequest, ack: Ack<null>) => void;
   "webrtc:restart": (payload: RestartRequest, ack: Ack<null>) => void;
   "webrtc:disconnect": (payload: DisconnectRequest, ack: Ack<null>) => void;
 }
@@ -190,6 +193,7 @@ export interface ServerToClientEvents {
   "webrtc:offer": (payload: OfferMessage) => void;
   "webrtc:answer": (payload: AnswerMessage) => void;
   "webrtc:ice-candidate": (payload: IceCandidateMessage) => void;
+  "call:quality": (payload: CallQualityMessage) => void;
   "webrtc:restart": (payload: RestartMessage) => void;
   "webrtc:disconnect": (payload: DisconnectMessage) => void;
 }

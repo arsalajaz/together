@@ -263,6 +263,11 @@ describe("ICE configuration", () => {
       TURN_SHARED_SECRET: "s".repeat(32),
     });
     expect(config.ice.stunUrls).toEqual(["stun:turn.example.com:3478"]);
+    expect(buildIceServers(config.ice, "p", Date.now()).iceServers[1]?.urls).toEqual([
+      "turn:turn.example.com:3478?transport=udp",
+      "turn:turn.example.com:3478?transport=tcp",
+      "turns:turn.example.com:5349",
+    ]);
     expect(
       loadConfig({
         STUN_URLS: "stun:stun.example.org:3478",

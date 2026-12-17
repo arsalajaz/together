@@ -8,6 +8,8 @@
 import { z } from "zod";
 import {
   displayNameSchema,
+  participantIdSchema,
+  sessionIdSchema,
   roomIdSchema,
   sessionTokenSchema,
   viewingModeSchema,
@@ -16,8 +18,20 @@ import {
 export const PAGE_SOURCE = "vibe:page";
 export const EXTENSION_SOURCE = "vibe:extension";
 
+const level = z.int().min(0).max(5);
+export const sharePressureSchema = z.object({
+  uplink: level,
+  viewers: z.array(z.object({ participantId: participantIdSchema, level })).max(16),
+});
+export const shareBudgetRequestSchema = z.object({
+  type: z.literal("share:budget"),
+  sessionId: sessionIdSchema,
+  pressure: sharePressureSchema,
+});
+
 export const pageRequestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ping") }),
+  shareBudgetRequestSchema,
   /** Share the page's participant session so the extension joins as the same participant. */
   z.object({
     type: z.literal("session:handoff"),

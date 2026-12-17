@@ -1,3 +1,4 @@
+import { PAUSED } from "./call-quality";
 import type { LiveKitAccess } from "@vibe/shared";
 import type * as LiveKitModule from "livekit-client";
 import type {
@@ -77,6 +78,7 @@ export class SfuLink {
   };
   /** Every copy made, so that closing stops them all (a live copy keeps the camera light on). */
   private readonly copies = new Set<MediaStreamTrack>();
+  private readonly limits = new Map<string, number>();
   private readonly remotes = new Map<string, { tracks: MediaStreamTrack[]; stream: MediaStream }>();
   /** Local publication changes run one at a time, each bringing LiveKit in line with `desired`. */
   private ops: Promise<void> = Promise.resolve();
@@ -86,6 +88,10 @@ export class SfuLink {
 
   get state(): SfuLinkState {
     return this.stateValue;
+  }
+
+  get voicePublished(): boolean {
+    return !this.desired.microphoneEnabled || !!this.published.audio.track;
   }
 
   /** Connects and publishes. Rejects if it cannot connect (the link is then unusable). */
@@ -154,6 +160,45 @@ export class SfuLink {
     return { stream: entry?.stream ?? null, tracks: entry?.tracks.length ?? 0 };
   }
 
+  /** Subscriber demand drives Dynacast. Never override its publisher layer selection. */
+  setVideoLimit(id: string, level: number) {
+    this.limits.set(id, level);
+    this.applySubscription(id);
+  }
+
+  private applySubscription(id: string) {
+    const lk = this.lk;
+    const participant = this.room?.remoteParticipants.get(id);
+    if (!lk || !participant) return;
+    const publication = participant.getTrackPublication(lk.Track.Source.Camera);
+    if (!publication?.isSubscribed) return;
+    const level = this.limits.get(id) ?? 0;
+    const quality = lk.VideoQuality;
+    if (level < PAUSED) {
+      publication.setVideoQuality(
+        level >= 3 ? quality.LOW : level >= 2 ? quality.MEDIUM : quality.HIGH,
+      );
+    }
+    publication.setEnabled(level < PAUSED);
+  }
+
+  audioReceiver(id: string) {
+    if (!this.lk) return;
+    return this.room?.remoteParticipants
+      .get(id)
+      ?.getTrackPublication(this.lk.Track.Source.Microphone)?.track?.receiver;
+  }
+
+  async stats(id?: string) {
+    const tracks = id
+      ? Array.from(
+          this.room?.remoteParticipants.get(id)?.trackPublications.values() ?? [],
+          (pub) => pub.track,
+        )
+      : [this.published.audio.track, this.published.video.track];
+    return Promise.all(tracks.map((track) => track?.getRTCStatsReport().catch(() => undefined)));
+  }
+
   /** A remote member's voice level, 0 to 1. */
   audioLevel(participantId: string): number {
     const participant = this.room?.remoteParticipants.get(participantId);
@@ -187,6 +232,7 @@ export class SfuLink {
       .on(RoomEvent.TrackUnsubscribed, (_track, _publication, participant) => refresh(participant))
       .on(RoomEvent.ParticipantDisconnected, (participant) => {
         this.remotes.delete(participant.identity);
+        this.limits.delete(participant.identity);
         this.changed();
       })
       .on(RoomEvent.Reconnecting, () => {
@@ -218,6 +264,7 @@ export class SfuLink {
   /** Rebuilds a remote member's stream from its subscribed microphone and camera. */
   private refresh(participant: RemoteParticipant): void {
     if (!this.lk || this.closed) return;
+    this.applySubscription(participant.identity);
     const { Source } = this.lk.Track;
     const tracks: MediaStreamTrack[] = [];
     for (const publication of participant.trackPublications.values()) {

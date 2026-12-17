@@ -11,6 +11,15 @@ import {
 } from "@vibe/shared";
 import type { VibeClient } from "@vibe/socket-client";
 import { TypedEmitter } from "@vibe/socket-client";
+import { CallNetwork, MediaPath, tuneVoiceBuffer } from "./call-network";
+import {
+  cameraLimit,
+  PAUSED,
+  type CallMode,
+  type CallDiagnostics,
+  type SharePressure,
+} from "./call-quality";
+import { applyCodecPreferences, rankCodecsForHardware } from "./codecs";
 import { AudioLevelMeter } from "./audio-level";
 import {
   isNoiseReductionSupported,
@@ -154,7 +163,7 @@ export function callUploadKbps(peers: number): number {
 
 async function applyCallVideoEncoding(
   sender: RTCRtpSender,
-  encoding: CallVideoEncoding,
+  encoding: CallVideoEncoding & { active: boolean },
 ): Promise<void> {
   const params = sender.getParameters();
   if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
@@ -163,12 +172,14 @@ async function applyCallVideoEncoding(
 }
 
 /** Voice goes first when the network is congested. */
-async function applyVoicePriority(sender: RTCRtpSender): Promise<void> {
+async function applyVoicePriority(sender: RTCRtpSender, level: number): Promise<void> {
   const params = sender.getParameters();
   if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
   for (const entry of params.encodings) {
     entry.priority = "high";
     entry.networkPriority = "high";
+    if (level >= 2) entry.maxBitrate = level >= 4 ? 18_000 : 24_000;
+    else delete entry.maxBitrate;
   }
   await sender.setParameters(params);
 }
@@ -231,6 +242,7 @@ export type CallEndReason = "left" | "server" | "error";
 
 type CallEvents = {
   peers: CallPeerInfo[];
+  network: CallDiagnostics[];
   media: CallLocalMedia;
   /** Participant ids of the members currently speaking, this one included. Sent on change. */
   speaking: string[];
@@ -245,6 +257,9 @@ export interface CallSessionOptions {
   client: VibeClient;
   /** Microphone and camera tracks, either optional. The session owns them and stops them. */
   stream: MediaStream;
+  mode?: CallMode;
+  /** Coordinate with a web or extension presenter on the same device. */
+  sharePressure?: (sessionId: string, pressure: SharePressure) => Promise<SharePressure | null>;
   /** Start with background noise reduction on. Needs `noiseReducerAssets`. */
   noiseReduction?: boolean;
   /** Where RNNoise's files are served. Without them, noise reduction is unavailable. */
@@ -268,6 +283,8 @@ interface CallPeer {
   stream: MediaStream | null;
   state: CallPeerState;
   lastProgressAt: number;
+  parameters: Promise<void>;
+  applied: string;
 }
 
 /** A level of 0.04 RMS is quiet speech; background noise after suppression stays well below. */
@@ -331,16 +348,31 @@ export class CallSession {
   private speakingKey = "";
   private sessionIdValue: string | null = null;
   private rejoining = false;
+  private rejoinAttempt = 0;
+  private rejoinGeneration = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly network = new CallNetwork();
+  private readonly sharePressure: CallSessionOptions["sharePressure"];
+  private sharing = false;
+  private lastShareCheck = 0;
+  private sfuPaused = false;
+  private codecOrder: Awaited<ReturnType<typeof rankCodecsForHardware>> = [];
   private stopped = false;
   private timers: Array<ReturnType<typeof setInterval>> = [];
 
   constructor(options: CallSessionOptions) {
     this.client = options.client;
+    this.network.mode = options.mode ?? "auto";
+    this.sharePressure = options.sharePressure;
     this.ice = new IceServerCache(options.client);
     this.logger = options.logger;
     this.micTrack = options.stream.getAudioTracks()[0] ?? null;
     this.outgoingMic = this.micTrack;
     this.cameraTrack = options.stream.getVideoTracks()[0] ?? null;
+    if (this.network.mode === "audio") {
+      this.cameraTrack?.stop();
+      this.cameraTrack = null;
+    }
     this.noiseReducerAssets = options.noiseReducerAssets ?? null;
     this.noiseReduction = (options.noiseReduction ?? false) && this.canReduceNoise();
     this.createE2eeWorker = options.createE2eeWorker;
@@ -367,6 +399,22 @@ export class CallSession {
   async start(): Promise<CallState> {
     // Not awaited: the call starts with the plain microphone and switches once RNNoise is ready.
     void this.updateOutgoingMic();
+    // Probe in parallel with joining. Never delay media or renegotiate a working call.
+    void rankCodecsForHardware(
+      {
+        id: "720p30",
+        label: "camera",
+        width: 1280,
+        height: 720,
+        frameRate: 30,
+        maxBitrateKbps: 1500,
+      },
+      true,
+    )
+      .then((order) => {
+        this.codecOrder = order;
+      })
+      .catch(() => undefined);
     this.iceServers = await this.ice.get();
     // Signals can arrive between the server adding us and the join acknowledgement: keep them.
     const early: IncomingSignal[] = [];
@@ -376,6 +424,15 @@ export class CallSession {
         else early.push(signal);
       }),
     );
+    this.offs.push(
+      this.client.onServer("call:quality", (message) => {
+        if (message.sessionId !== this.sessionIdValue || message.from.client !== "web") return;
+        const member = this.network.members.get(message.from.participantId);
+        if (!member) return;
+        member.remote = message;
+        this.refreshQuality();
+      }),
+    );
     this.offs.push(this.client.on("room", (room) => this.onRoom(room)));
     this.offs.push(
       this.client.on("status", (status) => {
@@ -383,6 +440,16 @@ export class CallSession {
       }),
     );
     this.offs.push(this.client.on("resumed", () => void this.rejoin()));
+    if (typeof window !== "undefined") {
+      const online = () => {
+        if (!this.client.socket.connected || this.rejoining) return;
+        for (const entry of this.peers.values()) {
+          if (entry.state === "reconnecting" || entry.state === "failed") entry.peer?.restartIce();
+        }
+      };
+      window.addEventListener("online", online);
+      this.offs.push(() => window.removeEventListener("online", online));
+    }
 
     let call: CallState;
     try {
@@ -398,6 +465,7 @@ export class CallSession {
     }
     this.sessionIdValue = call.sessionId;
     this.timers.push(setInterval(() => this.checkHealth(), 1_000));
+    this.timers.push(setInterval(() => void this.sampleNetwork(), 1_000));
     this.timers.push(setInterval(() => this.sampleLevels(), LEVEL_SAMPLE_MS));
     this.timers.push(setInterval(() => void this.refreshIceServers(), 60_000));
     this.resetMeter();
@@ -412,6 +480,7 @@ export class CallSession {
   async stop(reason: CallEndReason = "left", notify = true): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     this.timers.splice(0).forEach((timer) => clearInterval(timer));
     this.offs.splice(0).forEach((off) => off());
     for (const entry of this.peers.values()) this.teardown(entry);
@@ -465,9 +534,21 @@ export class CallSession {
     await this.updateOutgoingMic();
   }
 
+  /** Temporarily reducing traffic never changes camera consent. Audio only releases it. */
+  async setMode(mode: CallMode): Promise<void> {
+    this.network.mode = mode;
+    if (mode === "audio") await this.setCamera(null);
+    this.refreshQuality();
+  }
+
+  setLayout(limits: ReadonlyMap<string, number>): void {
+    for (const [id, member] of this.network.members) member.layout = limits.get(id) ?? PAUSED;
+    this.refreshQuality();
+  }
+
   /** Turn the camera on with a track, switch cameras, or turn it off with null (stops it). */
   async setCamera(track: MediaStreamTrack | null): Promise<void> {
-    if (this.stopped) {
+    if (this.stopped || (track && this.network.mode === "audio")) {
       track?.stop();
       return;
     }
@@ -517,6 +598,7 @@ export class CallSession {
       this.events.emit("transport", this.transport);
     }
     const wanted = new Set(this.others.map((m) => m.participantId));
+    this.network.sync(wanted);
     const before = this.peers.size;
     for (const [id, entry] of this.peers) {
       if (!wanted.has(id)) {
@@ -538,6 +620,7 @@ export class CallSession {
     }
     this.retire();
     if (this.peers.size !== before) this.applyVideoEncodings();
+    this.refreshQuality();
     this.emitPeers();
   }
 
@@ -547,7 +630,18 @@ export class CallSession {
 
   /** The mesh connection to a member is up. */
   private meshReady(participantId: string): boolean {
-    return this.peers.get(participantId)?.state === "connected";
+    const entry = this.peers.get(participantId);
+    if (entry?.state !== "connected") return false;
+    return !this.sfu || this.mediaReady(participantId, entry.stream);
+  }
+
+  private mediaReady(id: string, stream: MediaStream | null): boolean {
+    const member = this.others.find((m) => m.participantId === id);
+    const live = (track: MediaStreamTrack) => track.readyState === "live" && !track.muted;
+    if (member?.audio) return !!stream?.getAudioTracks().some(live);
+    if (!member?.video || this.network.diagnostics(id, this.transport).receiveLevel === PAUSED)
+      return true;
+    return !!stream?.getVideoTracks().some(live);
   }
 
   /**
@@ -556,9 +650,8 @@ export class CallSession {
    */
   private sfuReady(participantId: string): boolean {
     const remote = this.sfu?.state === "connected" ? this.sfu.remote(participantId) : null;
-    if (!remote) return false;
-    const member = this.others.find((m) => m.participantId === participantId);
-    return remote.tracks > 0 || !(member?.audio || member?.video);
+    if (!remote || !this.sfu?.voicePublished) return false;
+    return this.mediaReady(participantId, remote.stream);
   }
 
   private routeOf(participantId: string): CallTransport {
@@ -644,6 +737,8 @@ export class CallSession {
         return;
       }
       this.sfu = link;
+      for (const [id] of this.network.members)
+        link.setVideoLimit(id, this.network.diagnostics(id, "livekit").receiveLevel);
       void link.update(this.sfuMedia());
       await link.connect(access);
       if (this.sfu === link) this.sfuFailed = false;
@@ -659,8 +754,7 @@ export class CallSession {
 
   /** The LiveKit connection failed or dropped: try again shortly (from checkHealth). */
   private sfuLost(error: unknown): void {
-    this.sfu?.close();
-    this.sfu = null;
+    this.closeSfu();
     if (this.stopped || this.transport !== "livekit") return;
     this.sfuRetryAt = Date.now() + SFU_RETRY_MS;
     // The call just moved back to the mesh and we have not heard yet: nothing is wrong.
@@ -674,6 +768,9 @@ export class CallSession {
   private closeSfu(): void {
     this.sfu?.close();
     this.sfu = null;
+    this.network.publisher = new MediaPath();
+    for (const member of this.network.members.values()) member.sfu = new MediaPath();
+    this.sfuPaused = false;
     this.sfuFailed = false;
   }
 
@@ -681,7 +778,7 @@ export class CallSession {
     return {
       microphone: this.outgoingMic,
       microphoneEnabled: this.flags().audio,
-      camera: this.cameraTrack,
+      camera: this.sfuPaused ? null : this.cameraTrack,
     };
   }
 
@@ -692,9 +789,13 @@ export class CallSession {
   /** After a socket reconnect: reclaim our seat (or join again) and repair broken connections. */
   private async rejoin(): Promise<void> {
     if (this.stopped || !this.sessionIdValue) return;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.rejoining = true;
+    const generation = ++this.rejoinGeneration;
     try {
       const call = await this.client.request("call:join", this.flags());
-      if (this.stopped) return;
+      if (this.stopped || generation !== this.rejoinGeneration) return;
       if (call.sessionId !== this.sessionIdValue) {
         // The old call ended while we were away; this is a new one.
         for (const entry of this.peers.values()) this.teardown(entry);
@@ -703,6 +804,8 @@ export class CallSession {
         this.sessionIdValue = call.sessionId;
       }
       this.rejoining = false;
+      this.rejoinAttempt = 0;
+      for (const member of this.network.members.values()) member.lastSent = "";
       this.onRoom(this.client.room);
       if (this.transport === "mesh") {
         for (const entry of this.peers.values()) {
@@ -710,6 +813,18 @@ export class CallSession {
         }
       }
     } catch (error) {
+      if (this.stopped || generation !== this.rejoinGeneration) return;
+      if (
+        error instanceof AppError &&
+        ["DISCONNECTED", "TIMEOUT", "RATE_LIMITED", "INTERNAL_ERROR"].includes(error.code)
+      ) {
+        // A lost acknowledgement does not mean our seat or working media is gone.
+        const wait = Math.min(5_000, 500 * 2 ** this.rejoinAttempt++);
+        this.retryTimer = setTimeout(() => {
+          if (this.client.socket.connected) void this.rejoin();
+        }, wait);
+        return;
+      }
       this.logger?.warn("[vibe] could not rejoin the call", error);
       this.rejoining = false;
       void this.stop("server", false);
@@ -729,6 +844,8 @@ export class CallSession {
       stream: null,
       state: "connecting",
       lastProgressAt: Date.now(),
+      parameters: Promise.resolve(),
+      applied: "",
     };
     this.peers.set(participantId, entry);
     if (entry.offerer) this.connect(entry);
@@ -751,12 +868,15 @@ export class CallSession {
       direction: "sendrecv",
       streams: [this.syncStream],
       // Limits set before the first offer let bandwidth probing aim for them from the start.
-      sendEncodings: [this.videoEncoding()],
+      sendEncodings: [this.videoEncoding(entry)],
     });
+    this.preferCodecs(entry);
   }
 
   private createPeer(entry: CallPeer, connectionId: string, polite: boolean): PeerSession {
     const sessionId = this.sessionIdValue!;
+    this.network.members.get(entry.participantId)!.mesh = new MediaPath();
+    entry.applied = "";
     entry.connectionId = connectionId;
     entry.state = "connecting";
     entry.lastProgressAt = Date.now();
@@ -791,6 +911,7 @@ export class CallSession {
       if (kind === "audio" && !entry.audio) entry.audio = transceiver;
       else if (kind === "video" && !entry.video) entry.video = transceiver;
     }
+    this.preferCodecs(entry);
     const pairs = [
       [entry.audio, this.outgoingMic],
       [entry.video, this.cameraTrack],
@@ -852,6 +973,7 @@ export class CallSession {
       case "connected":
         entry.state = "connected";
         entry.lastProgressAt = Date.now();
+        entry.applied = "";
         void this.applySenderParameters(entry);
         // Back on the mesh, this may be the last member LiveKit was still needed for.
         if (this.transport === "mesh") queueMicrotask(() => this.retire());
@@ -888,6 +1010,10 @@ export class CallSession {
   private checkHealth(): void {
     if (this.stopped || this.rejoining) return;
     if (this.transport === "livekit") void this.ensureSfu();
+    if (this.sfu && this.peers.size) {
+      this.retire();
+      this.emitPeers();
+    }
     const now = Date.now();
     let changed = false;
     for (const entry of this.peers.values()) {
@@ -1050,9 +1176,116 @@ export class CallSession {
     ]);
   }
 
-  private videoEncoding(): CallVideoEncoding {
+  private preferCodecs(entry: CallPeer) {
+    // Only change the browser's order for new, constrained paths.
+    if (entry.video && this.network.diagnostics(entry.participantId, "mesh").sendLevel >= 2)
+      applyCodecPreferences(entry.video, this.codecOrder);
+  }
+
+  private videoEncoding(entry: CallPeer) {
     const height = this.cameraTrack?.getSettings().height ?? null;
-    return callVideoEncoding(Math.max(1, this.peers.size), height);
+    const base = callVideoEncoding(Math.max(1, this.peers.size), height);
+    const level = this.network.diagnostics(entry.participantId, "mesh").sendLevel;
+    const limit = cameraLimit(level, height);
+    return {
+      active: limit.active,
+      maxBitrate: Math.min(base.maxBitrate, limit.maxBitrate),
+      maxFramerate: Math.min(base.maxFramerate, limit.maxFramerate),
+      scaleResolutionDownBy: Math.max(base.scaleResolutionDownBy, limit.scaleResolutionDownBy),
+    };
+  }
+
+  private async sampleNetwork() {
+    const reads: Promise<void>[] = [];
+    for (const [id, entry] of this.peers) {
+      if (entry.state !== "connected" || !entry.peer) continue;
+      const pc = entry.peer.pc;
+      const path = this.network.members.get(id)!.mesh;
+      reads.push(path.sample(async () => [await pc.getStats()]));
+    }
+    const sfu = this.sfu;
+    if (sfu?.state === "connected") {
+      reads.push(this.network.publisher.sample(() => sfu.stats(), "outbound"));
+      for (const [id, member] of this.network.members)
+        reads.push(member.sfu.sample(() => sfu.stats(id), "inbound"));
+    }
+    await Promise.all(reads);
+    if (this.stopped) return;
+    this.refreshQuality();
+    void this.coordinateShare();
+  }
+
+  private async coordinateShare() {
+    const screen = this.client.room?.screen;
+    if (!this.sharePressure || this.sharing) return;
+    if (!screen?.sessionId || screen.presenterId !== this.client.participantId) {
+      for (const member of this.network.members.values()) member.share = 0;
+      return;
+    }
+    if (Date.now() - this.lastShareCheck < 1800) return;
+    this.lastShareCheck = Date.now();
+    this.sharing = true;
+    try {
+      const result = await this.sharePressure(
+        screen.sessionId,
+        this.network.sharePressure(this.transport),
+      ).catch(() => null);
+      if (this.stopped || this.client.room?.screen.sessionId !== screen.sessionId) return;
+      for (const [id, member] of this.network.members) {
+        const viewer = result?.viewers.find((v) => v.participantId === id);
+        member.share = Math.max(result?.uplink ?? 0, viewer?.level ?? 0);
+      }
+      this.refreshQuality();
+    } finally {
+      this.sharing = false;
+    }
+  }
+
+  private refreshQuality() {
+    if (this.stopped || !this.sessionIdValue) return;
+    const now = Date.now();
+    const diagnostics: CallDiagnostics[] = [];
+    const { mode, publisher } = this.network;
+    // A camera-only publisher has no reports left once unpublished. Keep the
+    // publication available for a low-layer probe in that case.
+    const pause = publisher.up.level === PAUSED && this.flags().audio;
+    if (this.sfu && this.sfuPaused !== pause) {
+      this.sfuPaused = pause;
+      void this.syncSfu();
+    }
+    for (const [id, member] of this.network.members) {
+      const route = this.routeOf(id);
+      const { hint, ...stats } = member.limits(mode, route, publisher);
+      diagnostics.push({ participantId: id, ...stats });
+      const entry = this.peers.get(id);
+      if (entry?.state === "connected") {
+        this.applySenderParameters(entry);
+        tuneVoiceBuffer(entry.audio?.receiver, member.mesh.down);
+      }
+      if (this.sfu) {
+        this.sfu.setVideoLimit(id, member.limits(mode, "livekit", publisher).receiveLevel);
+        tuneVoiceBuffer(this.sfu.audioReceiver(id), member.sfu.down);
+      }
+      const key = JSON.stringify(hint);
+      if (
+        !this.rejoining &&
+        this.client.socket.connected &&
+        (member.lastSent !== key || now - member.lastSentAt >= 10_000)
+      ) {
+        member.lastSent = key;
+        member.lastSentAt = now;
+        void this.client
+          .request("call:quality", {
+            sessionId: this.sessionIdValue,
+            to: { participantId: id, client: "web" },
+            ...hint,
+          })
+          .catch(() => {
+            if (member.lastSent === key) member.lastSent = "";
+          });
+      }
+    }
+    this.events.emit("network", diagnostics);
   }
 
   private applyVideoEncodings(): void {
@@ -1061,13 +1294,31 @@ export class CallSession {
     }
   }
 
-  private async applySenderParameters(entry: CallPeer): Promise<void> {
-    try {
-      if (entry.video) await applyCallVideoEncoding(entry.video.sender, this.videoEncoding());
-      if (entry.audio) await applyVoicePriority(entry.audio.sender);
-    } catch (error) {
-      this.logger?.debug("[vibe] could not apply call encoder settings", error);
-    }
+  private applySenderParameters(entry: CallPeer) {
+    const video = this.videoEncoding(entry);
+    const member = this.network.members.get(entry.participantId)!;
+    // A small or hidden tile must never reduce the microphone bitrate.
+    const voice = Math.max(
+      member.mesh.up.level,
+      member.remote.congestion,
+      this.network.mode === "saver" ? 2 : 0,
+    );
+    const key = JSON.stringify([video, voice]);
+    if (entry.applied === key) return;
+    entry.applied = key;
+    const peer = entry.peer;
+    entry.parameters = entry.parameters.then(async () => {
+      if (entry.peer !== peer || entry.applied !== key || entry.state !== "connected") return;
+      const changes = [];
+      if (entry.audio) changes.push(applyVoicePriority(entry.audio.sender, voice));
+      if (entry.video) changes.push(applyCallVideoEncoding(entry.video.sender, video));
+      for (const result of await Promise.allSettled(changes)) {
+        if (result.status === "rejected") {
+          this.logger?.debug("[vibe] could not apply call encoder settings", result.reason);
+          if (entry.peer === peer && entry.applied === key) entry.applied = "";
+        }
+      }
+    });
   }
 
   /** Keeps the captured microphone, not the noise reducer's output: the app reads its device id. */

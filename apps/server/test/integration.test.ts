@@ -336,6 +336,37 @@ describe("socket integration", () => {
     await waitForRoom(alice, (r) => r.call.members.length === 2);
     const sessionId = call.sessionId!;
 
+    const quality = {
+      sessionId,
+      to: { participantId: bobId, client: "web" as const },
+      send: 0,
+      receive: 5,
+      congestion: 0,
+    };
+    const requested = nextEvent(bob, "call:quality");
+    await alice.request("call:quality", quality);
+    expect(await requested).toEqual({
+      sessionId,
+      from: { participantId: aliceId, client: "web" },
+      send: 0,
+      receive: 5,
+      congestion: 0,
+    });
+    await expectError(carol.request("call:quality", quality), "FORBIDDEN");
+    await expectError(
+      alice.request("call:quality", { ...quality, receive: 6 }),
+      "VALIDATION_FAILED",
+    );
+    const share = await alice.request("screen:start", {
+      source: "tab",
+      audio: true,
+      quality: DEFAULT_QUALITY_SETTINGS,
+    });
+    await expectError(
+      alice.request("call:quality", { ...quality, sessionId: share.sessionId! }),
+      "NO_ACTIVE_SESSION",
+    );
+
     let carolGotSignal = false;
     carol.onServer("webrtc:offer", () => {
       carolGotSignal = true;

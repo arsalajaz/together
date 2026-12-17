@@ -5,9 +5,10 @@ Everyone in a room can join its call: voice and camera, alongside either viewing
 > **Verification status:**
 >
 > - The end-to-end tests (`apps/web/e2e/call.spec.ts`) run two real participants in Chromium with Chrome's fake camera and microphone. They assert that camera frames are decoded and microphone audio arrives in both directions. They also cover muting, the camera off and back on, leaving, a call running next to a screen share, and a reload during a call.
+> - The [call quality tests](TESTING.md#call-quality) check healthy sender limits, thumbnail changes, Audio only, automatic recovery and competing screen share traffic. The tests inject loss into browser statistics and use real WebRTC senders and receivers on the local network.
 > - Layouts: the rules are unit tested (`apps/web/test/call-layout.test.ts`), and the end-to-end tests drive the two-person view, swapping, dragging the floating tile, the grid, strip placement and resizing, a share beside the cameras, presenting from the call, full screen (with the stream settings dialog and menus working inside it) and the picture-in-picture window.
 > - LiveKit (`apps/web/e2e/livekit.spec.ts`, run against a real LiveKit server when `LIVEKIT_*` is set, see [TESTING.md](TESTING.md#calls-on-livekit)): three participants move to LiveKit, every one sees and hears the others through it, and the two left go back to peer to peer after the third leaves, still seeing each other. It passes with and without `LIVEKIT_E2EE`. The transport switch, token grants, removal from LiveKit and the one key per call are unit and integration tested in the server.
-> - Not verified: real cameras and microphones, echo behaviour with speakers, more than three people, a peer-to-peer call of three or more (without LiveKit), a self-hosted LiveKit server, TURN relaying, automatic picture-in-picture on switching tabs, touch dragging, and browsers other than Chromium. These need the manual checklist in [TESTING.md](TESTING.md#calls).
+> - Not verified: real cameras and microphones, echo behaviour with speakers, more than three people, a peer-to-peer call of three or more (without LiveKit), a production LiveKit deployment, TURN relaying, real packet loss and mobile handoffs, automatic picture-in-picture on switching tabs, touch dragging, and browsers other than Chromium. These need the manual checklist in [TESTING.md](TESTING.md#calls).
 
 ## Using it
 
@@ -16,7 +17,7 @@ Everyone in a room can join its call: voice and camera, alongside either viewing
 - **Controls** (below the stage):
   - _Mute_ keeps the microphone open and sends silence, so unmuting is instant.
   - _Camera off_ releases the camera, so its light goes off; turning it on asks for it again.
-  - The arrow menu switches microphone or camera. The choice is remembered.
+  - The arrow menu switches microphone or camera and lets you choose [call quality](#call-quality-on-changing-networks). The browser remembers your choices.
   - _Reduce background noise_ (in the same menu, on by default) removes typing, fans, traffic and other sounds that aren't a voice from your microphone before the others hear it ([Background noise reduction](#background-noise-reduction)). The choice is remembered.
   - _Present_ (screen-sharing mode only, while nobody else shares): share a browser tab, a window or the entire screen, with or without audio. It becomes _Stop_ while you share. During a call the stage shows the people instead of the share picker.
   - _Layout_, _Picture-in-picture_ and _Full screen_: see [Layouts](#layouts).
@@ -71,6 +72,35 @@ With LiveKit configured, a call of three or more uses it instead ([below](#calls
 
 Call connections are **separate from screen-sharing connections**. Two people in a call while one of them shares a screen have two connections between them: the call's (both ways) and the share's (presenter to viewer). Each keeps its own lifecycle, codec settings and recovery.
 
+## Call quality on changing networks
+
+Choose **Automatic**, **Data saver** or **Audio only** in the lobby or the microphone and camera menu. The browser remembers the selection. Automatic keeps the camera limits above on healthy links. Data saver caps both directions at 360p, with lower limits when necessary. Audio only releases the camera and requests no incoming camera video. Switching back leaves your camera off until you turn it on. Screen sharing is independent of this choice.
+
+A network pause is temporary. The sender stops transmitting video on the affected link while the camera stays open for the local preview. The camera light can stay on. The stage shows a notice and video can return automatically. Turning the camera off explicitly always releases it.
+
+### How the limits work
+
+Each client samples WebRTC statistics once a second. Sending and receiving have separate histories per peer in a mesh. On LiveKit the upload is shared and each remote track has its own receive history. Diagnostics include loss, audio concealment, jitter, buffer delay, video freezes, actual media rates and the selected connection type when available. No raw reports or addresses are sent to other members. The `call:quality` event relays small numeric limits and a congestion level between members of the current call.
+
+The mesh combines the call size, user mode, receiver tile size and network limits by taking the most restrictive cap. The browser can still encode below it. During normal probing, low bandwidth estimates alone do not reduce quality. Loss and late audio can trigger adaptation right away. An isolated slow camera or high round-trip time alone does not.
+
+| Camera ceiling | Frames per second |     Maximum video rate |
+| -------------- | ----------------: | ---------------------: |
+| 720p           |                30 |             1,500 kbps |
+| 540p           |                24 |               800 kbps |
+| 360p           |                20 |               400 kbps |
+| 240p           |                15 |               200 kbps |
+| 180p           |                10 |               100 kbps |
+| Paused         |                 0 | No camera transmission |
+
+Sustained trouble lowers the ceiling after two or three samples. Severe audio concealment can pause video immediately. Recovery advances one level every 12 better samples. These thresholds are initial tuning values. They do not guarantee particular frame rates or audio quality. The mesh requests Opus in-band loss recovery and silence suppression, prioritizes voice, and can limit speech to 24 or 18 kbps on constrained links. Where supported, receivers can request a short extra playout buffer for late speech. On healthy links the browser manages the buffer and voice bitrate. Hardware codec preference is opportunistic when negotiating a constrained link. A quality change does not trigger codec renegotiation.
+
+The stage and picture-in-picture window report the largest visible tile per person. Hidden cameras can stop sending, while voice playback stays mounted. LiveKit subscribers select from the layers the publisher offers (typically 180p, 360p and 720p) and disable video delivery for hidden tiles. Dynacast can then stop unused layers.
+
+### Calls alongside a share
+
+The presenter exchanges congestion levels with the call locally, or through the trusted extension bridge for tab capture. Under sustained pressure, the camera steps down and the affected share sender can temporarily lower its video and stereo audio limits. An individual viewer cannot change another viewer's requested quality. A congested LiveKit publisher can affect all of that presenter's share senders. The saved share preset, codec and lower user caps are preserved. The temporary limits expire after six seconds without an update. Netflix controls its own stream.
+
 ## Calls of three or more (LiveKit)
 
 In a mesh, every member uploads and encodes their camera once per other member. From three people a **selective forwarding unit** (SFU) is more efficient: each member uploads once and the SFU forwards to everyone else. Vibe uses [LiveKit](https://livekit.io), either LiveKit Cloud or a self-hosted server, and only when it is configured (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`; see [DEPLOYMENT.md](DEPLOYMENT.md#6-calls-of-three-or-more-livekit)). Without it every call stays a mesh, as before.
@@ -87,8 +117,8 @@ The server decides, and announces it in the call state as `transport: "mesh" | "
 
 Clients switch **make before break**, in both directions, one person at a time:
 
-- **Mesh → LiveKit:** each member connects to LiveKit and publishes while their existing peer connections keep running. A person's tile and voice switch to LiveKit once their tracks arrive there (or at once if they send nothing), and only then is the peer connection to that person closed. A member who joins a call already on LiveKit gets no peer connections at all.
-- **LiveKit → mesh:** members open peer connections to each other (the usual [Connections](#connections) rules) while LiveKit keeps carrying the media. Each person switches back once their peer connection is connected, and LiveKit is left once everyone is.
+- **Mesh → LiveKit:** each member connects to LiveKit and publishes while their existing peer connections keep running. A person’s tile and voice switch to LiveKit after the local voice publication is ready and their expected live track arrives (or when they send nothing), and only then is the peer connection to that person closed. A member who joins a call already on LiveKit gets no peer connections at all.
+- **LiveKit → mesh:** members open peer connections to each other (the usual [Connections](#connections) rules) while LiveKit keeps carrying the media. Each person switches back once their peer connection is connected and its expected media track is live, and LiveKit is left once everyone is.
 - **What is shown** for each person follows `pickCallRoute()`: the transport the call is meant to use if that person's media is ready there, otherwise the other one if it is ready, otherwise the intended one (_Connecting_). Tiles carry `data-via="mesh" | "livekit"` and _Show diagnostics_ lists the route of every person.
 - **If LiveKit cannot be reached,** the client retries every 3 s and shows a notice; people whose peer connections still work are still seen and heard. If the call has gone back to peer to peer in the meantime (the server answers `LIVEKIT_UNAVAILABLE`), it stops trying without a notice.
 
@@ -189,7 +219,7 @@ For each pair of members, **the one with the smaller participant id offers**. It
 
 ### Recovery
 
-- **ICE restart:** as for screen sharing. After 4 s `disconnected`, or on `failed`, the offering side restarts ICE, or the answering side asks it to (at most 5 automatic restarts).
+- **ICE restart:** duplicate restart attempts within a second are coalesced. Coming back online can prompt a restart for a broken connection. After 4 s `disconnected`, or on `failed`, the offering side restarts ICE, or the answering side asks it to (at most 5 automatic restarts).
 - **Answering side watchdog (every second):**
   - no offer after 3 s: it asks for a connection (`webrtc:restart` with the placeholder id `00000000`);
   - not connected after 10 s: it asks again;
@@ -199,7 +229,7 @@ For each pair of members, **the one with the smaller participant id offers**. It
 
 ### Disconnects and reloads
 
-- **Socket drops:** a member whose web client disconnects **keeps their seat for `CALL_RECONNECT_GRACE_SECONDS`** (default 20 s). The other members keep their peer connections, which often survive a short signaling outage. On reconnect the client sends `call:join` again to reclaim the seat. It then asks for fresh connections where its own did not survive. If the seat was already given up, it joins again; if the call is full by then, it leaves.
+- **Socket drops:** a member whose web client disconnects **keeps their seat for `CALL_RECONNECT_GRACE_SECONDS`** (default 20 s). The other members keep their peer connections, which often survive a short signaling outage. On reconnect the client sends `call:join` again to reclaim the seat. It retries temporary acknowledgement, rate limit or service failures with backoff up to five seconds. It then asks for fresh connections where its own did not survive. If the seat was already given up, it joins again; if the call is full by then, it leaves.
 - **Reload or tab close:** the page sends `call:leave` when it goes away (`pagehide`). If that message is lost, the reloaded page sees its participant still in the call without a local call session, and leaves for it. Either way the others don't wait for the grace period, and nobody rejoins a call without clicking _Join_.
 - **Leaving or being removed from the room** removes the call seat at once.
 
