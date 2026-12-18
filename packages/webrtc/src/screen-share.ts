@@ -251,7 +251,10 @@ export class PresenterSession {
     this.expiresAt = Date.now() + 6000;
     const viewers = Array.from(this.peers.values(), (entry) => {
       this.updateBudget(entry);
-      return { participantId: entry.address.participantId, level: entry.network.level };
+      return {
+        participantId: entry.address.participantId,
+        level: Math.min(5, entry.network.level),
+      };
     });
     return { uplink: 0, viewers };
   }
@@ -259,7 +262,9 @@ export class PresenterSession {
   private updateBudget(entry: PresenterPeer) {
     const call = Date.now() < this.expiresAt ? this.call : null;
     const viewer = call?.viewers.find((v) => v.participantId === entry.address.participantId);
-    const pressure = call ? Math.max(call.uplink, viewer?.level ?? 0, entry.network.level) : 0;
+    const pressure = call
+      ? Math.max(call.uplink, viewer?.level ?? 0, Math.min(5, entry.network.level))
+      : 0;
     if (entry.pressure === pressure) return;
     entry.pressure = pressure;
     if (entry.state === "connected") void this.applyVideoQuality(entry);

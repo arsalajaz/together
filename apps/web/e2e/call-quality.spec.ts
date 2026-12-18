@@ -136,7 +136,7 @@ async function monitorUpload(page: Page) {
   });
 }
 
-test("a congested upload pauses just that camera and automatically resumes at low resolution", async ({
+test("a sustained speech emergency tries low video, pauses one camera and restarts promptly", async ({
   page,
   browser,
 }) => {
@@ -146,6 +146,8 @@ test("a congested upload pauses just that camera and automatically resumes at lo
   await page.evaluate(() => {
     document.documentElement.dataset.congested = "true";
   });
+  await expect(page.getByTestId("call-network-notice")).toContainText("Reducing");
+  await expect(tile(bob, "Alice")).toHaveAttribute("data-video", "true");
   await expect(page.getByTestId("call-network-notice")).toContainText("paused");
   await expect(tile(bob, "Alice")).toHaveAttribute("data-video", "false");
   await expectHearingSomeone(bob);
@@ -153,7 +155,7 @@ test("a congested upload pauses just that camera and automatically resumes at lo
   await page.evaluate(() => {
     delete document.documentElement.dataset.congested;
   });
-  await expect(tile(bob, "Alice")).toHaveAttribute("data-video", "true", { timeout: 20000 });
+  await expect(tile(bob, "Alice")).toHaveAttribute("data-video", "true", { timeout: 5500 });
   await expectSeeing(bob, "Alice");
   await expect.poll(() => remoteHeight(bob, "Alice")).toBeLessThanOrEqual(180);
   await expectHearingSomeone(page);

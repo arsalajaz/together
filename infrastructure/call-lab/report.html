@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Vibe • Call quality comparison</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f6f7f4;
+        color: #192d34;
+        font:
+          15px/1.55 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 1160px;
+        margin: 0 auto;
+        padding: 48px 22px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0 0 12px;
+      }
+      h1 {
+        font-size: clamp(27px, 4vw, 42px);
+        letter-spacing: -0.04em;
+      }
+      h2 {
+        font-size: 20px;
+        letter-spacing: -0.02em;
+      }
+      p {
+        max-width: 880px;
+        color: #486168;
+      }
+      header,
+      .controls,
+      .legend {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 15px;
+        justify-content: space-between;
+      }
+      .tag {
+        font-size: 12px;
+        font-weight: 750;
+        color: #14766c;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+      section {
+        background: white;
+        padding: 23px;
+        margin-top: 22px;
+        border: 1px solid #dce2dd;
+        border-radius: 16px;
+        overflow: auto;
+      }
+      label,
+      select {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      select {
+        color: inherit;
+        border: 1px solid #cad5d2;
+        background: #fff;
+        padding: 9px;
+        border-radius: 7px;
+        margin-left: 6px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        padding: 11px 10px;
+        text-align: right;
+        border-bottom: 1px solid #e8edeb;
+      }
+      th {
+        font-size: 12px;
+        color: #506568;
+      }
+      td:first-child,
+      th:first-child {
+        text-align: left;
+        font-weight: 600;
+      }
+      tr:last-child td {
+        border-bottom: 0;
+      }
+      tr.revised {
+        background: #eef9f4;
+        color: #0f6555;
+      }
+      .legend {
+        justify-content: flex-start;
+        color: #425357;
+        font-size: 13px;
+        margin: 14px 0;
+      }
+      i {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border-radius: 2px;
+        margin-right: 5px;
+      }
+      .track {
+        display: grid;
+        grid-template-columns: 108px 1fr;
+        align-items: center;
+        gap: 8px;
+        margin: 10px 0;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .strip {
+        display: flex;
+        height: 34px;
+        gap: 1px;
+      }
+      .cell {
+        flex: 1;
+        min-width: 1px;
+        border-radius: 2px;
+      }
+      .cell:hover {
+        outline: 2px solid #192d34;
+      }
+      .link .strip {
+        height: 10px;
+      }
+      .link {
+        font-size: 12px;
+        font-weight: 500;
+        color: #51666c;
+      }
+      .cell.mark {
+        outline: 1px solid #1b253c;
+        outline-offset: 1px;
+      }
+      #pooled {
+        margin: 14px 0 24px;
+      }
+      #readout {
+        display: grid;
+        grid-template-columns: 108px repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        color: #38525a;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        align-items: center;
+        margin-top: 10px;
+      }
+      #readout strong {
+        display: block;
+        color: #192d34;
+      }
+      #cursor {
+        width: 100%;
+        accent-color: #12766d;
+      }
+      small,
+      footer {
+        display: block;
+        color: #51666c;
+        margin-top: 14px;
+      }
+      footer {
+        font-size: 13px;
+      }
+      @media (max-width: 800px) {
+        #readout {
+          grid-template-columns: 1fr;
+        }
+        main {
+          padding: 25px 12px;
+        }
+        section {
+          padding: 14px;
+        }
+        .track {
+          grid-template-columns: 84px 1fr;
+          font-size: 11px;
+        }
+        .strip {
+          gap: 0;
+        }
+        .cell {
+          border-radius: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="tag">Vibe &nbsp; / &nbsp; Linux network lab</div>
+      <h1>Call quality comparison</h1>
+      <p id="byline"></p>
+      <div class="controls">
+        <label
+          >Network
+          <select id="profile"></select
+        ></label>
+        <label
+          >Direction
+          <select id="direction">
+            <option>Alice → Bob</option>
+            <option>Bob → Alice</option>
+          </select></label
+        >
+        <label
+          >Trial
+          <select id="trial"></select
+        ></label>
+      </div>
+      <section>
+        <h2>Video delivery</h2>
+        <p id="conditions"></p>
+        <div class="legend">
+          <span><i style="background: #6655ab"></i>Impaired upload</span>
+          <span><i style="background: #11796d"></i>360p or higher</span>
+          <span><i style="background: #79bdaa"></i>Below 360p</span>
+          <span><i style="background: #edb14b"></i>No new frame</span>
+          <span><i style="background: #c84743"></i>No frame and encoder paused</span>
+        </div>
+        <div id="tracks"></div>
+        <input type="range" id="cursor" aria-label="Inspect second" min="1" value="1" />
+        <div id="readout" aria-live="polite"></div>
+      </section>
+      <div id="tables"></div>
+      <section id="checks" hidden>
+        <h2>Healthy connection and recovery checks</h2>
+        <p id="basis"></p>
+        <table id="pooled"></table>
+        <table id="results"></table>
+      </section>
+      <section>
+        <h2>How to interpret the measurements</h2>
+        <p>
+          Each strip shows one trial. Each block covers about a second. Video availability counts
+          intervals with a new frame on the remote tile. A single frame counts as available. The
+          longest gap counts consecutive intervals with no new frame.
+        </p>
+        <p>
+          Tables show medians across trials. Audio delivery counts intervals with incoming audio
+          packets. Concealment measures the share of samples synthesized at the receiver. Buffer
+          delay is the time in the audio jitter buffer. These measurements cannot establish speech
+          intelligibility or end-to-end latency.
+        </p>
+        <p>
+          The clean interval ends before the first impairment. The stress window includes every
+          subsequent recovery interval. A low frame rate can still look choppy even if availability
+          is high. <span id="sender"></span> Render FPS counts frame callbacks at the tile. Decode
+          FPS counts frames decoded by WebRTC.
+        </p>
+        <small id="meta"></small>
+      </section>
+      <footer>
+        Reproducible synthetic media • Browser observations and Linux traffic counters • No call
+        content recorded
+      </footer>
+    </main>
+    <script id="payload" type="application/json">
+      <!--DATA-->
+    </script>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const { runs, rows, review } = JSON.parse($("payload").textContent);
+      if (review) {
+        $("checks").hidden = false;
+        $("basis").textContent =
+          "Revised versus original across " +
+          review.trials +
+          " matched sets of three calls, including both sender orders when available. The first four metrics are healthy medians. CPU is receiver usage relative to one core. Full limit restored counts trials that reached a 1.5 Mbps ceiling after the last burst. These checks do not establish statistical equivalence.";
+        for (const [label, pass] of Object.entries(review.checks)) {
+          const tr = $("results").insertRow();
+          tr.insertCell().textContent = label;
+          tr.insertCell().textContent = pass ? "Pass" : "Review";
+          tr.style.color = pass ? "#0f6555" : "#a04600";
+        }
+      }
+      const names = { a: "A · Original", b: "B · Current", c: "C · Revised" };
+      const fmt = (value, unit = "") => (value == null ? "—" : Number(value.toFixed(2)) + unit);
+      if (review) {
+        const labels = [
+          "Build",
+          "Render FPS",
+          "Decode FPS",
+          "Height",
+          "CPU",
+          "Stress video",
+          "Stress FPS",
+          "Worst gap",
+          "Full limit restored",
+        ];
+        const head = $("pooled").insertRow();
+        for (const label of labels) {
+          const th = document.createElement("th");
+          th.textContent = label;
+          head.append(th);
+        }
+        for (const [version, m] of Object.entries(review.builds)) {
+          const row = $("pooled").insertRow();
+          if (version === "c") row.className = "revised";
+          const restored = m.recovery.filter(Number.isFinite).length;
+          for (const value of [
+            names[version],
+            fmt(m.fps),
+            fmt(m.decoded),
+            fmt(m.height, "p"),
+            fmt(m.cpu, "%"),
+            fmt(m.video, "%"),
+            fmt(m.stressFps),
+            fmt(m.gap, " s"),
+            restored + " / " + review.trials,
+          ]) {
+            row.insertCell().textContent = value;
+          }
+        }
+      }
+      const profile = $("profile"),
+        direction = $("direction"),
+        trial = $("trial"),
+        cursor = $("cursor");
+      function options(el, values) {
+        el.replaceChildren(...[...new Set(values)].map((v) => new Option(v, v)));
+      }
+      options(
+        profile,
+        runs.map((r) => r.profile),
+      );
+      $("byline").textContent =
+        runs.length +
+        " calls · Chromium " +
+        runs[0].chromium +
+        " · Synthetic speech and motion · A uses ba0d411, B uses 1297a1a, C uses the revised workspace.";
+      function table(title, items) {
+        const section = document.createElement("section");
+        const h = document.createElement("h2");
+        h.textContent = title;
+        section.append(h);
+        const table = document.createElement("table");
+        const header = table.insertRow();
+        for (const label of [
+          "Build",
+          "Trials",
+          "Video",
+          "Longest gap",
+          "Render FPS",
+          "Decode FPS",
+          "Audio",
+          "Concealed",
+          "Buffer",
+          "CPU",
+          "Join",
+        ]) {
+          const th = document.createElement("th");
+          th.textContent = label;
+          header.append(th);
+        }
+        for (const item of items) {
+          const tr = table.insertRow();
+          if (item.version === "c") tr.className = "revised";
+          for (const cell of [
+            names[item.version],
+            item.runs,
+            fmt(item.video, "%"),
+            fmt(item.longest, " s"),
+            fmt(item.fps),
+            fmt(item.decodedFps),
+            fmt(item.audio, "%"),
+            fmt(item.concealment, "%"),
+            fmt(item.bufferMs, " ms"),
+            fmt(item.cpu, "%"),
+            fmt(item.join, " ms"),
+          ]) {
+            tr.insertCell().textContent = cell;
+          }
+        }
+        section.append(table);
+        return section;
+      }
+      function render() {
+        const records = runs.filter(
+          (r) => r.profile === profile.value && r.repeat === Number(trial.value),
+        );
+        const d = direction.selectedIndex;
+        const phases = records[0].phases;
+        $("conditions").textContent = phases
+          .map((p) => p.duration + "s at " + p.link[0] + " kbps, " + p.link[3] + "% loss")
+          .join("  →  ");
+        cursor.max = records[0].directions[d].rows.length;
+        const describe = (name, r) =>
+          name +
+          "  " +
+          fmt(r.fps, " fps") +
+          " · " +
+          (r.hidden ? "tile hidden" : r.height ? r.height + "p" : "no new frame") +
+          " · " +
+          r.audioPackets +
+          " audio packets · " +
+          Math.round((r.videoBytes * 8) / r.ms) +
+          " kbps video";
+        const read = () => {
+          for (const strip of $("tracks").querySelectorAll(".strip")) {
+            strip.querySelector(".mark")?.classList.remove("mark");
+            strip.children[cursor.value - 1]?.classList.add("mark");
+          }
+          const readout = $("readout");
+          readout.textContent = "Second " + cursor.value;
+          for (const r of records) {
+            const cell = document.createElement("div");
+            const title = document.createElement("strong");
+            const row = r.directions[d].rows[cursor.value - 1];
+            title.textContent =
+              names[r.version] +
+              " · " +
+              fmt(row.fps, " fps") +
+              " · " +
+              (row.hidden ? "hidden" : row.height ? row.height + "p" : "stalled");
+            cell.append(
+              title,
+              Math.round((row.videoBytes * 8) / row.ms) +
+                " kbps video · " +
+                row.audioPackets +
+                " audio packets",
+            );
+            readout.append(cell);
+          }
+        };
+        cursor.oninput = read;
+        $("tracks").replaceChildren();
+        const network = document.createElement("div");
+        network.className = "track link";
+        network.textContent = profile.value === "reverse" ? "Bob’s upload" : "Alice’s upload";
+        const line = document.createElement("div");
+        line.className = "strip";
+        for (const phase of phases) {
+          for (let i = 0; i < phase.duration; i++) {
+            const block = document.createElement("div");
+            block.className = "cell";
+            block.style.background = phase.link[3] || phase.link[0] < 30000 ? "#6655ab" : "#dce5ef";
+            block.title = phase.link[0] + " kbps · " + phase.link[3] + "% configured loss";
+            line.append(block);
+          }
+        }
+        network.append(line);
+        $("tracks").append(network);
+        for (const run of records) {
+          const t = document.createElement("div");
+          t.className = "track";
+          t.textContent = names[run.version];
+          const strip = document.createElement("div");
+          strip.className = "strip";
+          for (const r of run.directions[d].rows) {
+            const cell = document.createElement("div");
+            cell.className = "cell";
+            cell.style.background = !r.frames
+              ? r.disabled
+                ? "#c84743"
+                : "#edb14b"
+              : r.height >= 360
+                ? "#11796d"
+                : "#79bdaa";
+            cell.title = r.tick + "s · " + describe(run.version.toUpperCase(), r);
+            cell.onpointerenter = () => {
+              cursor.value = r.tick;
+              read();
+            };
+            strip.append(cell);
+          }
+          t.append(strip);
+          $("tracks").append(t);
+        }
+        read();
+        $("tables").replaceChildren();
+        for (const phase of ["healthy", "impaired"]) {
+          const items = rows.filter(
+            (r) =>
+              r.path === (d ? "Bob to Alice" : "Alice to Bob") &&
+              r.phase === phase &&
+              r.profile === profile.value,
+          );
+          if (items.length)
+            $("tables").append(
+              table(phase === "healthy" ? "Healthy connection" : "Stress and recovery", items),
+            );
+        }
+        $("meta").textContent = records
+          .map(
+            (r) =>
+              names[r.version] +
+              " · " +
+              r.phases.reduce((n, p) => n + p.drops, 0) +
+              " kernel drops · " +
+              r.image.slice(7, 19),
+          )
+          .join("   /   ");
+      }
+      profile.onchange = () => {
+        $("sender").textContent =
+          profile.value === "healthy"
+            ? "Both links stay clean."
+            : "Only " +
+              (profile.value === "reverse" ? "Bob" : "Alice") +
+              "’s outgoing link changes during this trial.";
+        direction.selectedIndex = profile.value === "reverse" ? 1 : 0;
+        cursor.value = ["comparison", "reverse"].includes(profile.value) ? 25 : 1;
+        options(
+          trial,
+          runs.filter((r) => r.profile === profile.value).map((r) => r.repeat),
+        );
+        render();
+      };
+      trial.onchange = direction.onchange = render;
+      profile.onchange();
+    </script>
+  </body>
+</html>

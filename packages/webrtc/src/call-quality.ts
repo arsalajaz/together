@@ -10,6 +10,8 @@ export const CAMERA_LEVELS = [
   { height: 360, fps: 20, kbps: 400 },
   { height: 240, fps: 15, kbps: 200 },
   { height: 180, fps: 10, kbps: 100 },
+  { height: 144, fps: 6, kbps: 60 },
+  { height: 120, fps: 3, kbps: 35 },
 ] as const;
 export const PAUSED = CAMERA_LEVELS.length;
 
@@ -28,13 +30,15 @@ export function cameraLimit(level: number, height: number | null) {
 }
 
 /** Network evidence only. A motionless camera, distant peer or busy CPU isn't packet loss. */
-function pressure(sample: StreamStats, paused: boolean, probing: boolean): number {
+function pressure(sample: StreamStats, probing: boolean, voiceLoss: number): number {
   const { audio, availableOutgoingKbps, rttMs } = sample;
-  const video = paused ? null : sample.video;
-  const voiceLoss = Math.max(audio?.concealedPercent ?? 0, audio?.packetLossPercent ?? 0);
+  const video = sample.video;
   const loss = Math.max(voiceLoss, video?.packetLossPercent ?? 0);
   const jitter = Math.max(audio?.jitterMs ?? 0, video?.jitterMs ?? 0);
-  if (voiceLoss >= 15) return PAUSED;
+  // Even a very low bandwidth estimate is a reason to shrink the picture.
+  // Only the sustained speech check below can disable video.
+  if (voiceLoss >= 20) return PAUSED - 1;
+  if (voiceLoss >= 15) return PAUSED - 2;
   let level = voiceLoss >= 8 || loss >= 12 ? 4 : loss >= 6 ? 3 : loss >= 3 ? 2 : 0;
   if (jitter >= 60 && (loss >= 1 || (audio?.bufferMs ?? 0) > 130)) level = Math.max(level, 2);
   if ((rttMs ?? 0) > 400 && loss >= 1) level = Math.max(level, 2);
@@ -48,7 +52,8 @@ function pressure(sample: StreamStats, paused: boolean, probing: boolean): numbe
     ((!probing && video?.qualityLimitationReason === "bandwidth") || loss >= 1)
   ) {
     const k = availableOutgoingKbps;
-    const cap = k < 145 ? PAUSED : k < 275 ? 4 : k < 500 ? 3 : k < 950 ? 2 : k < 1350 ? 1 : 0;
+    const cap =
+      k < 95 ? 6 : k < 145 ? 5 : k < 275 ? 4 : k < 500 ? 3 : k < 950 ? 2 : k < 1350 ? 1 : 0;
     level = Math.max(level, cap);
   }
   return level;
@@ -62,8 +67,10 @@ export class LinkQuality {
   private good = 0;
   private pending = 0;
   private videoSamples = 0;
+  private severeSamples = 0;
+  private recoveringSpeech = false;
 
-  observe(sample: StreamStats): number {
+  observe(sample: StreamStats, externallyLimited = false): number {
     if (
       sample.connectionState !== "connected" ||
       !sample.timestamp ||
@@ -74,26 +81,60 @@ export class LinkQuality {
     // that ramp alone while capacity grows. Loss and concealment always count.
     const before = this.latest?.availableOutgoingKbps;
     const growing = before != null && (sample.availableOutgoingKbps ?? 0) > before * 1.1;
-    if (sample.video) this.videoSamples++;
+    // A receiver can be the first to detect a burst and cap our sender. Its
+    // low demand must not bootstrap a second, independent bandwidth cap here.
+    if (sample.video && !externallyLimited) this.videoSamples++;
     else this.videoSamples = 0;
     this.latest = sample;
-    const target = pressure(sample, this.level === PAUSED, this.videoSamples <= 5 || growing);
+    const voiceLoss = Math.max(
+      sample.audio?.concealedPercent ?? 0,
+      sample.audio?.packetLossPercent ?? 0,
+    );
+    this.severeSamples = voiceLoss >= 20 ? this.severeSamples + 1 : 0;
+    // A 35 kbps video cap can keep the encoder's bandwidth estimate low for
+    // many seconds after a burst. Let WebRTC probe as we lift our ceiling.
+    // Actual packet loss and late speech still interrupt recovery immediately.
+    if (voiceLoss >= 15) this.recoveringSpeech = true;
+    // Try the smallest picture first. A burst that has already ended must
+    // never leave the other person waiting for the whole recovery ladder.
+    if (this.severeSamples >= 5) {
+      this.level = PAUSED;
+      this.good = this.bad = 0;
+      return this.level;
+    }
+    if (this.level === PAUSED) {
+      if (voiceLoss >= 20) this.good = 0;
+      else if (++this.good >= 2) {
+        this.level = PAUSED - 1;
+        this.good = 0;
+      }
+      return this.level;
+    }
+    const target = pressure(
+      sample,
+      this.videoSamples <= 5 || growing || this.recoveringSpeech,
+      voiceLoss,
+    );
     if (target > this.level) {
       this.good = 0;
       this.pending = this.bad ? Math.min(this.pending, target) : target;
       this.bad++;
       const severe = (sample.audio?.concealedPercent ?? 0) >= 20;
       if (severe || this.bad >= (this.pending >= 3 ? 2 : 3)) {
-        this.level = severe ? PAUSED : this.pending;
+        this.level = severe ? PAUSED - 1 : this.pending;
         this.bad = 0;
       }
     } else {
       this.bad = 0;
       if (target >= this.level) this.good = 0;
-      else if (++this.good >= 12) {
+      else if (++this.good >= (this.level >= 5 ? 3 : 4)) {
         this.level--;
         this.good = 0;
       }
+    }
+    if (this.level === 0 && this.recoveringSpeech && this.bad === 0) {
+      this.recoveringSpeech = false;
+      this.videoSamples = 0;
     }
     return this.level;
   }

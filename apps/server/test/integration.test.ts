@@ -352,6 +352,18 @@ describe("socket integration", () => {
       receive: 5,
       congestion: 0,
     });
+    const emergency = nextEvent(bob, "call:quality");
+    await alice.request("call:quality", { ...quality, send: 4, sendNetwork: 6, receiveNetwork: 7 });
+    expect(await emergency).toMatchObject({
+      send: 4,
+      sendNetwork: 6,
+      receive: 5,
+      receiveNetwork: 7,
+    });
+    await expectError(
+      alice.request("call:quality", { ...quality, receiveNetwork: 8 }),
+      "VALIDATION_FAILED",
+    );
     await expectError(carol.request("call:quality", quality), "FORBIDDEN");
     await expectError(
       alice.request("call:quality", { ...quality, receive: 6 }),

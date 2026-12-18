@@ -69,7 +69,8 @@ describe("call bandwidth policy", () => {
     [600, 2, 400],
     [450, 3, 200],
     [200, 4, 100],
-    [110, 5, 100],
+    [110, 5, 60],
+    [80, 6, 35],
   ])("caps bandwidth-limited cameras at %i kbps of available upload", (kbps, level, target) => {
     const link = new LinkQuality();
     for (let t = 1; t <= 8; t++) {
@@ -85,14 +86,14 @@ describe("call bandwidth policy", () => {
     });
   });
 
-  it("steps down only on sustained congestion, holds and recovers one step every 12 good samples", () => {
+  it("steps down only on sustained congestion, holds and recovers one step every four better samples", () => {
     const link = new LinkQuality();
     expect(link.observe(sample(1, 9))).toBe(0);
     expect(link.observe(sample(1, 9))).toBe(0);
     expect(link.observe(sample(2, 9))).toBe(4);
-    for (let t = 3; t < 14; t++) expect(link.observe(sample(t))).toBe(4);
-    expect(link.observe(sample(14))).toBe(3);
-    for (let t = 15; t <= 50; t++) link.observe(sample(t));
+    for (let t = 3; t < 6; t++) expect(link.observe(sample(t))).toBe(4);
+    expect(link.observe(sample(6))).toBe(3);
+    for (let t = 7; t <= 18; t++) link.observe(sample(t));
     expect(link.level).toBe(0);
   });
 
@@ -103,10 +104,14 @@ describe("call bandwidth policy", () => {
     report.audio!.concealedPercent = 21;
     report.audio!.jitterMs = 40;
     const receiver = { jitterBufferTarget: null } as RTCRtpReceiver;
-    expect(link.observe(report)).toBe(PAUSED);
+    expect(link.observe(report)).toBe(PAUSED - 1);
     tuneVoiceBuffer(receiver, link);
     expect(receiver.jitterBufferTarget).toBe(100);
-    for (let t = 2; t <= 61; t++) link.observe(sample(t));
+    for (let t = 2; t <= 4; t++) expect(link.observe({ ...report, timestamp: t })).toBe(PAUSED - 1);
+    expect(link.observe({ ...report, timestamp: 5 })).toBe(PAUSED);
+    expect(link.observe(sample(6))).toBe(PAUSED);
+    expect(link.observe(sample(7))).toBe(PAUSED - 1);
+    for (let t = 8; t <= 31; t++) link.observe(sample(t));
     tuneVoiceBuffer(receiver, link);
     expect(receiver.jitterBufferTarget).toBeNull();
     expect(link.level).toBe(0);
@@ -117,10 +122,13 @@ describe("call bandwidth policy", () => {
     const network = new CallNetwork();
     network.sync(new Set(["a", "b"]));
     const a = network.members.get("a")!;
+    const time = vi.spyOn(Date, "now").mockReturnValue(1000);
     a.layout = PAUSED;
+    expect(network.diagnostics("a", "mesh").receiveLevel).toBe(0);
+    time.mockReturnValue(2600);
     a.remote = { send: 0, receive: 4, congestion: 0 };
     expect(network.diagnostics("a", "mesh")).toMatchObject({
-      receiveLevel: 5,
+      receiveLevel: PAUSED,
       sendLevel: 4,
       congestion: 0,
     });
@@ -134,9 +142,94 @@ describe("call bandwidth policy", () => {
     network.mode = "saver";
     expect(network.diagnostics("b", "mesh")).toMatchObject({ sendLevel: 2, receiveLevel: 2 });
     network.mode = "audio";
-    expect(network.diagnostics("b", "mesh")).toMatchObject({ sendLevel: 5, receiveLevel: 5 });
+    expect(network.diagnostics("b", "mesh")).toMatchObject({
+      sendLevel: PAUSED,
+      receiveLevel: PAUSED,
+    });
     network.sync(new Set(["b"]));
     expect(network.members.has("a")).toBe(false);
+    time.mockRestore();
+  });
+
+  it("keeps video enabled through repeated short bursts and probes upward between them", () => {
+    const link = new LinkQuality();
+    for (let t = 1; t <= 60; t++) {
+      const severe = (t - 1) % 10 < 2;
+      const s = sample(t, severe ? 26 : 0, severe ? 100 : 3000);
+      if (severe) s.audio!.concealedPercent = 25;
+      const limit = cameraLimit(link.observe(s), 720);
+      expect(limit.active).toBe(true);
+      if (severe)
+        expect(limit).toMatchObject({
+          maxBitrate: 35000,
+          maxFramerate: 3,
+          scaleResolutionDownBy: 6,
+        });
+      if (t % 10 === 0) expect(link.level).toBe(4);
+    }
+    for (let t = 61; t <= 76; t++) link.observe(sample(t));
+    expect(link.level).toBe(0);
+  });
+
+  it("allows the browser to probe past a low estimate after speech recovers", () => {
+    const link = new LinkQuality();
+    for (let t = 1; t <= 8; t++) link.observe(sample(t));
+    for (let t = 9; t <= 10; t++) link.observe(sample(t, 25, 85));
+    expect(link.level).toBe(6);
+    for (let t = 11; t <= 32; t++) {
+      const s = sample(t, 0, 80 + (t - 11) * 13);
+      s.video!.qualityLimitationReason = "bandwidth";
+      link.observe(s);
+    }
+    expect(link.level).toBe(0);
+    for (let t = 33; t <= 34; t++) link.observe(sample(t, 25, 85));
+    expect(link.level).toBe(6);
+  });
+
+  it("does not treat low demand from a recovering receiver as a second uplink bottleneck", () => {
+    const link = new LinkQuality();
+    for (let t = 1; t <= 10; t++) link.observe(sample(t, 0, 3000));
+    for (let t = 11; t <= 37; t++) {
+      const s = sample(t, 0, 100 + (t - 11) * 10);
+      s.video!.qualityLimitationReason = "bandwidth";
+      expect(link.observe(s, t <= 32)).toBe(0);
+    }
+    for (let t = 38; t <= 39; t++) link.observe(sample(t, 25, 80), true);
+    expect(link.level).toBe(6);
+  });
+
+  it("handles brief tile changes, emergency hints and older senders without losing user choices", () => {
+    const network = new CallNetwork();
+    network.sync(new Set(["a", "b"]));
+    const a = network.members.get("a")!,
+      b = network.members.get("b")!;
+    const time = vi.spyOn(Date, "now").mockReturnValue(2000);
+    try {
+      a.layout = PAUSED;
+      time.mockReturnValue(3000);
+      expect(a.layout).toBe(0);
+      a.layout = 2;
+      a.mesh.down.level = 5;
+      a.mesh.up.level = 6;
+      b.remote = a.limits("auto", "mesh", network.publisher).hint;
+      expect(b.remote).toEqual({ send: 6, receive: 5, congestion: 5 });
+      a.mesh.down.level = PAUSED;
+      a.mesh.up.level = PAUSED;
+      const emergency = a.limits("auto", "mesh", network.publisher).hint;
+      expect(emergency).toMatchObject({ send: 5, receive: 5, sendNetwork: 7, receiveNetwork: 7 });
+      b.remote = emergency;
+      expect(b.remote.receive).toBe(PAUSED);
+      expect(network.sharePressure("mesh").viewers.map((v) => v.level)).toEqual([5, 5]);
+      time.mockReturnValue(12000);
+      expect(b.remote).toEqual({ send: 4, receive: 4, congestion: 4 });
+      b.remote = a.limits("audio", "mesh", network.publisher).hint;
+      time.mockReturnValue(25000);
+      expect(b.remote.receive).toBe(PAUSED);
+      expect(b.remote.send).toBe(PAUSED);
+      expect(a.layout).toBe(2);
+    } finally {
+      time.mockRestore();
+    }
   });
 
   it("preserves main quality, scales thumbnails and pauses hidden tiles", () => {

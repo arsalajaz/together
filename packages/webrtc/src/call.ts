@@ -1200,8 +1200,9 @@ export class CallSession {
     for (const [id, entry] of this.peers) {
       if (entry.state !== "connected" || !entry.peer) continue;
       const pc = entry.peer.pc;
-      const path = this.network.members.get(id)!.mesh;
-      reads.push(path.sample(async () => [await pc.getStats()]));
+      const member = this.network.members.get(id)!;
+      const capped = member.remote.receive > 0 || member.share > 0 || this.network.mode !== "auto";
+      reads.push(member.mesh.sample(async () => [await pc.getStats()], undefined, capped));
     }
     const sfu = this.sfu;
     if (sfu?.state === "connected") {
@@ -1267,10 +1268,11 @@ export class CallSession {
         tuneVoiceBuffer(this.sfu.audioReceiver(id), member.sfu.down);
       }
       const key = JSON.stringify(hint);
+      const refreshMs = hint.sendNetwork || hint.receiveNetwork ? 3000 : 10000;
       if (
         !this.rejoining &&
         this.client.socket.connected &&
-        (member.lastSent !== key || now - member.lastSentAt >= 10_000)
+        (member.lastSent !== key || now - member.lastSentAt >= refreshMs)
       ) {
         member.lastSent = key;
         member.lastSentAt = now;

@@ -80,6 +80,10 @@ export const callQualitySchema = z.object({
   send: z.int().min(0).max(5),
   receive: z.int().min(0).max(5),
   congestion: z.int().min(0).max(5),
+  // Detailed network limits for newer peers. The original 0–5 fields keep
+  // their meaning for older clients (5 always means paused).
+  sendNetwork: z.int().min(5).max(7).optional(),
+  receiveNetwork: z.int().min(5).max(7).optional(),
 });
 export type CallQualityRequest = z.infer<typeof callQualitySchema>;
 export type CallQualityMessage = Relayed<CallQualityRequest>;
