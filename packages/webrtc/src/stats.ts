@@ -18,10 +18,13 @@ export interface VideoStats {
 }
 
 export interface AudioStats {
-  /** Portion of the last interval the receiver had to synthesize. */
+  /** Portion of the last interval the receiver had to synthesize in place of speech. Excludes
+   * comfort noise during silence where the browser reports it (`silentConcealedSamples`). */
   concealedPercent: number | null;
   bufferMs: number | null;
   bitrateKbps: number | null;
+  /** Inbound: measured over at least {@link MIN_AUDIO_LOSS_PACKETS} packets, so it can be
+   * null for a few seconds of silence. Outbound: the receiver's latest report. */
   packetLossPercent: number | null;
   jitterMs: number | null;
   codec: string | null;
@@ -51,8 +54,11 @@ interface Counters {
   bytes: number;
   packets: number;
   lost: number;
+  /** Inbound audio: the cumulative counts where the open loss window began. */
+  lossWindow: { packets: number; lost: number };
   samples: number | null;
   concealed: number | null;
+  silent: number | null;
   delay: number | null;
   emitted: number | null;
   frozen: number | null;
@@ -64,6 +70,11 @@ const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 function delta(current: number | null, previous?: number | null): number | null {
   return current !== null && previous != null && current >= previous ? current - previous : null;
 }
+
+/** Opus DTX sends about five packets a second during silence, where a single lost packet would
+ * read as 17–25% loss. Inbound audio loss is reported once a window holds this many packets:
+ * about half a second of speech. */
+export const MIN_AUDIO_LOSS_PACKETS = 25;
 
 /** Parses one getStats() report into UI-friendly numbers, using the previous sample for rates. */
 export class StatsParser {
@@ -121,13 +132,33 @@ export class StatsParser {
           num(direction === "inbound" ? entry.packetsReceived : entry.packetsSent) ?? 0;
         const lost = num(entry.packetsLost) ?? 0;
         const previous = this.prev.get(entry.id);
-        const counters = {
+        let packetLossPercent: number | null = null;
+        let lossWindow = { packets, lost };
+        if (direction === "inbound" && previous && kind === "audio") {
+          // Keep the window open until it holds enough packets. A restarted stream starts over.
+          const from = previous.lossWindow;
+          const restarted = packets < from.packets;
+          const counted = packets - from.packets + (lost - from.lost);
+          if (!restarted && counted < MIN_AUDIO_LOSS_PACKETS) lossWindow = from;
+          else if (!restarted)
+            packetLossPercent = Math.max(0, ((lost - from.lost) / counted) * 100);
+        } else if (direction === "inbound" && previous) {
+          const dLost = lost - previous.lost;
+          const dPackets = packets - previous.packets;
+          packetLossPercent =
+            dPackets + dLost > 0 ? Math.max(0, (dLost / (dPackets + dLost)) * 100) : 0;
+        } else if (direction === "outbound") {
+          packetLossPercent = remoteLossPercent[kind ?? "video"] ?? null;
+        }
+        const counters: Counters = {
           timestamp: entry.timestamp,
           bytes,
           packets,
           lost,
+          lossWindow,
           samples: num(entry.totalSamplesReceived),
           concealed: num(entry.concealedSamples),
+          silent: num(entry.silentConcealedSamples),
           delay: num(entry.jitterBufferDelay),
           emitted: num(entry.jitterBufferEmittedCount),
           frozen: num(entry.totalFreezesDuration),
@@ -138,15 +169,6 @@ export class StatsParser {
           previous && seconds > 0
             ? Math.max(0, ((bytes - previous.bytes) * 8) / seconds / 1000)
             : null;
-        let packetLossPercent: number | null = null;
-        if (direction === "inbound" && previous) {
-          const dLost = lost - previous.lost;
-          const dPackets = packets - previous.packets;
-          packetLossPercent =
-            dPackets + dLost > 0 ? Math.max(0, (dLost / (dPackets + dLost)) * 100) : 0;
-        } else if (direction === "outbound") {
-          packetLossPercent = remoteLossPercent[kind ?? "video"] ?? null;
-        }
         const codecEntry = typeof entry.codecId === "string" ? byId.get(entry.codecId) : undefined;
         const codec = codecEntry ? (str(codecEntry.mimeType)?.split("/")[1] ?? null) : null;
         const jitter = num(entry.jitter) ?? remoteJitter[kind ?? ""] ?? null;
@@ -176,11 +198,15 @@ export class StatsParser {
         } else if (kind === "audio") {
           const samples = delta(counters.samples, previous?.samples);
           const concealed = delta(counters.concealed, previous?.concealed);
+          // Comfort noise during silence, such as after a lost DTX packet, is not lost speech.
+          // Browsers that don't report silent samples keep counting all concealment.
+          const silent = delta(counters.silent, previous?.silent) ?? 0;
+          const speech = concealed === null ? null : Math.max(0, concealed - silent);
           const emitted = delta(counters.emitted, previous?.emitted);
           const delay = delta(counters.delay, previous?.delay);
           audio = {
             concealedPercent:
-              samples && concealed !== null ? Math.min(100, (100 * concealed) / samples) : null,
+              samples && speech !== null ? Math.min(100, (100 * speech) / samples) : null,
             bufferMs: emitted && delay !== null ? (1000 * delay) / emitted : null,
             bitrateKbps,
             packetLossPercent,

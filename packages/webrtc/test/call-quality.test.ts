@@ -4,6 +4,7 @@ import {
   cameraLimit,
   enableOpusVoice,
   LinkQuality,
+  MIN_AUDIO_LOSS_PACKETS,
   PAUSED,
   shareBudget,
   StatsParser,
@@ -282,6 +283,76 @@ describe("call reports and speech", () => {
     expect(result.audio).toMatchObject({ concealedPercent: 1, bufferMs: 50 });
     expect(result.video?.frozenMs).toBe(500);
     expect(receive(3, 1).audio?.concealedPercent).toBeNull();
+  });
+
+  // One lost DTX packet during silence, as measured in Chromium: about 300 ms of comfort
+  // noise, nearly all of it reported as silent. Totals are cumulative samples at 48 kHz.
+  const afterLostDtxPacket = (silent: boolean) => {
+    const parser = new StatsParser();
+    const receive = (t: number, concealed: number, silentConcealed: number) =>
+      parser.parse(
+        [
+          {
+            id: "a",
+            type: "inbound-rtp",
+            kind: "audio",
+            timestamp: t * 1000,
+            totalSamplesReceived: t * 48000,
+            concealedSamples: concealed,
+            ...(silent && { silentConcealedSamples: silentConcealed }),
+          },
+        ],
+        "inbound",
+        "connected",
+      );
+    receive(1, 0, 0);
+    return receive(2, 15360, 14880);
+  };
+
+  it("does not count comfort noise during silence as lost speech", () => {
+    const quiet = afterLostDtxPacket(true);
+    expect(quiet.audio?.concealedPercent).toBeCloseTo(1);
+    // Counting all 32% would immediately cap the other person's camera at the smallest picture.
+    expect(new LinkQuality().observe(quiet)).toBe(0);
+  });
+
+  it("counts all concealment when the browser does not report silent samples", () => {
+    const quiet = afterLostDtxPacket(false);
+    expect(quiet.audio?.concealedPercent).toBeCloseTo(32);
+    expect(new LinkQuality().observe(quiet)).toBe(PAUSED - 1);
+  });
+
+  it("reports inbound audio loss only once enough packets arrive to measure it", () => {
+    const parser = new StatsParser();
+    const loss = (t: number, packets: number, lost: number) =>
+      parser.parse(
+        [
+          {
+            id: "a",
+            type: "inbound-rtp",
+            kind: "audio",
+            timestamp: t * 1000,
+            packetsReceived: packets,
+            packetsLost: lost,
+          },
+        ],
+        "inbound",
+        "connected",
+      ).audio?.packetLossPercent;
+    expect(MIN_AUDIO_LOSS_PACKETS).toBe(25);
+    expect(loss(1, 100, 0)).toBeNull();
+    // Silence at about five packets a second. Per second, this one loss would read as 17%.
+    expect(loss(2, 105, 1)).toBeNull();
+    expect(loss(3, 110, 1)).toBeNull();
+    expect(loss(4, 115, 1)).toBeNull();
+    expect(loss(5, 120, 1)).toBeNull();
+    expect(loss(6, 124, 1)).toBeCloseTo(4);
+    // Speech fills a window every second, so its loss is reported as promptly as before.
+    expect(loss(7, 169, 6)).toBeCloseTo(10);
+    expect(loss(8, 214, 6)).toBe(0);
+    // A restarted stream starts a new window.
+    expect(loss(9, 10, 0)).toBeNull();
+    expect(loss(10, 60, 0)).toBe(0);
   });
 
   it("shares one getStats call and ignores stale remote feedback and failed polls", async () => {
