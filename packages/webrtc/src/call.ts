@@ -29,6 +29,7 @@ import {
 import { PeerSession } from "./peer-session";
 import { SfuLink, type SfuLocalMedia } from "./sfu";
 import { IceServerCache, onSignals, sendSignal, type IncomingSignal } from "./signaling";
+import { capturePhoto, SNAP_CHANNEL, SnapError, SnapLink, type CallPhoto } from "./snap";
 
 // ---------------------------------------------------------------------------
 // Capture
@@ -220,6 +221,11 @@ export interface CallPeerInfo {
   stream: MediaStream | null;
   /** How this member's media reaches us right now. */
   via: CallTransport;
+  /**
+   * This member can be asked for a photo now (`CallSession.takePhoto`): they are connected peer to
+   * peer and allow photos of themselves. Their camera must also be on.
+   */
+  photos: boolean;
 }
 
 export interface CallLocalMedia {
@@ -250,6 +256,8 @@ type CallEvents = {
   transport: CallTransport;
   /** Could not connect to the call's LiveKit room, or lost it. It is retried. */
   sfuError: unknown;
+  /** Another member took a photo of this one: their participant id. */
+  photoTaken: string;
   ended: CallEndReason;
 };
 
@@ -264,6 +272,8 @@ export interface CallSessionOptions {
   noiseReduction?: boolean;
   /** Where RNNoise's files are served. Without them, noise reduction is unavailable. */
   noiseReducerAssets?: NoiseReducerAssets;
+  /** Let the others take photos of this member (snap.ts). Default true, as in FaceTime. */
+  allowPhotos?: boolean;
   /**
    * Creates LiveKit's end-to-end encryption worker (`livekit-client/e2ee-worker`), for servers
    * that encrypt calls on LiveKit. Without it, such calls cannot be joined over LiveKit.
@@ -281,6 +291,8 @@ interface CallPeer {
   audio: RTCRtpTransceiver | null;
   video: RTCRtpTransceiver | null;
   stream: MediaStream | null;
+  /** Photos both ways over the connection's data channel, once it exists. */
+  snap: SnapLink | null;
   state: CallPeerState;
   lastProgressAt: number;
   parameters: Promise<void>;
@@ -339,6 +351,7 @@ export class CallSession {
   private cameraTrack: MediaStreamTrack | null;
   private readonly noiseReducerAssets: NoiseReducerAssets | null;
   private noiseReduction: boolean;
+  private photosAllowed: boolean;
   private reducer: NoiseReducer | null = null;
   /** Outgoing microphone updates run one at a time (they wait for the reducer to start). */
   private micUpdates: Promise<void> = Promise.resolve();
@@ -375,6 +388,7 @@ export class CallSession {
     }
     this.noiseReducerAssets = options.noiseReducerAssets ?? null;
     this.noiseReduction = (options.noiseReduction ?? false) && this.canReduceNoise();
+    this.photosAllowed = options.allowPhotos ?? true;
     this.createE2eeWorker = options.createE2eeWorker;
     this.watchTrack(this.micTrack);
     this.watchTrack(this.cameraTrack);
@@ -563,6 +577,24 @@ export class CallSession {
     this.publishMedia();
   }
 
+  /**
+   * Asks a member's browser for a photo from their camera, sent straight back to this one
+   * (snap.ts). Peer to peer only: unavailable while LiveKit carries the member.
+   */
+  takePhoto(participantId: string): Promise<CallPhoto> {
+    const entry = this.peers.get(participantId);
+    if (this.stopped || !entry?.snap || entry.state !== "connected")
+      return Promise.reject(new SnapError("unavailable"));
+    return entry.snap.request();
+  }
+
+  /** Whether the others may take photos of this member. Tells everyone connected at once. */
+  setPhotosAllowed(allowed: boolean): void {
+    if (this.photosAllowed === allowed) return;
+    this.photosAllowed = allowed;
+    for (const entry of this.peers.values()) entry.snap?.hello();
+  }
+
   /** One entry per other member, through whichever transport carries them right now. */
   peerInfo(): CallPeerInfo[] {
     return this.others.map((member) => this.peerView(member.participantId));
@@ -663,8 +695,10 @@ export class CallSession {
 
   private peerView(participantId: string): CallPeerInfo {
     const mesh = this.peers.get(participantId);
+    // Photos need the peer-to-peer connection, whichever transport carries the media.
+    const photos = mesh?.state === "connected" && mesh.snap?.available === true;
     const meshView: CallPeerInfo | null = mesh
-      ? { participantId, state: mesh.state, stream: mesh.stream, via: "mesh" }
+      ? { participantId, state: mesh.state, stream: mesh.stream, via: "mesh", photos }
       : null;
     const sfuView: CallPeerInfo | null =
       this.sfu || this.transport === "livekit"
@@ -673,13 +707,14 @@ export class CallSession {
             state: this.sfuPeerState(participantId),
             stream: this.sfu?.remote(participantId)?.stream ?? null,
             via: "livekit",
+            photos,
           }
         : null;
     const view = this.routeOf(participantId) === "mesh" ? meshView : sfuView;
     return (
       view ??
       meshView ??
-      sfuView ?? { participantId, state: "connecting", stream: null, via: this.transport }
+      sfuView ?? { participantId, state: "connecting", stream: null, via: this.transport, photos }
     );
   }
 
@@ -843,6 +878,7 @@ export class CallSession {
       audio: null,
       video: null,
       stream: null,
+      snap: null,
       state: "connecting",
       lastProgressAt: Date.now(),
       parameters: Promise.resolve(),
@@ -871,6 +907,8 @@ export class CallSession {
       // Limits set before the first offer let bandwidth probing aim for them from the start.
       sendEncodings: [this.videoEncoding(entry)],
     });
+    // Opened before the first offer, so the offer carries it: the answering side accepts it.
+    this.attachSnap(entry, peer, peer.pc.createDataChannel(SNAP_CHANNEL));
     this.preferCodecs(entry);
   }
 
@@ -901,8 +939,33 @@ export class CallSession {
       },
       beforeAnswer: polite ? (pc) => this.attachLocalTracks(entry, pc) : undefined,
     });
+    if (polite) {
+      // The offering side opens the photo channel (connect()); nothing else is accepted.
+      peer.pc.addEventListener("datachannel", ({ channel }) => {
+        if (entry.peer !== peer || channel.label !== SNAP_CHANNEL || entry.snap) channel.close();
+        else this.attachSnap(entry, peer, channel);
+      });
+    }
     entry.peer = peer;
     return peer;
+  }
+
+  private attachSnap(entry: CallPeer, peer: PeerSession, channel: RTCDataChannel): void {
+    entry.snap = new SnapLink(channel, {
+      allowed: () => this.photosAllowed,
+      capture: () => this.capturePhoto(),
+      onSnapped: () => this.events.emit("photoTaken", entry.participantId),
+      onChange: () => {
+        if (entry.peer === peer) this.emitPeers();
+      },
+      logger: this.logger,
+    });
+  }
+
+  /** A photo from the camera, for another member who asked; null while the camera is off. */
+  private async capturePhoto(): Promise<CallPhoto | null> {
+    const track = this.cameraTrack;
+    return track?.readyState === "live" ? capturePhoto(track) : null;
   }
 
   /** Answering side: send our tracks on the transceivers the offer created. */
@@ -1046,12 +1109,16 @@ export class CallSession {
   }
 
   private teardown(entry: CallPeer): void {
+    const snap = entry.snap;
+    entry.snap = null;
     entry.peer?.close();
     entry.peer = null;
     entry.connectionId = null;
     entry.audio = null;
     entry.video = null;
     entry.stream = null;
+    // Photos in progress fail now, not when the channel gets round to closing.
+    snap?.close();
   }
 
   private async refreshIceServers(): Promise<void> {

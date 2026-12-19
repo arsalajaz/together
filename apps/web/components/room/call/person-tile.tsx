@@ -21,6 +21,7 @@ import { useConnectionStore } from "@/stores/connection-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
 import { Hint, InPopoutContext } from "./hint";
+import { ShutterFlash } from "./photos";
 
 export type TileSlot = "main" | "strip" | "grid" | "floating";
 
@@ -235,6 +236,7 @@ export function PersonTile({
           {PEER_STATE_LABELS[state]}
         </span>
       )}
+      {!self && <ShutterFlash id={id} />}
       <span
         className={cn(
           "pointer-events-none absolute inset-0 rounded-[inherit] ring-2 ring-inset transition-shadow duration-150",

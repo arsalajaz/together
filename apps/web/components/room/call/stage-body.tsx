@@ -21,6 +21,7 @@ import { ContentTile } from "./content-tile";
 import { FloatingTile } from "./floating-tile";
 import { Hint } from "./hint";
 import { PersonTile } from "./person-tile";
+import { SnapButton } from "./photos";
 import { StripResizer, TileGrid, TileStrip, WaitingNote } from "./stage-parts";
 import { CONTROLS_INSET, useCallStage } from "./use-stage";
 
@@ -116,7 +117,16 @@ export function StageBody({
         fill={slot === "grid" && fill ? "screen" : undefined}
         onActivate={() => show(item)}
         hint="Show big"
-      />
+      >
+        {page && slot === "grid" && (
+          <div
+            className="absolute top-2 right-2 z-10"
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            <SnapButton id={item.id} className={ON_HOVER} />
+          </div>
+        )}
+      </PersonTile>
     );
   }
 
@@ -162,6 +172,7 @@ export function StageBody({
               className="absolute top-2 right-2 z-10 flex gap-1"
               onDoubleClick={(event) => event.stopPropagation()}
             >
+              {page && <SnapButton id={main.id} className={ON_HOVER} />}
               {isPinned ? (
                 <Hint label="Stop keeping this big">
                   <Button

@@ -8,4 +8,5 @@ export * from "./peer-session";
 export * from "./quality";
 export * from "./screen-share";
 export * from "./sdp";
+export * from "./snap";
 export * from "./stats";

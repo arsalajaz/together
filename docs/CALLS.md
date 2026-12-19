@@ -23,6 +23,7 @@ Everyone in a room can join its call: voice and camera, alongside either viewing
   - _Layout_, _Picture-in-picture_ and _Full screen_: see [Layouts](#layouts).
   - _Leave call_.
 - **Tiles:** a tile shows the camera (your own mirrored), or initials when the camera is off. It also shows a muted icon, a green ring while that person is speaking, and _Connecting_ / _Reconnecting_ / _Can’t connect_. Voices never depend on which tiles are shown.
+- **Photos:** the camera button on someone's tile takes a full-resolution photo of them with their own camera ([Photos](#photos)).
 - **People list:** a microphone icon marks who is in the call, crossed out when they are muted.
 - **Headphones:** in a watch party the show's sound comes out of everyone's speakers. Browsers cancel the call's own audio from your microphone, but not necessarily a Netflix tab or a shared screen, which can then echo to the others. Headphones (or muting while you're not talking) avoid it.
 
@@ -30,9 +31,28 @@ Everyone in a room can join its call: voice and camera, alongside either viewing
 
 Click **Enhance** next to the other person's name at the bottom of their large video. In any layout, open the arrow beside the camera button and select **Enhance incoming cameras**. Both controls change the same setting. It starts off and the browser remembers your choice on this device. It affects the cameras you receive. Your self-view, outgoing video and [screen share enhancement](WEBRTC.md#optional-video-enhancement) stay independent.
 
-The webcam filters reduce colour noise, lift dim midtones and sharpen edges gently. When the main camera needs enlargement, WebSR can upscale it 2× before filtering. Smaller tiles and the grid use filters alone to limit GPU load. Each video adjusts to measured rendering time. Hover over **Enhanced** to see the active mode.
+The webcam pipeline measures each camera's noise and brightness on the GPU, removes the noise (fully on noisy 720p cameras, lightly on small pictures) and brightens the picture only when it is dim. When the main camera needs enlargement, WebSR then upscales the cleaned picture 2×. Smaller tiles and the grid skip the upscaling to limit GPU load. Each video adjusts to measured rendering time. Hover over **Enhanced** to see the active mode.
 
 **Original** means the browser is showing the incoming video without effects, for example if WebGPU is unavailable or cannot keep up. Toggle the setting off and on to retry. Picture-in-picture always uses the original camera video.
+
+## Photos
+
+Hover over someone's camera and click the camera button (_Take a photo of …_) to take a photo of them, as in FaceTime. Their browser takes the photo with its own camera and sends it straight back to you.
+
+- **Full resolution:** the photo is the camera's own frame at the resolution it captures (the call asks for 1280 × 720), taken before video encoding. It has none of the call video's compression, and it keeps every pixel even when the network or _Data saver_ shrinks the video you receive. It is not mirrored, and it shows the same view as their video, nothing more of the room.
+- **Only to you:** the photo travels over your peer-to-peer connection with them, encrypted like the call's media. It never passes through the Vibe server or LiveKit, and nobody else receives it.
+- **They're told:** "Alice took a photo of you" appears on their call stage, in full screen and in the picture-in-picture window too.
+- **Their choice:** _Let others take photos of you_, in the arrow menu beside the camera button, turns photos of you off. It is on by default, as in FaceTime, and remembered. The camera button disappears for the others while it is off, and while your camera is off.
+- **Saving:** your photos appear in the top-left corner of the stage. Open one to see it big, save it as a JPEG or discard it. They are kept in memory only, also after the call ends, until you discard them or leave the room.
+
+### How photos work
+
+Each mesh connection carries a data channel, `vibe-snap`. The offering side opens it before its first offer, and the answering side accepts that channel only. Both sides then send `hello` with the protocol version and whether photos of them are allowed, and again whenever that changes. A client without photos never says hello, so nobody sees the button for it.
+
+1. The taker sends `snap` with a random request id.
+2. The subject's browser checks that photos are allowed. It answers one request at a time, and at most one every 0.75 s from the same person. It reads the camera track's next frame with `ImageCapture.grabFrame()`, which works while the page is hidden (say, with the call in picture-in-picture), or with a detached video element in browsers without it. It encodes the frame as a JPEG (quality 0.92).
+3. It sends a `photo` header (size, width, height), then the bytes as 16 KiB binary messages (pausing while more than 1 MiB is buffered), then `end`. Otherwise it answers `decline` with a reason: `not-allowed`, `camera-off`, `busy` or `failed`.
+4. The taker accepts only photos it asked for: at most 10 MiB and 8192 pixels a side, exactly the announced size, starting with a JPEG marker. It keeps them as `image/jpeg` whatever the header says. A request fails after 15 s without progress, or when the connection closes.
 
 ## Layouts
 
@@ -185,6 +205,8 @@ microphone (echo cancellation, browser noise suppression)
 | `packages/webrtc/src/peer-session.ts`      | `PeerSession`: perfect negotiation; `beforeAnswer` and `opusStereo` are used by calls                                                           |
 | `packages/webrtc/src/audio-level.ts`       | Microphone level meter (the local "speaking" ring)                                                                                              |
 | `packages/webrtc/src/noise-reduction.ts`   | `NoiseReducer`: RNNoise in an AudioWorklet between the microphone and the peers                                                                 |
+| `packages/webrtc/src/snap.ts`              | Photos: the `vibe-snap` data channel protocol (`SnapLink`) and `capturePhoto()`                                                                 |
+| `apps/web/stores/photo-store.ts`           | Photos taken in the call, until saved or discarded; who just took a photo of you                                                                |
 | `apps/server/src/rooms/room-service.ts`    | `joinCall`, `leaveCall`, `updateCallMedia`, call grace period, call signaling rules, transport switch, `liveKitAccess`                          |
 | `apps/web/services/call-service.ts`        | Web app glue: join, leave, mute, camera, devices, noise reduction; leaves a stale seat                                                          |
 | `apps/web/scripts/copy-rnnoise.mjs`        | Copies RNNoise's worklet and WebAssembly files into `public/rnnoise/`                                                                           |
@@ -227,7 +249,7 @@ Client sessions filter incoming signals by session id, so the call and a screen 
 
 For each pair of members, **the one with the smaller participant id offers**. It is the impolite peer in perfect negotiation, and it picks the pair's `connectionId`, like a screen-share presenter. The other side is polite. It answers and, like a screen-share viewer, asks for a fresh connection when none arrives.
 
-1. When a member appears in the room state, the offering side creates a peer connection with two `sendrecv` transceivers, audio then video. They carry the microphone and camera, or no track when one is off. The camera's encoder limits are set before the first offer.
+1. When a member appears in the room state, the offering side creates a peer connection with two `sendrecv` transceivers, audio then video. They carry the microphone and camera, or no track when one is off. The camera's encoder limits are set before the first offer, which also carries the data channel for [photos](#how-photos-work).
 2. The answering side receives the offer with a new connection id. It replaces any older connection and, before answering (`PeerSession`'s `beforeAnswer`), attaches its own microphone and camera to the offered transceivers. The answer therefore already sends in both directions. Unlike screen sharing, the answer does not ask for stereo, high-bitrate Opus.
 3. Both sides trickle ICE candidates. Once connected, the camera's encoder limits for the current call size and the voice priority are applied.
 4. Both media lines always exist. Mute, camera on/off and device switches only call `track.enabled` or `RTCRtpSender.replaceTrack()` and **never renegotiate**.
@@ -255,6 +277,7 @@ For each pair of members, **the one with the smaller participant id offers**. It
 - As with screen sharing, peer-to-peer connections expose each member's IP address to the other members of the call ([SECURITY.md](SECURITY.md#network-address-exposure-important)). A TURN relay sees encrypted packets and connection metadata only.
 - On LiveKit, members connect to the LiveKit server instead of to each other, so they no longer see each other's IP addresses, but **the LiveKit server (LiveKit Cloud, or whoever runs it) receives everyone's media and IP address**. It can see the media unless `LIVEKIT_E2EE` is on. It knows each member only by their random participant id and the call by its random session id, not their names or the Vibe room.
 - Device choices are stored in the browser's `localStorage`. Browsers make device ids specific to each site.
+- A [photo](#photos) goes only to the person who took it, peer to peer, and the person in it is told. Everyone can turn photos of themselves off. As with a screenshot of the call, nothing stops the taker from keeping or sharing the photo.
 
 ## Limitations
 
@@ -262,6 +285,7 @@ For each pair of members, **the one with the smaller participant id offers**. It
 - LiveKit is all or nothing per call: everyone switches together, and a call of three or more cannot stay peer to peer while LiveKit is configured. The switch takes a second or two, during which a person can briefly show _Connecting_ if neither transport is ready for them.
 - No per-person volume, no moderation (mute others, remove from the call only), and no blur or background effects.
 - Layouts are personal: nobody can spotlight someone for everyone.
+- Photos need a peer-to-peer connection, so they are unavailable in calls on LiveKit, whose access tokens allow no data messages. A photo has the camera's capture resolution, not its sensor's: a higher-resolution still (`ImageCapture.takePhoto()`) can interrupt the call's video on some systems and can show more of the room than the video does.
 - The picture-in-picture window needs Chrome or Edge 116+. It shows the people only; the shared screen has its own picture-in-picture button.
 - Menus, dialogs and tooltips work in full screen, but notifications (toasts) are not shown until you leave it. In full screen the Escape key leaves full screen (browsers reserve it), so close menus by clicking outside them.
 - Echo from speakers playing the show (see [Headphones](#using-it)).

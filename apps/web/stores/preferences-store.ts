@@ -21,6 +21,8 @@ const preferencesSchema = z.object({
   callMode: z.enum(CALL_MODES),
   /** "Reduce background noise": clean the microphone with RNNoise in calls. */
   callNoiseReduction: z.boolean(),
+  /** Let others in a call take photos of you with your camera (on by default, as in FaceTime). */
+  callAllowPhotos: z.boolean(),
   /** Chosen devices (null: the browser's default). Device ids are specific to this site. */
   microphoneId: z.string().max(256).nullable(),
   cameraId: z.string().max(256).nullable(),
@@ -56,6 +58,7 @@ const defaults: Preferences = {
   callCamera: false,
   callMode: "auto",
   callNoiseReduction: true,
+  callAllowPhotos: true,
   microphoneId: null,
   cameraId: null,
   callLayout: "auto",

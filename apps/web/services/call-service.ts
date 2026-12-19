@@ -11,10 +11,12 @@ import {
   type NoiseReducerAssets,
 } from "@vibe/webrtc";
 import { nextActiveSpeaker, stageContentOf, type ActiveSpeaker } from "@/lib/call-layout";
+import { photoErrorMessage } from "@/lib/call-photos";
 import { resetCallStore, useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
+import { usePhotoStore } from "@/stores/photo-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
-import { useRoomStore } from "@/stores/room-store";
+import { useParticipantStore, useRoomStore } from "@/stores/room-store";
 import { useScreenStore } from "@/stores/screen-store";
 import { coordinateCall } from "./screen-share-service";
 import { closeCallPopout } from "./call-popout-service";
@@ -88,6 +90,7 @@ export async function joinCall(client: VibeClient, preview?: MediaStream): Promi
     sharePressure: coordinateCall,
     noiseReduction: prefs.callNoiseReduction,
     noiseReducerAssets: NOISE_REDUCER_ASSETS,
+    allowPhotos: prefs.callAllowPhotos,
     createE2eeWorker,
     logger: console,
   });
@@ -100,6 +103,9 @@ export async function joinCall(client: VibeClient, preview?: MediaStream): Promi
   call.events.on("transport", (transport) => useCallStore.getState().set({ transport }));
   call.events.on("sfuError", (error) =>
     serverErrorListeners.forEach((listener) => listener(error)),
+  );
+  call.events.on("photoTaken", (participantId) =>
+    usePhotoStore.getState().notice(participantId, nameOf(participantId)),
   );
   let speaker: ActiveSpeaker = { id: null, since: 0 };
   call.events.on("speaking", (speaking) => {
@@ -136,6 +142,36 @@ export async function joinCall(client: VibeClient, preview?: MediaStream): Promi
 
 export async function leaveCall(): Promise<void> {
   await session?.stop("left");
+}
+
+function nameOf(participantId: string): string {
+  return (
+    useParticipantStore.getState().participants.find((p) => p.id === participantId)?.displayName ??
+    "Someone"
+  );
+}
+
+/**
+ * Takes a photo of another member with their own camera, at the resolution it captures, sent
+ * straight back to this tab (@vibe/webrtc snap.ts). It waits in the photo tray until saved or
+ * discarded; if there is no photo, the tray says why.
+ */
+export async function takeCallPhoto(participantId: string): Promise<void> {
+  const call = session;
+  if (!call) return;
+  const name = nameOf(participantId);
+  const id = usePhotoStore.getState().start(participantId, name);
+  try {
+    usePhotoStore.getState().ready(id, await call.takePhoto(participantId));
+  } catch (error) {
+    usePhotoStore.getState().failed(id, photoErrorMessage(error, name));
+  }
+}
+
+/** Whether others may take photos of you, now and in the next calls. */
+export function setAllowPhotos(allowed: boolean): void {
+  usePreferencesStore.getState().update({ callAllowPhotos: allowed });
+  session?.setPhotosAllowed(allowed);
 }
 
 /** Mute or unmute; asks for the microphone first if the call was joined without one. */
@@ -350,10 +386,11 @@ function stageContentKey(): string | null {
   return content && `${content}:${room?.screen.sessionId ?? ""}`;
 }
 
-/** Leave the call when leaving the room. */
+/** Leave the call when leaving the room, and forget its photos. */
 export async function teardownCall(): Promise<void> {
   const call = session;
   session = null;
+  usePhotoStore.getState().clear();
   await call?.stop("left");
   closeCallPopout();
   resetCallStore();

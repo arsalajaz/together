@@ -5,6 +5,7 @@ import { resolveCallLayout } from "@/lib/call-layout";
 import { useCallStore } from "@/stores/call-store";
 import { CallControls } from "./call-controls";
 import { InPopoutContext } from "./hint";
+import { PhotoNotice } from "./photos";
 import { StageBody } from "./stage-body";
 import { useLayoutInput } from "./use-stage";
 
@@ -29,9 +30,12 @@ function PopoutView() {
   if (!input) return null;
   return (
     <div
-      className="flex h-dvh flex-col gap-1.5 bg-background p-1.5 text-foreground"
+      className="relative flex h-dvh flex-col gap-1.5 bg-background p-1.5 text-foreground"
       data-testid="call-popout-view"
     >
+      <div className="pointer-events-none absolute inset-x-0 top-3 z-20 px-3">
+        <PhotoNotice />
+      </div>
       <StageBody
         input={input}
         layout={resolveCallLayout(input)}

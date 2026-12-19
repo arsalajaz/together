@@ -45,6 +45,7 @@ import {
   listCallDevices,
   selectCamera,
   selectMicrophone,
+  setAllowPhotos,
   setCallMode,
   setNoiseReduction,
   toggleCamera,
@@ -184,6 +185,7 @@ function CameraButton() {
 function DeviceMenu() {
   const mode = usePreferencesStore((s) => s.callMode);
   const enhance = usePreferencesStore((s) => s.callEnhancement);
+  const allowPhotos = usePreferencesStore((s) => s.callAllowPhotos);
   const updatePrefs = usePreferencesStore((s) => s.update);
   const [devices, setDevices] = useState<CallDevices | null>(null);
   return (
@@ -235,6 +237,19 @@ function DeviceMenu() {
             Enhance incoming cameras
             <span className="text-xs text-muted-foreground">
               Reduce noise and brighten dim video for you only
+            </span>
+          </span>
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={allowPhotos}
+          onCheckedChange={(checked) => setAllowPhotos(checked === true)}
+          onSelect={(event) => event.preventDefault()}
+          data-testid="call-allow-photos"
+        >
+          <span className="flex flex-col">
+            Let others take photos of you
+            <span className="text-xs text-muted-foreground">
+              A still from your camera goes to them only. You’ll see who took it.
             </span>
           </span>
         </DropdownMenuCheckboxItem>

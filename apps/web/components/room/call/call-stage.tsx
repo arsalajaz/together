@@ -19,6 +19,7 @@ import { useRoomStore } from "@/stores/room-store";
 import { usePreferencesStore } from "@/stores/preferences-store";
 import { CallControls } from "./call-controls";
 import { CallPopout } from "./call-popout";
+import { PhotoNotice, PhotoTray } from "./photos";
 import { ShareAudio } from "./share-audio";
 import { StageBody } from "./stage-body";
 import { useOverlayControls } from "./use-overlay-controls";
@@ -102,7 +103,11 @@ export function CallStage({ content, resting = false }: { content: ReactNode; re
           data-fullscreen={fullscreen}
           data-fill={fill}
         >
-          <NetworkNotice />
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-2 px-3">
+            <NetworkNotice />
+            <PhotoNotice />
+          </div>
+          <PhotoTray className="absolute top-3 left-3" />
           <StageBody
             input={input}
             layout={layout}
@@ -152,11 +157,7 @@ function NetworkNotice() {
   const hasVideo = useRoomStore((s) => s.room?.call.members.some((m) => m.video));
   if (mode === "audio" || !hasVideo || !level) return null;
   return (
-    <div
-      className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3"
-      role="status"
-      data-testid="call-network-notice"
-    >
+    <div className="flex justify-center" role="status" data-testid="call-network-notice">
       <span className="rounded-full bg-black/75 px-3 py-1.5 text-center text-xs text-white">
         {level === PAUSED
           ? "Weak connection. Video paused to keep audio clear."

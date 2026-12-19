@@ -12,6 +12,7 @@ import { useScreenStore } from "@/stores/screen-store";
 import { CallAudio } from "./call-audio";
 import { CallLobby } from "./call/call-lobby";
 import { CallStage } from "./call/call-stage";
+import { PhotoTray } from "./call/photos";
 import { ChatPanel } from "./chat-panel";
 import { InviteDialog } from "./invite-dialog";
 import { NetflixPanel } from "./netflix-panel";
@@ -79,6 +80,8 @@ export function RoomLayout() {
         {inCall ? <CallStage content={content} resting={!!resting} /> : content}
       </main>
       {!theater && !inCall && <RoomDock className={cn(resting)} />}
+      {/* Photos from a call that ended, until saved or discarded. */}
+      {!inCall && <PhotoTray className="fixed top-20 left-3 sm:left-4" />}
       <PeoplePanel />
       <ChatPanel />
       <CallAudio />
