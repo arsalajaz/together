@@ -66,25 +66,142 @@ describe("call bandwidth policy", () => {
   });
 
   it.each([
-    [1200, 1, 800],
-    [600, 2, 400],
+    [1200, 0, 1500],
+    [600, 0, 1500],
     [450, 3, 200],
     [200, 4, 100],
     [110, 5, 60],
     [80, 6, 35],
-  ])("caps bandwidth-limited cameras at %i kbps of available upload", (kbps, level, target) => {
+  ])("sizes a congestion cut from a narrow link's %i kbps estimate", (kbps, level, target) => {
     const link = new LinkQuality();
+    // Chromium also reports a bandwidth limitation when our own ceiling limits the encoder.
     for (let t = 1; t <= 8; t++) {
       const report = sample(t, 0, kbps);
       report.video!.qualityLimitationReason = "bandwidth";
-      link.observe(report);
+      expect(link.observe(report)).toBe(0);
     }
+    for (let t = 9; t <= 16; t++) link.observe(sample(t, 2, kbps));
     expect(link.level).toBe(level);
     expect(cameraLimit(link.level, 120)).toMatchObject({
       active: level !== PAUSED,
       maxBitrate: target * 1000,
       scaleResolutionDownBy: 1,
     });
+  });
+
+  it("ignores random loss on a fast link and reacts to the same loss once queues build", () => {
+    const link = new LinkQuality();
+    const lossy = (t: number, rtt: number) => {
+      const s = sample(t, 4, 2500);
+      s.video!.packetLossPercent = 6;
+      s.rttMs = rtt;
+      return s;
+    };
+    // A weak radio signal: steady loss, round trips flat at the path's own delay.
+    for (let t = 1; t <= 60; t++) expect(link.observe(lossy(t, 26 + (t % 3)))).toBe(0);
+    for (let t = 61; t <= 63; t++) link.observe(lossy(t, 90));
+    expect(link.level).toBe(3);
+  });
+
+  it("lifts the ceiling only after clean samples", () => {
+    const link = new LinkQuality();
+    for (let t = 1; t <= 2; t++) link.observe(sample(t, 9));
+    expect(link.level).toBe(4);
+    // Loss that remains at the smaller picture would previously have lifted it to 360p.
+    for (let t = 3; t <= 40; t++) {
+      const s = sample(t);
+      s.video!.packetLossPercent = 4;
+      expect(link.observe(s)).toBe(4);
+    }
+    for (let t = 41; t <= 44; t++) link.observe(sample(t));
+    expect(link.level).toBe(3);
+  });
+
+  it("backs off from a picture the link cannot carry and climbs normally once it can", () => {
+    const link = new LinkQuality();
+    const lifts: number[] = [];
+    let t = 0;
+    // The link carries 240p, but 360p overflows its queue.
+    const step = (narrow: boolean) => {
+      const congested = narrow && link.level <= 2;
+      const s = sample(++t);
+      s.video!.packetLossPercent = congested ? 8 : 0;
+      s.rttMs = congested ? 90 : 30;
+      const before = link.level;
+      link.observe(s);
+      if (link.level < before) lifts.push(t);
+    };
+    for (let i = 0; i < 5; i++) step(false);
+    for (let i = 0; i < 200; i++) step(true);
+    // Waits of 4, 8, 16, 32 and at most 64 clean samples between attempts at 360p, where
+    // a fixed wait would have tried every sixth second.
+    expect(lifts).toEqual([11, 21, 39, 73, 139, 205]);
+    for (let i = 0; i < 8; i++) step(false);
+    expect(link.level).toBe(0);
+    // Once a larger picture holds, a later failure starts over from the shortest wait.
+    for (let i = 0; i < 15; i++) step(false);
+    lifts.length = 0;
+    for (let i = 0; i < 8; i++) step(true);
+    expect(lifts).toEqual([234]);
+  });
+
+  it("backs off when the other end lifted the ceiling the link could not carry", () => {
+    const link = new LinkQuality();
+    const observe = (t: number, ceiling: number, loss = 0) => {
+      const s = sample(t);
+      s.video!.packetLossPercent = loss;
+      s.rttMs = loss ? 90 : 30;
+      return link.observe(s, ceiling);
+    };
+    // The receiver's limit holds this sender at 240p, then lifts it to 360p. Only this
+    // sender sees the congestion that follows.
+    for (let t = 1; t <= 5; t++) observe(t, 3);
+    for (let t = 6; t <= 7; t++) observe(t, 2, 8);
+    expect(link.level).toBe(3);
+    // Its own lift to 360p now waits eight clean samples instead of four.
+    let t = 8;
+    while (link.level === 3) observe(t++, link.level);
+    expect(t - 8).toBe(8);
+  });
+
+  it("does not back off after bursts that a lift could not have caused", () => {
+    const link = new LinkQuality();
+    // Heavy loss in two-second bursts, as when a train enters a tunnel. Speech may be silent.
+    for (let t = 1; t <= 27; t++) {
+      const burst = t > 5 && (t - 6) % 10 < 2;
+      const s = sample(t);
+      s.video!.packetLossPercent = burst ? 30 : 0;
+      s.rttMs = burst ? 90 : 30;
+      link.observe(s);
+    }
+    expect(link.level).toBe(4);
+    for (let t = 28; t <= 43; t++) {
+      const s = sample(t);
+      s.rttMs = 30;
+      link.observe(s);
+    }
+    expect(link.level).toBe(0);
+  });
+
+  it("waits longer to resume after each pause in a series and starts over after a minute", () => {
+    const link = new LinkQuality();
+    let t = 0;
+    const waits: number[] = [];
+    const pauseThenResume = () => {
+      while (link.level !== PAUSED) link.observe(sample(++t, 25));
+      let wait = 0;
+      while (link.level === PAUSED) {
+        link.observe(sample(++t));
+        wait++;
+      }
+      waits.push(wait);
+    };
+    for (let i = 0; i < 7; i++) pauseThenResume();
+    expect(waits).toEqual([2, 4, 8, 16, 32, 64, 64]);
+    for (let i = 0; i < 61; i++) link.observe(sample(++t));
+    expect(link.level).toBe(0);
+    pauseThenResume();
+    expect(waits.at(-1)).toBe(2);
   });
 
   it("steps down only on sustained congestion, holds and recovers one step every four better samples", () => {
@@ -172,7 +289,7 @@ describe("call bandwidth policy", () => {
     expect(link.level).toBe(0);
   });
 
-  it("allows the browser to probe past a low estimate after speech recovers", () => {
+  it("recovers past a low, frozen estimate after a speech emergency", () => {
     const link = new LinkQuality();
     for (let t = 1; t <= 8; t++) link.observe(sample(t));
     for (let t = 9; t <= 10; t++) link.observe(sample(t, 25, 85));
@@ -187,15 +304,15 @@ describe("call bandwidth policy", () => {
     expect(link.level).toBe(6);
   });
 
-  it("does not treat low demand from a recovering receiver as a second uplink bottleneck", () => {
+  it("never adds a cap of its own from the low estimate a receiver's limit causes", () => {
     const link = new LinkQuality();
     for (let t = 1; t <= 10; t++) link.observe(sample(t, 0, 3000));
     for (let t = 11; t <= 37; t++) {
       const s = sample(t, 0, 100 + (t - 11) * 10);
       s.video!.qualityLimitationReason = "bandwidth";
-      expect(link.observe(s, t <= 32)).toBe(0);
+      expect(link.observe(s)).toBe(0);
     }
-    for (let t = 38; t <= 39; t++) link.observe(sample(t, 25, 80), true);
+    for (let t = 38; t <= 39; t++) link.observe(sample(t, 25, 80));
     expect(link.level).toBe(6);
   });
 

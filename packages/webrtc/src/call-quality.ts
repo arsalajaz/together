@@ -29,32 +29,42 @@ export function cameraLimit(level: number, height: number | null) {
   };
 }
 
+/** Round trips this far above the path's own delay mean queues are building: well above STUN
+ * timing noise, and well below what an overflowing queue on a narrow link adds. */
+const QUEUE_MS = 25;
+/** Samples that establish the path's own round-trip time. Long enough to catch a queue
+ * draining between bursts, short enough to follow a route change. */
+const RTT_WINDOW = 30;
+/** A cut this many samples after a lift means the link could not carry the larger picture. */
+const LIFT_TRIAL = 10;
+/** The longest wait, in samples, before retrying a failed lift or resuming a paused camera. */
+const MAX_WAIT = 64;
+/** A pause this many samples after the camera resumed continues the same series. */
+const PAUSE_SERIES = 60;
+
 /** Network evidence only. A motionless camera, distant peer or busy CPU isn't packet loss. */
-function pressure(sample: StreamStats, probing: boolean, voiceLoss: number): number {
+function pressure(sample: StreamStats, voiceLoss: number, queued: boolean): number {
   const { audio, availableOutgoingKbps, rttMs } = sample;
   const video = sample.video;
-  const loss = Math.max(voiceLoss, video?.packetLossPercent ?? 0);
-  const jitter = Math.max(audio?.jitterMs ?? 0, video?.jitterMs ?? 0);
-  // Even a very low bandwidth estimate is a reason to shrink the picture.
-  // Only the sustained speech check below can disable video.
+  // Only the sustained speech check in LinkQuality can disable video.
   if (voiceLoss >= 20) return PAUSED - 1;
   if (voiceLoss >= 15) return PAUSED - 2;
-  let level = voiceLoss >= 8 || loss >= 12 ? 4 : loss >= 6 ? 3 : loss >= 3 ? 2 : 0;
+  // A smaller picture cannot reduce loss that queues did not cause, such as random loss on a
+  // fast link with a weak radio signal. The speech emergencies above apply either way.
+  const voice = queued ? voiceLoss : 0;
+  const loss = queued ? Math.max(voiceLoss, video?.packetLossPercent ?? 0) : 0;
+  const jitter = Math.max(audio?.jitterMs ?? 0, video?.jitterMs ?? 0);
+  let level = voice >= 8 || loss >= 12 ? 4 : loss >= 6 ? 3 : loss >= 3 ? 2 : 0;
   if (jitter >= 60 && (loss >= 1 || (audio?.bufferMs ?? 0) > 130)) level = Math.max(level, 2);
   if ((rttMs ?? 0) > 400 && loss >= 1) level = Math.max(level, 2);
   if ((video?.frozenMs ?? 0) > 300 && loss >= 1) level = Math.max(level, 3);
 
-  // An early bandwidth estimate can be low during probing. Require corroboration and
-  // leave bandwidth estimation to WebRTC once a cap is in place.
-  if (
-    sample.direction === "outbound" &&
-    availableOutgoingKbps !== null &&
-    ((!probing && video?.qualityLimitationReason === "bandwidth") || loss >= 1)
-  ) {
+  // Chromium reports a "bandwidth" limitation whenever our own ceiling limits the encoder, and
+  // stops updating its estimate while the encoder sends less than the estimate allows. Neither
+  // is evidence of a bottleneck. Congestion on a narrow link is, and its estimate sizes the cut.
+  if (sample.direction === "outbound" && availableOutgoingKbps !== null && loss >= 1) {
     const k = availableOutgoingKbps;
-    const cap =
-      k < 95 ? 6 : k < 145 ? 5 : k < 275 ? 4 : k < 500 ? 3 : k < 950 ? 2 : k < 1350 ? 1 : 0;
-    level = Math.max(level, cap);
+    level = Math.max(level, k < 95 ? 6 : k < 145 ? 5 : k < 275 ? 4 : k < 500 ? 3 : 0);
   }
   return level;
 }
@@ -66,77 +76,108 @@ export class LinkQuality {
   private bad = 0;
   private good = 0;
   private pending = 0;
-  private videoSamples = 0;
   private severeSamples = 0;
-  private recoveringSpeech = false;
+  private samples = 0;
+  private readonly rtts: number[] = [];
+  /** Clean samples required before lifting to a level, raised by failed attempts. */
+  private readonly holds = new Map<number, number>();
+  /** The latest lift, until it has held for {@link LIFT_TRIAL} samples. */
+  private lift: { to: number; at: number } | null = null;
+  private ceiling = 0;
+  private pauses = 0;
+  private resumedAt = -Infinity;
 
-  observe(sample: StreamStats, externallyLimited = false): number {
+  /** `ceiling` is the limit in force while the sample was measured: the most restrictive of
+   * this path's level and every other limit on the same video, such as the other end's view
+   * of the link. */
+  observe(sample: StreamStats, ceiling = this.level): number {
     if (
       sample.connectionState !== "connected" ||
       !sample.timestamp ||
       sample.timestamp <= (this.latest?.timestamp ?? 0)
     )
       return this.level;
-    // Browsers ramp up a new camera from a low estimate even on loopback. Leave
-    // that ramp alone while capacity grows. Loss and concealment always count.
-    const before = this.latest?.availableOutgoingKbps;
-    const growing = before != null && (sample.availableOutgoingKbps ?? 0) > before * 1.1;
-    // A receiver can be the first to detect a burst and cap our sender. Its
-    // low demand must not bootstrap a second, independent bandwidth cap here.
-    if (sample.video && !externallyLimited) this.videoSamples++;
-    else this.videoSamples = 0;
     this.latest = sample;
+    this.samples++;
+    // Any limit may lift the ceiling. Congestion that follows counts against the larger picture.
+    if (ceiling < this.ceiling) this.lift = { to: ceiling, at: this.samples };
+    this.ceiling = ceiling;
+    const queued = this.queued(sample.rttMs);
     const voiceLoss = Math.max(
       sample.audio?.concealedPercent ?? 0,
       sample.audio?.packetLossPercent ?? 0,
     );
     this.severeSamples = voiceLoss >= 20 ? this.severeSamples + 1 : 0;
-    // A 35 kbps video cap can keep the encoder's bandwidth estimate low for
-    // many seconds after a burst. Let WebRTC probe as we lift our ceiling.
-    // Actual packet loss and late speech still interrupt recovery immediately.
-    if (voiceLoss >= 15) this.recoveringSpeech = true;
     // Try the smallest picture first. A burst that has already ended must
     // never leave the other person waiting for the whole recovery ladder.
     if (this.severeSamples >= 5) {
-      this.level = PAUSED;
+      if (this.level !== PAUSED) this.pause();
       this.good = this.bad = 0;
       return this.level;
     }
     if (this.level === PAUSED) {
       if (voiceLoss >= 20) this.good = 0;
-      else if (++this.good >= 2) {
+      else if (++this.good >= Math.min(MAX_WAIT, 2 << this.pauses)) {
         this.level = PAUSED - 1;
         this.good = 0;
+        this.resumedAt = this.samples;
       }
       return this.level;
     }
-    const target = pressure(
-      sample,
-      this.videoSamples <= 5 || growing || this.recoveringSpeech,
-      voiceLoss,
-    );
+    if (this.lift && this.samples - this.lift.at > LIFT_TRIAL) {
+      // The link carries this picture now. Forget failed attempts at it and at smaller ones.
+      for (const level of this.holds.keys()) if (level >= this.lift.to) this.holds.delete(level);
+      this.lift = null;
+    }
+    const target = pressure(sample, voiceLoss, queued);
     if (target > this.level) {
       this.good = 0;
       this.pending = this.bad ? Math.min(this.pending, target) : target;
       this.bad++;
       const severe = (sample.audio?.concealedPercent ?? 0) >= 20;
       if (severe || this.bad >= (this.pending >= 3 ? 2 : 3)) {
+        // Back off from a picture the link just failed to carry. Heavy loss looks like an
+        // outage or a burst instead, which a lift does not cause.
+        const heavy = severe || Math.max(voiceLoss, sample.video?.packetLossPercent ?? 0) >= 20;
+        if (this.lift && !heavy)
+          this.holds.set(this.lift.to, Math.min(MAX_WAIT, 2 * this.liftAfter(this.lift.to)));
+        this.lift = null;
         this.level = severe ? PAUSED - 1 : this.pending;
         this.bad = 0;
       }
     } else {
       this.bad = 0;
-      if (target >= this.level) this.good = 0;
-      else if (++this.good >= (this.level >= 5 ? 3 : 4)) {
+      // Lift only after clean samples. Trouble that remains with a smaller picture means the
+      // link cannot carry a larger one.
+      if (target > 0 || this.level === 0) this.good = 0;
+      else if (++this.good >= this.liftAfter(this.level - 1)) {
         this.level--;
         this.good = 0;
       }
     }
-    if (this.level === 0 && this.recoveringSpeech && this.bad === 0) {
-      this.recoveringSpeech = false;
-      this.videoSamples = 0;
-    }
     return this.level;
+  }
+
+  /** Clean samples before lifting to `level`: three out of the two smallest pictures, four
+   * above them, doubled by each failed attempt up to {@link MAX_WAIT}. */
+  private liftAfter(level: number): number {
+    return this.holds.get(level) ?? (level + 1 >= PAUSED - 2 ? 3 : 4);
+  }
+
+  /** Each pause soon after the camera resumed doubles the wait before the next attempt. */
+  private pause() {
+    this.pauses = this.samples - this.resumedAt <= PAUSE_SERIES ? Math.min(5, this.pauses + 1) : 0;
+    this.level = PAUSED;
+    this.lift = null;
+  }
+
+  /** Whether loss can be congestion: recent round trips above the path's own delay show
+   * queues building. Without round-trip measurements, all loss counts. */
+  private queued(rttMs: number | null): boolean {
+    if (rttMs === null) return true;
+    this.rtts.push(rttMs);
+    if (this.rtts.length > RTT_WINDOW) this.rtts.shift();
+    return Math.max(...this.rtts.slice(-3)) - Math.min(...this.rtts) >= QUEUE_MS;
   }
 }
 

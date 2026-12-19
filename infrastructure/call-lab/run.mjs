@@ -56,6 +56,18 @@ const profiles = {
 };
 profiles.comparison = [[20, clean], ...profiles.bursts.slice(0, -1), [26, clean]];
 profiles.reverse = profiles.comparison;
+// A sustained marginal link between clean periods.
+const marginal = (link) => [
+  [15, clean],
+  [90, link],
+  [20, clean],
+];
+profiles.upload1000 = marginal([1000, 20, 0, 0, 30]);
+profiles.upload600 = marginal([600, 20, 0, 0, 20]);
+profiles.upload300 = marginal([300, 30, 0, 0, 12]);
+profiles.upload90 = marginal([90, 40, 0, 0, 8]);
+profiles.random3 = marginal([30000, 20, 0, 3, 100]);
+profiles.random6 = marginal([30000, 20, 0, 6, 100]);
 const selected = opts.profile === "all" ? Object.keys(profiles) : opts.profile.split(",");
 const repeats = Number(opts.repeats);
 if (

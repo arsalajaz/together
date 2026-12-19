@@ -55,8 +55,14 @@ The clean link is 30 Mbps with 5 ms one-way delay on each side. Each burst limit
 | `weak`       | 30 seconds at 250 Kbps with 3% loss, then 25 seconds clean                                          |
 | `outage`     | Five seconds of complete one-way packet loss, then 25 seconds clean                                 |
 | `dynamic`    | Clean, 500 Kbps, extra loss, 150 Kbps, outage, limited recovery and 75 seconds clean                |
+| `upload1000` | 15 seconds clean, 90 seconds at 1,000 Kbps with 20 ms delay and a 30-packet queue, 20 seconds clean |
+| `upload600`  | The same schedule at 600 Kbps with a 20-packet queue                                                |
+| `upload300`  | The same schedule at 300 Kbps with 30 ms delay and a 12-packet queue                                |
+| `upload90`   | The same schedule at 90 Kbps with 40 ms delay and an 8-packet queue                                 |
+| `random3`    | The same schedule with 3% random loss and 20 ms delay on an otherwise clean link                    |
+| `random6`    | The same schedule with 6% random loss                                                               |
 
-Pass a comma-separated list or `--profile all` to run several schedules. The default is `comparison`.
+Pass a comma-separated list or `--profile all` to run several schedules. The default is `comparison`. The six marginal-link profiles show whether the camera ceiling settles on a sustained narrow or lossy link, or keeps oscillating. Each takes about 2.5 minutes per build.
 
 ## Reading the results
 

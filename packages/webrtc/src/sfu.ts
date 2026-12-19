@@ -31,6 +31,9 @@ export interface SfuLocalMedia {
   microphone: MediaStreamTrack | null;
   microphoneEnabled: boolean;
   camera: MediaStreamTrack | null;
+  /** False while the network pauses video: the camera stays published and muted, so it
+   * resumes without a new publication. */
+  cameraEnabled: boolean;
 }
 
 export interface SfuRemote {
@@ -65,13 +68,19 @@ interface Published {
  * It publishes **copies** (`MediaStreamTrack.clone()`) of the call's tracks. LiveKit sets
  * `enabled` on the tracks it is given and stops them when they are unpublished; with copies, none
  * of that reaches the tracks the mesh connections and the self view use, so both transports can
- * run at once while the call moves between them. Muting goes through LiveKit's own mute.
+ * run at once while the call moves between them. Muting, and a network pause of the camera, go
+ * through LiveKit's own mute.
  */
 export class SfuLink {
   private stateValue: SfuLinkState = "connecting";
   private room: Room | null = null;
   private lk: LiveKit | null = null;
-  private desired: SfuLocalMedia = { microphone: null, microphoneEnabled: false, camera: null };
+  private desired: SfuLocalMedia = {
+    microphone: null,
+    microphoneEnabled: false,
+    camera: null,
+    cameraEnabled: true,
+  };
   private readonly published: Record<Kind, Published> = {
     audio: { source: null, track: null },
     video: { source: null, track: null },
@@ -294,10 +303,15 @@ export class SfuLink {
     if (this.closed || !this.room || this.stateValue !== "connected") return;
     await this.reconcileTrack("audio", this.desired.microphone);
     await this.reconcileTrack("video", this.desired.camera);
-    const microphone = this.published.audio.track;
-    if (!microphone || this.closed) return;
-    if (this.desired.microphoneEnabled && microphone.isMuted) await microphone.unmute();
-    else if (!this.desired.microphoneEnabled && !microphone.isMuted) await microphone.mute();
+    await this.reconcileMute("audio", this.desired.microphoneEnabled);
+    await this.reconcileMute("video", this.desired.cameraEnabled);
+  }
+
+  private async reconcileMute(kind: Kind, enabled: boolean): Promise<void> {
+    const track = this.published[kind].track;
+    if (!track || this.closed) return;
+    if (enabled && track.isMuted) await track.unmute();
+    else if (!enabled && !track.isMuted) await track.mute();
   }
 
   private async reconcileTrack(kind: Kind, wanted: MediaStreamTrack | null): Promise<void> {

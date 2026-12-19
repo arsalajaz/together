@@ -5,7 +5,7 @@ import { comparison } from "./checks.mjs";
 
 const dir = process.argv[2] ?? "test-results/call-lab";
 const files = readdirSync(dir)
-  .filter((file) => /^[a-z]+-\d+-[abc]\.json$/.test(file))
+  .filter((file) => /^[a-z][a-z0-9]*-\d+-[abc]\.json$/.test(file))
   .sort();
 if (!files.length) throw Error("No finished trials in " + dir);
 const runs = files.map((file) => {

@@ -16,10 +16,11 @@ export class MediaPath {
   private readonly parser = new StatsParser();
   private pending = false;
 
+  /** `ceilings` are the camera limits in force in each direction, from every source. */
   async sample(
     read: () => Promise<(RTCStatsReport | undefined)[]>,
     direction?: "inbound" | "outbound",
-    externallyLimited = false,
+    ceilings: { up?: number; down?: number } = {},
   ) {
     if (this.pending) return;
     this.pending = true;
@@ -28,9 +29,9 @@ export class MediaPath {
       const entries = reports.flatMap((report) => (report ? [...report.values()] : []));
       if (!entries.length) return;
       if (direction !== "outbound")
-        this.down.observe(this.parser.parse(entries, "inbound", "connected"));
+        this.down.observe(this.parser.parse(entries, "inbound", "connected"), ceilings.down);
       if (direction !== "inbound")
-        this.up.observe(this.parser.parse(entries, "outbound", "connected"), externallyLimited);
+        this.up.observe(this.parser.parse(entries, "outbound", "connected"), ceilings.up);
     } catch {
       // Older browsers or a retiring transport may not provide statistics.
     } finally {

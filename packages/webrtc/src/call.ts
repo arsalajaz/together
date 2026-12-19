@@ -778,7 +778,8 @@ export class CallSession {
     return {
       microphone: this.outgoingMic,
       microphoneEnabled: this.flags().audio,
-      camera: this.sfuPaused ? null : this.cameraTrack,
+      camera: this.cameraTrack,
+      cameraEnabled: !this.sfuPaused,
     };
   }
 
@@ -1197,18 +1198,27 @@ export class CallSession {
 
   private async sampleNetwork() {
     const reads: Promise<void>[] = [];
+    const { mode, publisher } = this.network;
     for (const [id, entry] of this.peers) {
       if (entry.state !== "connected" || !entry.peer) continue;
       const pc = entry.peer.pc;
       const member = this.network.members.get(id)!;
-      const capped = member.remote.receive > 0 || member.share > 0 || this.network.mode !== "auto";
-      reads.push(member.mesh.sample(async () => [await pc.getStats()], undefined, capped));
+      // Either end can lift a camera limit. Both judge the larger picture.
+      const { sendLevel, receiveLevel } = member.limits(mode, "mesh", publisher);
+      reads.push(
+        member.mesh.sample(async () => [await pc.getStats()], undefined, {
+          up: sendLevel,
+          down: receiveLevel,
+        }),
+      );
     }
     const sfu = this.sfu;
     if (sfu?.state === "connected") {
-      reads.push(this.network.publisher.sample(() => sfu.stats(), "outbound"));
-      for (const [id, member] of this.network.members)
-        reads.push(member.sfu.sample(() => sfu.stats(id), "inbound"));
+      reads.push(publisher.sample(() => sfu.stats(), "outbound"));
+      for (const [id, member] of this.network.members) {
+        const down = member.limits(mode, "livekit", publisher).receiveLevel;
+        reads.push(member.sfu.sample(() => sfu.stats(id), "inbound", { down }));
+      }
     }
     await Promise.all(reads);
     if (this.stopped) return;
@@ -1247,9 +1257,9 @@ export class CallSession {
     const now = Date.now();
     const diagnostics: CallDiagnostics[] = [];
     const { mode, publisher } = this.network;
-    // A camera-only publisher has no reports left once unpublished. Keep the
-    // publication available for a low-layer probe in that case.
-    const pause = publisher.up.level === PAUSED && this.flags().audio;
+    // Muted rather than unpublished: subscribers keep their subscription, and the
+    // camera's reports keep arriving for the decision to resume.
+    const pause = publisher.up.level === PAUSED;
     if (this.sfu && this.sfuPaused !== pause) {
       this.sfuPaused = pause;
       void this.syncSfu();
