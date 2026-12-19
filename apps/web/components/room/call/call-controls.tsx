@@ -183,6 +183,8 @@ function CameraButton() {
 
 function DeviceMenu() {
   const mode = usePreferencesStore((s) => s.callMode);
+  const enhance = usePreferencesStore((s) => s.callEnhancement);
+  const updatePrefs = usePreferencesStore((s) => s.update);
   const [devices, setDevices] = useState<CallDevices | null>(null);
   return (
     <DropdownMenu
@@ -222,6 +224,20 @@ function DeviceMenu() {
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={enhance}
+          onCheckedChange={(checked) => updatePrefs({ callEnhancement: checked === true })}
+          onSelect={(event) => event.preventDefault()}
+          data-testid="call-enhancement-menu"
+        >
+          <span className="flex flex-col">
+            Enhance incoming cameras
+            <span className="text-xs text-muted-foreground">
+              Reduce noise and brighten dim video for you only
+            </span>
+          </span>
+        </DropdownMenuCheckboxItem>
         <DropdownMenuSeparator />
         <DeviceGroup
           label="Microphone"

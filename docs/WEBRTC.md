@@ -203,7 +203,7 @@ Where it appears:
 
 ### Optional video enhancement
 
-Use **Enhance** (the sparkles button on narrow screens) in the viewer controls to turn automatic enhancement on or off. It starts off and the browser remembers the choice on this device. **Connection details** shows the active mode alongside the original incoming resolution. The presenter, other viewers, cameras and Netflix playback are unaffected.
+Use **Enhance** (the sparkles button on narrow screens) in the viewer controls to turn automatic screen share enhancement on or off. It starts off and the browser remembers the choice on this device. **Connection details** shows the active mode alongside the original incoming resolution. The presenter, other viewers and Netflix playback are unaffected. [Incoming cameras](CALLS.md#enhance-incoming-cameras) have a separate setting in the call.
 
 The original video keeps decoding and playing audio. A WebGPU canvas covers the picture only after rendering a frame. The viewer measures GPU completion time and missed frames, starting with edge-aware smoothing, motion-sensitive temporal denoising and limited sharpening. When the fitted picture needs at least 10% enlargement on the display, the viewer can run WebSR before these filters. It tries Small, Medium and Large in turn while there is time left between frames. The 2× networks are limited to sources up to 1080p by pixel count, with a maximum output of 4K by pixel count.
 

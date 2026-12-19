@@ -1,6 +1,14 @@
 import type WebSR from "@websr/websr";
+import { acquireDevice } from "./device";
 import { createFilters } from "./filters";
-import { AutoQuality, needsUpscale, type Level, type Model } from "./quality";
+import {
+  AutoQuality,
+  needsUpscale,
+  type Level,
+  type Model,
+  type Profile,
+  type VideoFit,
+} from "./quality";
 
 async function loadModel(size: Model, signal: AbortSignal) {
   const [{ default: WebSR }, response] = await Promise.all([
@@ -15,23 +23,26 @@ async function loadModel(size: Model, signal: AbortSignal) {
   return { WebSR, weights };
 }
 
-/** One renderer per visible share. Native video keeps playing underneath, including its audio. */
+/** One renderer per visible video. Native playback continues underneath. */
 export async function startRenderer(
   video: HTMLVideoElement,
   canvas: HTMLCanvasElement,
   controller: AbortController,
   report: (level: Level) => void,
+  profile: Profile,
+  fit: VideoFit,
 ) {
   const { signal } = controller;
-  const adapter = await navigator.gpu?.requestAdapter();
-  if (signal.aborted) return;
-  if (!adapter || adapter.info?.isFallbackAdapter || !video.requestVideoFrameCallback) {
+  function fallback() {
+    if (signal.aborted) return;
     report("native");
-    return;
+    controller.abort();
   }
 
-  const device = await adapter.requestDevice();
-  if (signal.aborted) return device.destroy();
+  if (!video.requestVideoFrameCallback) return fallback();
+  const acquired = await acquireDevice(signal, fallback);
+  if (!acquired || signal.aborted) return fallback();
+  const device = acquired;
   const context = canvas.getContext("webgpu");
   let frameId = 0;
   let watchdog = 0;
@@ -57,23 +68,15 @@ export async function startRenderer(
       releaseModel();
       buffers?.destroy();
       context?.unconfigure();
-      device.destroy();
     },
     { once: true },
   );
 
-  function fallback() {
-    if (signal.aborted) return;
-    report("native");
-    controller.abort();
-  }
-
   if (!context) return fallback();
-  void device.lost.then(fallback);
   device.addEventListener("uncapturederror", fallback, { signal });
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({ device, format, alphaMode: "opaque" });
-  const filters = await createFilters(device, format);
+  const filters = await createFilters(device, format, profile !== "share");
   if (signal.aborted) return;
 
   let quality = new AutoQuality(false);
@@ -129,13 +132,18 @@ export async function startRenderer(
     const h = video.videoHeight;
     if (!w || !h || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     if (Math.max(w, h) > limit || w * h > 3840 * 2160) return fallback();
-    const upscale = needsUpscale(
-      w,
-      h,
-      video.clientWidth * devicePixelRatio,
-      video.clientHeight * devicePixelRatio,
-      limit,
-    );
+    // Only the main tile can use WebSR. This bounds GPU memory in a group call and
+    // keeps WebSR's global context exclusive to the main camera or shared screen.
+    const upscale =
+      profile !== "secondary-camera" &&
+      needsUpscale(
+        w,
+        h,
+        video.clientWidth * devicePixelRatio,
+        video.clientHeight * devicePixelRatio,
+        limit,
+        fit,
+      );
     if (width !== w || height !== h || upscale !== quality.upscale) {
       width = w;
       height = h;

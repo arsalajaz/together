@@ -1,15 +1,26 @@
 "use client";
 
+import { Button } from "@vibe/ui/components/button";
 import { cn } from "@vibe/ui/lib/utils";
 import { PAUSED, type CallPeerState } from "@vibe/webrtc";
-import { LoaderCircleIcon, MicOffIcon } from "lucide-react";
-import { useContext, useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { LoaderCircleIcon, MicOffIcon, SparklesIcon } from "lucide-react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Avatar } from "@/components/avatar";
+import { enhancementLabels, useVideoEnhancement } from "@/hooks/use-video-enhancement";
 import { observeCallTile } from "@/services/call-service";
-import { InPopoutContext } from "./hint";
 import { useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
+import { usePreferencesStore } from "@/stores/preferences-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
+import { Hint, InPopoutContext } from "./hint";
 
 export type TileSlot = "main" | "strip" | "grid" | "floating";
 
@@ -54,6 +65,7 @@ export function PersonTile({
   hint,
   onDoubleClick,
   fill,
+  labelStyle,
   children,
 }: {
   id: string;
@@ -67,6 +79,8 @@ export function PersonTile({
   /** What clicking does (shown on hover). */
   hint?: string;
   onDoubleClick?: () => void;
+  /** Keep the main camera's label and controls clear of floating panels. */
+  labelStyle?: CSSProperties;
   /** Overlays, e.g. the main tile's actions. */
   children?: ReactNode;
 }) {
@@ -86,18 +100,27 @@ export function PersonTile({
     if (id !== me && ref.current)
       return observeCallTile(ref.current, id, slot === "main" && !popout);
   }, [id, me, slot, popout, present]);
-  if (!member) return null;
-
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const enhance = usePreferencesStore((s) => s.callEnhancement);
+  const updatePrefs = usePreferencesStore((s) => s.update);
   const self = id === me;
   const stream = self ? localStream : (peer?.stream ?? null);
   const state: CallPeerState = self ? "connected" : (peer?.state ?? "connecting");
   const showVideo =
     !paused &&
-    member.video &&
+    member?.video &&
     state === "connected" &&
     !!stream &&
     stream.getVideoTracks().length > 0;
   const main = slot === "main";
+  const fit = main && !fill ? "contain" : "cover";
+  const incoming = !!showVideo && !self && !popout;
+  const { canvasRef, mode, visible } = useVideoEnhancement(videoRef, stream, {
+    enabled: incoming && enhance,
+    profile: main ? "camera" : "secondary-camera",
+    fit,
+  });
+  if (!member) return null;
 
   return (
     <div
@@ -127,32 +150,82 @@ export function PersonTile({
       aria-label={`${name}${self ? " (you)" : ""}${member.audio ? "" : ", muted"}`}
     >
       {showVideo ? (
-        <TileVideo
-          stream={stream}
-          mirrored={self}
-          // Shown big, the whole picture unless asked to fill; small tiles are always filled.
-          fit={main && !fill ? "contain" : "cover"}
-        />
+        <TileVideo videoRef={videoRef} stream={stream} mirrored={self} fit={fit} />
       ) : (
         <Avatar name={name} className={AVATAR_SIZES[slot]} />
       )}
-      <span
+      {incoming && enhance && (
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute inset-0 size-full",
+            fit === "cover" ? "object-cover" : "object-contain",
+            !visible && "invisible",
+          )}
+          data-testid="enhanced-camera"
+          data-mode={mode}
+        />
+      )}
+      <div
+        style={labelStyle}
         className={cn(
-          "pointer-events-none absolute flex max-w-[calc(100%-0.75rem)] items-center gap-1 rounded bg-black/55 text-white",
-          main ? "bottom-3 left-3 px-2 py-1 text-sm" : "bottom-1.5 left-1.5 px-1.5 py-0.5 text-xs",
+          "pointer-events-none absolute flex items-center gap-2 text-white",
+          main ? "inset-x-3 bottom-3" : "bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)]",
         )}
       >
-        {!member.audio && (
-          <MicOffIcon
-            className={cn("shrink-0 text-red-400", main ? "size-3.5" : "size-3")}
-            aria-hidden="true"
-          />
-        )}
-        <span className="truncate">
-          {name}
-          {self && " (you)"}
+        <span
+          className={cn(
+            "flex min-w-0 items-center gap-1 rounded bg-black/55",
+            main ? "px-2 py-1 text-sm" : "px-1.5 py-0.5 text-xs",
+          )}
+        >
+          {!member.audio && (
+            <MicOffIcon
+              className={cn("shrink-0 text-red-400", main ? "size-3.5" : "size-3")}
+              aria-hidden="true"
+            />
+          )}
+          <span className="truncate">
+            {name}
+            {self && " (you)"}
+          </span>
+          {!main && visible && <SparklesIcon className="size-3 shrink-0" aria-label="Enhanced" />}
         </span>
-      </span>
+        {incoming && main && (
+          <Hint
+            label={
+              enhance
+                ? `Turn off camera enhancement · ${enhancementLabels[mode]}`
+                : "Improve lighting and reduce noise on incoming cameras"
+            }
+          >
+            <Button
+              variant="overlay"
+              size="sm"
+              className={cn(
+                "pointer-events-auto bg-black/55 px-3",
+                visible && "bg-white text-black hover:bg-white/90",
+              )}
+              aria-label="Enhance incoming cameras"
+              aria-pressed={enhance}
+              onClick={() => updatePrefs({ callEnhancement: !enhance })}
+              onDoubleClick={(event) => event.stopPropagation()}
+              data-testid="call-enhancement-toggle"
+            >
+              {mode === "starting" ? (
+                <LoaderCircleIcon className="animate-spin" />
+              ) : (
+                <SparklesIcon />
+              )}
+              {mode === "native" ? "Original" : visible ? "Enhanced" : "Enhance"}
+              <span className="sr-only" role="status">
+                {enhancementLabels[mode]}
+              </span>
+            </Button>
+          </Hint>
+        )}
+      </div>
       {state !== "connected" && (
         <span
           className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 bg-black/50 text-xs text-white"
@@ -179,21 +252,24 @@ export function PersonTile({
  * are shown.
  */
 export function TileVideo({
+  videoRef,
   stream,
   mirrored = false,
   fit,
   testId = "call-video",
 }: {
+  videoRef?: RefObject<HTMLVideoElement | null>;
   stream: MediaStream | null;
   mirrored?: boolean;
   fit: "cover" | "contain";
   testId?: string;
 }) {
-  const ref = useRef<HTMLVideoElement>(null);
+  const ownRef = useRef<HTMLVideoElement>(null);
+  const ref = videoRef ?? ownRef;
   useEffect(() => {
     const video = ref.current;
     if (video && video.srcObject !== stream) video.srcObject = stream;
-  }, [stream]);
+  }, [stream, ref]);
   return (
     <video
       ref={ref}

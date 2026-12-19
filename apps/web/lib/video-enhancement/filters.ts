@@ -5,6 +5,7 @@
  * for the next frame so sharpening never feeds back into itself.
  */
 const shader = /* wgsl */ `
+override webcam: f32 = 0.0;
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var previous: texture_2d<f32>;
 
@@ -47,22 +48,34 @@ struct Output {
     lo = min(lo, luma(n));
     hi = max(hi, luma(n));
   }
-  let spatial = sum / weight;
+  var spatial = sum / weight;
+  if (webcam > 0.0) {
+    // Suppress low-light colour speckles more than fine luminance detail.
+    let delta = blur - spatial;
+    let flat = 1.0 - smoothstep(0.02, 0.12, hi - lo);
+    spatial += (delta - vec3f(luma(delta))) * (0.36 * flat);
+  }
   let old = textureLoad(previous, p, 0);
   // Alpha is zero on a fresh history texture. Reject motion and scene changes per pixel.
   let still = old.a * (1.0 - smoothstep(0.012, 0.07, distance(spatial, old.rgb)));
-  let clean = mix(spatial, old.rgb, still * 0.34);
+  let clean = mix(spatial, old.rgb, still * mix(0.34, 0.48, webcam));
 
   // Limit luminance detail to the local range to avoid halos on subtitles and text.
   let contrast = hi - lo;
-  let gain = 0.46 * smoothstep(0.025, 0.10, contrast) * (1.0 - smoothstep(0.4, 0.9, contrast));
+  // On webcams, give defined features more emphasis than faint skin texture.
+  let gain = mix(0.46, 0.32, webcam) * smoothstep(mix(0.025, 0.05, webcam), 0.10, contrast)
+             * (1.0 - smoothstep(0.4, 0.9, contrast));
   let y = luma(clean);
   let detail = clamp((y - luma(blur)) * gain, lo - y, hi - y);
-  return Output(vec4f(clean + vec3f(detail), 1), vec4f(clean, 1));
+  // Gently lift dim midtones while preserving blacks and highlights. Apply once,
+  // after temporal filtering, so the exposure never accumulates over time.
+  let lift = webcam * 0.36 * y * (1.0 - y) * (1.0 - y);
+  let display = mix(clean, vec3f(1), lift) + vec3f(detail);
+  return Output(vec4f(display, 1), vec4f(clean, 1));
 }
 `;
 
-export async function createFilters(device: GPUDevice, format: GPUTextureFormat) {
+export async function createFilters(device: GPUDevice, format: GPUTextureFormat, webcam: boolean) {
   const shaderModule = device.createShaderModule({ code: shader });
   const pipeline = await device.createRenderPipelineAsync({
     layout: "auto",
@@ -70,6 +83,7 @@ export async function createFilters(device: GPUDevice, format: GPUTextureFormat)
     fragment: {
       module: shaderModule,
       entryPoint: "fragment",
+      constants: { webcam: Number(webcam) },
       targets: [{ format }, { format }],
     },
   });

@@ -62,8 +62,7 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
   const { canvasRef, mode, visible } = useVideoEnhancement(
     videoRef,
     state === "connected" && hasVideo && gate !== "needs-gesture" ? stream : null,
-    enhance,
-    pip,
+    { enabled: enhance, pip },
   );
   const enhancement = enhancementLabels[mode];
 

@@ -79,6 +79,7 @@ export function StageBody({
   // "Fill the screen" also fills the area with cameras outside full screen: the one shown big,
   // or the grid.
   const fillScreen = usePreferencesStore((s) => s.callFillScreen);
+  const floatingCorner = usePreferencesStore((s) => s.callFloatingCorner);
   const setCall = useCallStore((s) => s.set);
   const stripWidth = usePreferencesStore((s) => s.callStripWidth);
   const stripHeight = usePreferencesStore((s) => s.callStripHeight);
@@ -149,6 +150,12 @@ export function StageBody({
             id={main.id}
             slot="main"
             fill={fill ? "screen" : page && fillScreen ? "area" : undefined}
+            labelStyle={{
+              marginBottom: over && strip === "bottom" ? overExtent : `var(${CONTROLS_INSET}, 0px)`,
+              marginLeft: over && strip === "left" ? overExtent : undefined,
+              marginRight: over && strip === "right" ? overExtent : undefined,
+              justifyContent: floating && floatingCorner === "bottom-left" ? "flex-end" : undefined,
+            }}
             onDoubleClick={fullscreen ? () => void fullscreen.toggleFullscreen() : undefined}
           >
             <div

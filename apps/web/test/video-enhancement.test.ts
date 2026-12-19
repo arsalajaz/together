@@ -13,6 +13,12 @@ describe("automatic viewer enhancement", () => {
     expect(needsUpscale(2560, 1440, 3840, 2160, 8192)).toBe(false);
   });
 
+  it("measures the cropped camera picture when Fill the screen is on", () => {
+    expect(needsUpscale(1280, 720, 960, 1080, 8192, "cover")).toBe(true);
+    expect(needsUpscale(1280, 720, 960, 1080, 8192, "contain")).toBe(false);
+    expect(needsUpscale(1280, 720, 640, 360, 8192, "cover")).toBe(false);
+  });
+
   it("starts with filters and raises quality one step at a time on fast hardware", () => {
     const quality = new AutoQuality(true);
     expect(quality.level).toBe("filters");

@@ -1,19 +1,23 @@
 const levels = ["native", "filters", "s", "m", "l"] as const;
 export type Level = (typeof levels)[number];
 export type Model = Exclude<Level, "native" | "filters">;
+export type Profile = "share" | "camera" | "secondary-camera";
+export type VideoFit = "contain" | "cover";
 
-/** Use the fitted picture size in physical pixels, excluding the letterbox bars. */
+/** A cropped camera fills both axes. A contained picture fits the smaller scale. */
 export function needsUpscale(
   width: number,
   height: number,
   displayWidth: number,
   displayHeight: number,
   maxTextureSize: number,
+  fit: VideoFit = "contain",
 ): boolean {
+  const scale = fit === "cover" ? Math.max : Math.min;
   return (
     width * height <= 1920 * 1080 &&
     2 * Math.max(width, height) <= maxTextureSize &&
-    Math.min(displayWidth / width, displayHeight / height) >= 1.1
+    scale(displayWidth / width, displayHeight / height) >= 1.1
   );
 }
 

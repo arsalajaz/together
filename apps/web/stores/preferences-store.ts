@@ -12,6 +12,8 @@ const preferencesSchema = z.object({
   showDiagnostics: z.boolean(),
   viewerVolume: z.number().min(0).max(1),
   viewerEnhancement: z.boolean(),
+  /** Clean up incoming webcams on this device, independently of screen sharing. */
+  callEnhancement: z.boolean(),
   /** Join calls with the microphone on. */
   callMicrophone: z.boolean(),
   /** Join calls with the camera on. */
@@ -48,6 +50,7 @@ const defaults: Preferences = {
   showDiagnostics: false,
   viewerVolume: 1,
   viewerEnhancement: false,
+  callEnhancement: false,
   callMicrophone: true,
   // Off until chosen: the call lobby shows a preview before anyone sees you.
   callCamera: false,

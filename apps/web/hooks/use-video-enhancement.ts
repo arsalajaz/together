@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { Level } from "@/lib/video-enhancement/quality";
+import type { Level, Profile, VideoFit } from "@/lib/video-enhancement/quality";
 
 export const enhancementLabels = {
   off: "Off",
@@ -19,8 +19,17 @@ type Status = keyof typeof enhancementLabels;
 export function useVideoEnhancement(
   videoRef: RefObject<HTMLVideoElement | null>,
   stream: MediaStream | null,
-  enabled: boolean,
-  pip: boolean,
+  {
+    enabled,
+    pip = false,
+    profile = "share",
+    fit = "contain",
+  }: {
+    enabled: boolean;
+    pip?: boolean;
+    profile?: Profile;
+    fit?: VideoFit;
+  },
 ) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<Status>("off");
@@ -44,7 +53,8 @@ export function useVideoEnhancement(
       };
       void import("@/lib/video-enhancement/renderer")
         .then(({ startRenderer }) => {
-          if (!controller.signal.aborted) return startRenderer(video, canvas, controller, report);
+          if (!controller.signal.aborted)
+            return startRenderer(video, canvas, controller, report, profile, fit);
         })
         .catch(() => {
           report("native");
@@ -58,7 +68,7 @@ export function useVideoEnhancement(
       current?.abort();
       setStatus("off");
     };
-  }, [enabled, pip, stream, videoRef]);
+  }, [enabled, pip, stream, videoRef, profile, fit]);
 
   const mode: Status = !enabled
     ? "off"

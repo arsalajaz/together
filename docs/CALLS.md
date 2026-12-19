@@ -26,6 +26,14 @@ Everyone in a room can join its call: voice and camera, alongside either viewing
 - **People list:** a microphone icon marks who is in the call, crossed out when they are muted.
 - **Headphones:** in a watch party the show's sound comes out of everyone's speakers. Browsers cancel the call's own audio from your microphone, but not necessarily a Netflix tab or a shared screen, which can then echo to the others. Headphones (or muting while you're not talking) avoid it.
 
+## Enhance incoming cameras
+
+Click **Enhance** next to the other person's name at the bottom of their large video. In any layout, open the arrow beside the camera button and select **Enhance incoming cameras**. Both controls change the same setting. It starts off and the browser remembers your choice on this device. It affects the cameras you receive. Your self-view, outgoing video and [screen share enhancement](WEBRTC.md#optional-video-enhancement) stay independent.
+
+The webcam filters reduce colour noise, lift dim midtones and sharpen edges gently. When the main camera needs enlargement, WebSR can upscale it 2× before filtering. Smaller tiles and the grid use filters alone to limit GPU load. Each video adjusts to measured rendering time. Hover over **Enhanced** to see the active mode.
+
+**Original** means the browser is showing the incoming video without effects, for example if WebGPU is unavailable or cannot keep up. Toggle the setting off and on to retry. Picture-in-picture always uses the original camera video.
+
 ## Layouts
 
 While you are in the call, the room's main area becomes the **call stage**. It arranges the people and the room's **content** (someone's shared screen, or the watch party panel in Netflix mode) the way FaceTime, Meet and Zoom do. Layout is a choice each person makes for their own screen: it changes nothing for the others, and the choices are remembered in the browser.

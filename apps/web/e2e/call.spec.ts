@@ -266,6 +266,74 @@ test.describe("calls", () => {
   });
 });
 
+test("camera enhancement belongs to the receiver, with native fallback and a grid menu", async ({
+  page,
+  browser,
+}) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
+  const bob = await startTwoPersonCall(page, browser);
+  await expectSeeing(bob, "Alice");
+  const toggle = tile(page, "Bob").getByRole("button", { name: "Enhance incoming cameras" });
+  await expect(toggle).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(tile(page, "Alice").getByTestId("call-enhancement-toggle")).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(toggle).toContainText("Original");
+  await expect(page.getByTestId("enhanced-camera")).toBeHidden();
+  await expect(bob.getByTestId("call-enhancement-toggle")).toHaveAttribute("aria-pressed", "false");
+  await expectSeeing(page, "Bob");
+  await expectHearingSomeone(page);
+  await page.getByTestId("call-layout").click();
+  await page.getByTestId("layout-grid").click();
+  await closeMenu(page);
+  await page.getByTestId("call-devices").click();
+  const setting = page.getByTestId("call-enhancement-menu");
+  await expect(setting).toHaveAttribute("data-state", "checked");
+  await setting.click();
+  await expect(setting).toHaveAttribute("data-state", "unchecked");
+  await expect(page.getByTestId("enhanced-camera")).toHaveCount(0);
+});
+
+test("WebSR and camera filters follow the remote webcam through swaps and camera restarts", async ({
+  page,
+  browser,
+}) => {
+  await page.setViewportSize({ width: 1680, height: 960 });
+  const bob = await startTwoPersonCall(page, browser);
+  const hardware = await page.evaluate(async () => {
+    const adapter = await navigator.gpu?.requestAdapter();
+    return adapter && !adapter.info?.isFallbackAdapter;
+  });
+  test.skip(!hardware, "Requires a hardware WebGPU adapter");
+  const remote = tile(page, "Bob");
+  const own = tile(page, "Alice");
+  const canvas = remote.getByTestId("enhanced-camera");
+  const toggle = remote.getByTestId("call-enhancement-toggle");
+  await toggle.click();
+  await expect(canvas).toHaveAttribute("data-mode", /^(s|m|l)$/, { timeout: 15_000 });
+  await expect(canvas).toBeVisible();
+  await expect(canvas).toHaveCSS("object-fit", "cover");
+  await expect(own.getByTestId("enhanced-camera")).toHaveCount(0);
+  await expect(bob.getByTestId("enhanced-camera")).toHaveCount(0);
+  await own.click();
+  await expect(remote).toHaveAttribute("data-slot", "floating");
+  await expect(canvas).toHaveAttribute("data-mode", "filters");
+  await expect(own.getByTestId("enhanced-camera")).toHaveCount(0);
+  await remote.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await bob.getByTestId("call-camera").click();
+  await expect(canvas).toHaveCount(0);
+  await bob.getByTestId("call-camera").click();
+  await expectSeeing(page, "Bob");
+  await expect(canvas).toBeVisible();
+  await toggle.click();
+  await expect(canvas).toHaveCount(0);
+  await expectSeeing(page, "Bob");
+});
+
 test.describe("call layouts", () => {
   test("a call of two looks like FaceTime, and the layout can be changed", async ({
     page,
