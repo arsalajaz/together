@@ -201,6 +201,16 @@ Where it appears:
 - Controls: volume and mute, picture-in-picture, theater mode, fullscreen. Keyboard shortcuts: `f` fullscreen, `m` mute, `t` theater. The controls hide while idle.
 - Viewers send nothing back on the share's connection. To talk, people join the room's call ([CALLS.md](CALLS.md)), which runs on separate connections.
 
+### Optional video enhancement
+
+Use **Enhance** (the sparkles button on narrow screens) in the viewer controls to turn automatic enhancement on or off. It starts off and the browser remembers the choice on this device. **Connection details** shows the active mode alongside the original incoming resolution. The presenter, other viewers, cameras and Netflix playback are unaffected.
+
+The original video keeps decoding and playing audio. A WebGPU canvas covers the picture only after rendering a frame. The viewer measures GPU completion time and missed frames, starting with edge-aware smoothing, motion-sensitive temporal denoising and limited sharpening. When the fitted picture needs at least 10% enlargement on the display, the viewer can run WebSR before these filters. It tries Small, Medium and Large in turn while there is time left between frames. The 2× networks are limited to sources up to 1080p by pixel count, with a maximum output of 4K by pixel count.
+
+The viewer drops to lighter processing under load. If the weights fail to load it keeps the filters. It shows the original video in picture-in-picture, on unsupported devices, when GPU work stalls or fails, or when even filters cannot keep up. Turning enhancement off releases the GPU resources without reconnecting. Try toggling it back on to retry after a failure.
+
+The web app serves the [WebSR real-life Anime4K weights](https://github.com/sb2702/websr/tree/176323d633b19d3e5e374d01d51affdbc5d7ba54/weights/anime4k) from `apps/web/public/websr/` with the upstream MIT license. The viewer loads the library and individual models on demand. No video frames leave the viewer for processing.
+
 ## Limitations
 
 - Presenter upload grows linearly with viewers (mesh).

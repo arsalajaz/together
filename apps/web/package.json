@@ -17,6 +17,7 @@
     "@vibe/socket-client": "workspace:*",
     "@vibe/ui": "workspace:*",
     "@vibe/webrtc": "workspace:*",
+    "@websr/websr": "0.2.0",
     "livekit-client": "^2.26.3",
     "lucide-react": "^1.88.0",
     "next": "16.5.0",
@@ -33,6 +34,7 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@webgpu/types": "^0.1.74",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "^4.3.5",
     "vitest": "^5.1.2"

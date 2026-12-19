@@ -9,3 +9,5 @@ playwright-report
 test-results
 pnpm-lock.yaml
 docs/SPEC.md
+# Upstream model weights, kept byte-for-byte for verification.
+apps/web/public/websr/*.json

@@ -30,6 +30,8 @@ pnpm --filter @vibe/web exec playwright install chromium
 
 The extension tests need **Playwright's bundled Chromium**. Branded Google Chrome ignores `--load-extension`, so those tests cannot use it. The other tests can use an installed Chrome instead (`E2E_CHROME_CHANNEL=chrome`).
 
+For viewer enhancement, run `E2E_CHROME_CHANNEL=chromium pnpm --filter @vibe/web test:e2e e2e/video-enhancement.spec.ts --workers=1` after building the web app. The native playback test always runs. The WebSR test requires a hardware WebGPU adapter and can skip in Chromium's headless shell. It sends a moving test pattern over WebRTC and checks 2× output, toggling, device loss and missing weights. The unit tests in `test/video-enhancement.test.ts` exercise automatic quality selection with simulated frame times.
+
 ### End-to-end environment
 
 `apps/web/playwright.config.ts` starts both servers itself:
@@ -134,6 +136,7 @@ Record the browser and OS versions, the date and the results in the log below wh
 - [ ] Stop with the browser's own "Stop sharing" bar. Viewers return to idle.
 - [ ] _Change source_ while live. Viewers keep watching without reconnecting.
 - [ ] Switch priority to _Clarity_ on a page of text and to _Motion_ on a video. Check the statistics overlay.
+- [ ] Turn _Enhance_ on and off while watching subtitles, dark scenes and fast motion. Check the active mode under _Connection details_, listen for audio drift and verify that picture-in-picture keeps playing the original video.
 - [ ] Choose 4K60 on a weak machine. The statistics show `qualityLimitationReason` `cpu` or `bandwidth`, and nothing breaks.
 - [ ] Three viewers at once. The quality picker's upload estimate is plausible; all viewers play.
 - [ ] Viewer on iPhone Safari and on Firefox. Playback, unmute prompt and fullscreen work.

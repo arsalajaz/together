@@ -14,6 +14,7 @@ import {
   PlayIcon,
   RectangleHorizontalIcon,
   RotateCwIcon,
+  SparklesIcon,
   Volume1Icon,
   Volume2Icon,
   VolumeXIcon,
@@ -27,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { useIdle } from "@/hooks/use-idle";
+import { enhancementLabels, useVideoEnhancement } from "@/hooks/use-video-enhancement";
 import { formatBitrate } from "@/lib/format";
 import { retryViewer } from "@/services/screen-share-service";
 import { useDiagnosticsStore } from "@/stores/diagnostics-store";
@@ -42,6 +44,7 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
   const theater = useScreenStore((s) => s.theater);
   const setScreen = useScreenStore((s) => s.set);
   const volume = usePreferencesStore((s) => s.viewerVolume);
+  const enhance = usePreferencesStore((s) => s.viewerEnhancement);
   const updatePrefs = usePreferencesStore((s) => s.update);
   const stats = useDiagnosticsStore((s) => s.inbound);
   // In a call the whole call stage goes full screen, so the cameras stay beside the share.
@@ -56,6 +59,13 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
   const [showStats, setShowStats] = useState(false);
   const [hasVideo, setHasVideo] = useState(false);
   const pipSupported = typeof document !== "undefined" && document.pictureInPictureEnabled;
+  const { canvasRef, mode, visible } = useVideoEnhancement(
+    videoRef,
+    state === "connected" && hasVideo && gate !== "needs-gesture" ? stream : null,
+    enhance,
+    pip,
+  );
+  const enhancement = enhancementLabels[mode];
 
   // Attach the stream and start playback. Autoplay with sound may be blocked until the
   // viewer interacts with the page: fall back to muted playback and ask to unmute.
@@ -169,7 +179,7 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
       onKeyDown={onKeyDown}
       onDoubleClick={() => void toggleFullscreen()}
       className={cn(
-        "group relative flex min-h-64 flex-1 items-center justify-center overflow-hidden bg-black outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group @container relative flex min-h-64 flex-1 items-center justify-center overflow-hidden bg-black outline-none focus-visible:ring-2 focus-visible:ring-ring",
         theater ? "rounded-none" : "rounded-xl",
         idle && gate === "playing" && "cursor-none",
       )}
@@ -183,6 +193,16 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
         playsInline
         autoPlay
         data-testid="remote-video"
+      />
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 size-full object-contain",
+          !visible && "invisible",
+        )}
+        data-testid="enhanced-video"
+        data-mode={mode}
       />
 
       {connecting && (
@@ -229,7 +249,7 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
         </Button>
       )}
 
-      {showStats && <StatsOverlay stats={stats} />}
+      {showStats && <StatsOverlay stats={stats} enhancement={enhancement} />}
 
       <div
         className={cn(
@@ -252,7 +272,7 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
           </Button>
         </Tooltip>
         <Slider
-          className="w-24 sm:w-32"
+          className="w-24 min-w-0 @min-[480px]:w-32"
           min={0}
           max={1}
           step={0.01}
@@ -269,6 +289,35 @@ export function StreamViewer({ presenterName }: { presenterName: string }) {
           data-testid="volume-slider"
         />
         <div className="flex-1" />
+        <Tooltip
+          content={
+            enhance
+              ? `Turn off enhancement · ${enhancement}`
+              : "Reduce noise, sharpen and upscale automatically"
+          }
+        >
+          <Button
+            variant="overlay"
+            size="sm"
+            className={cn(
+              "px-2 @min-[480px]:px-3",
+              visible && "bg-white text-black hover:bg-white/90",
+              enhance && !visible && "ring-1 ring-inset ring-white/50",
+            )}
+            aria-label="Enhance video"
+            aria-pressed={enhance}
+            onClick={() => updatePrefs({ viewerEnhancement: !enhance })}
+            data-testid="enhancement-toggle"
+          >
+            {mode === "starting" ? <LoaderCircleIcon className="animate-spin" /> : <SparklesIcon />}
+            <span className="hidden @min-[480px]:inline">
+              {mode === "native" ? "Original" : visible ? "Enhanced" : "Enhance"}
+            </span>
+          </Button>
+        </Tooltip>
+        <span role="status" className="sr-only">
+          Video enhancement {enhancement}
+        </span>
         <Tooltip content="Connection details">
           <Button
             variant="overlay"
@@ -347,11 +396,12 @@ function Overlay({
   );
 }
 
-function StatsOverlay({ stats }: { stats: StreamStats | null }) {
+function StatsOverlay({ stats, enhancement }: { stats: StreamStats | null; enhancement: string }) {
   const video = stats?.video;
   const rows: Array<[string, string]> = [
     ["Resolution", video?.width && video.height ? `${video.width}×${video.height}` : "—"],
     ["Frame rate", video?.fps != null ? `${Math.round(video.fps)} FPS` : "—"],
+    ["Enhancement", enhancement],
     ["Video bitrate", formatBitrate(video?.bitrateKbps)],
     ["Audio bitrate", formatBitrate(stats?.audio?.bitrateKbps)],
     [
@@ -375,7 +425,7 @@ function StatsOverlay({ stats }: { stats: StreamStats | null }) {
   ];
   return (
     <dl
-      className="absolute top-3 left-3 grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 rounded-lg bg-black/70 p-3 font-mono text-[11px] text-white backdrop-blur-sm"
+      className="absolute top-3 left-3 grid max-w-[calc(100%-1.5rem)] grid-cols-[auto_auto] gap-x-4 gap-y-0.5 rounded-lg bg-black/70 p-3 font-mono text-[11px] text-white backdrop-blur-sm"
       data-testid="stats-overlay"
     >
       {rows.map(([label, value]) => (
