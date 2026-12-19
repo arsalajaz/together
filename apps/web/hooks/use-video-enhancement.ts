@@ -14,6 +14,15 @@ export const enhancementLabels = {
   l: "WebSR Large + GPU filters",
 };
 
+/** What the camera pipeline does at each level. */
+export const cameraEnhancementLabels: Record<Status, string> = {
+  ...enhancementLabels,
+  filters: "Noise reduction and low-light boost",
+  s: "WebSR Small upscaling, noise reduction and low-light boost",
+  m: "WebSR Medium upscaling, noise reduction and low-light boost",
+  l: "WebSR Large upscaling, noise reduction and low-light boost",
+};
+
 type Status = keyof typeof enhancementLabels;
 
 export function useVideoEnhancement(

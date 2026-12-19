@@ -1,7 +1,11 @@
 async function openDevice() {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter || adapter.info?.isFallbackAdapter) return null;
-  return adapter.requestDevice();
+  // WebSR runs its networks in half precision when the device allows it, as its own setup does.
+  const requiredFeatures: GPUFeatureName[] = adapter.features.has("shader-f16")
+    ? ["shader-f16"]
+    : [];
+  return adapter.requestDevice({ requiredFeatures });
 }
 
 function createSession() {

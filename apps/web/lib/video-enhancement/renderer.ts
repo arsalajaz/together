@@ -1,4 +1,5 @@
 import type WebSR from "@websr/websr";
+import { createCamera, type CameraBuffers } from "./camera";
 import { acquireDevice } from "./device";
 import { createFilters } from "./filters";
 import {
@@ -47,7 +48,9 @@ export async function startRenderer(
   let frameId = 0;
   let watchdog = 0;
   let sr: WebSR | undefined;
-  let buffers: ReturnType<typeof filters> | undefined;
+  let buffers: ReturnType<NonNullable<typeof filters>> | undefined;
+  let camera: CameraBuffers | undefined;
+  let upscaled: GPUTexture | undefined;
 
   function releaseModel() {
     // WebSR.destroy() would destroy the device shared with the filters. Release only
@@ -67,6 +70,8 @@ export async function startRenderer(
       window.clearInterval(watchdog);
       releaseModel();
       buffers?.destroy();
+      camera?.destroy();
+      upscaled?.destroy();
       context?.unconfigure();
     },
     { once: true },
@@ -76,10 +81,14 @@ export async function startRenderer(
   device.addEventListener("uncapturederror", fallback, { signal });
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({ device, format, alphaMode: "opaque" });
-  const filters = await createFilters(device, format, profile !== "share");
+  // Webcams get denoising and exposure before WebSR; a shared screen keeps the edge filters.
+  const [filters, cameraFor] =
+    profile === "share"
+      ? [await createFilters(device, format), undefined]
+      : [undefined, await createCamera(device, format)];
   if (signal.aborted) return;
 
-  let quality = new AutoQuality(false);
+  const quality = new AutoQuality(false);
   const models = new Map<Model, Awaited<ReturnType<typeof loadModel>>>();
   let loading = false;
   let active: Level = "filters";
@@ -147,29 +156,71 @@ export async function startRenderer(
     if (width !== w || height !== h || upscale !== quality.upscale) {
       width = w;
       height = h;
-      quality = new AutoQuality(upscale);
+      // Keeps what it learned about this device; a call changes resolution often.
+      quality.resize(w * h, upscale);
     }
 
     selectLevel();
     const scale = sr ? 2 : 1;
     const size = { width: w * scale, height: h * scale };
-    if (!buffers || canvas.width !== size.width || canvas.height !== size.height) {
-      buffers?.destroy();
-      buffers = filters(size);
+    if (canvas.width !== size.width || canvas.height !== size.height) {
       canvas.width = size.width;
       canvas.height = size.height;
     }
-    if (sr) {
-      await sr.render(video, { output: buffers.picture });
-      if (signal.aborted) return;
+    if (cameraFor) {
+      if (camera?.source.width !== w || camera.source.height !== h) {
+        camera?.destroy();
+        camera = cameraFor(w, h);
+      }
+      device.queue.copyExternalImageToTexture({ source: video }, { texture: camera.source }, [
+        w,
+        h,
+      ]);
+      camera.denoise();
+      if (sr) {
+        if (upscaled?.width !== size.width || upscaled.height !== size.height) {
+          upscaled?.destroy();
+          upscaled = device.createTexture({
+            size,
+            format,
+            usage:
+              GPUTextureUsage.TEXTURE_BINDING |
+              GPUTextureUsage.RENDER_ATTACHMENT |
+              GPUTextureUsage.COPY_DST,
+          });
+        }
+        // Upscale the clean picture rather than the noise. Without an OffscreenCanvas for
+        // WebGPU, upscale the video and brighten afterwards.
+        const bitmap = camera.bitmap();
+        try {
+          await sr.render(bitmap ?? video, { output: upscaled });
+        } finally {
+          bitmap?.close();
+        }
+        if (signal.aborted) return;
+        camera.finish(upscaled, context!.getCurrentTexture(), !bitmap);
+      } else {
+        upscaled?.destroy();
+        upscaled = undefined;
+        camera.present(context!.getCurrentTexture());
+      }
     } else {
-      device.queue.copyExternalImageToTexture(
-        { source: video },
-        { texture: buffers.picture },
-        size,
-      );
+      if (buffers?.picture.width !== size.width || buffers.picture.height !== size.height) {
+        buffers?.destroy();
+        buffers = filters!(size);
+      }
+      if (sr) {
+        await sr.render(video, { output: buffers.picture });
+        if (signal.aborted) return;
+      } else {
+        device.queue.copyExternalImageToTexture(
+          { source: video },
+          { texture: buffers.picture },
+          size,
+        );
+      }
+      buffers.draw(context!.getCurrentTexture());
     }
-    buffers.draw(context!.getCurrentTexture());
     // Measure completion, not just the time to enqueue work. Never build a queue of old frames.
     await device.queue.onSubmittedWorkDone();
     if (signal.aborted) return;
@@ -203,12 +254,15 @@ export async function startRenderer(
 
   frameId = video.requestVideoFrameCallback(frame);
   let lastFrames = video.getVideoPlaybackQuality().totalVideoFrames;
-  // A hung GPU or lost callback must never leave a frozen canvas over a playing video.
+  let suspect = false;
+  // A hung GPU or lost callback must never leave a frozen canvas over a playing video. A camera
+  // that resumes after a freeze decodes a frame just before drawing it, so act only when the
+  // canvas is still behind on the next check.
   watchdog = window.setInterval(() => {
     const frames = video.getVideoPlaybackQuality().totalVideoFrames;
-    if (performance.now() - lastDraw > 1000 && (busy || frames > lastFrames)) {
-      fallback();
-    }
+    const stuck = performance.now() - lastDraw > 1000 && (busy || frames > lastFrames);
+    if (stuck && suspect) fallback();
+    suspect = stuck;
     lastFrames = frames;
   }, 500);
   // A static shared screen may go a long time without another video frame.

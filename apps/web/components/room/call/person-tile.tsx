@@ -14,7 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { Avatar } from "@/components/avatar";
-import { enhancementLabels, useVideoEnhancement } from "@/hooks/use-video-enhancement";
+import { cameraEnhancementLabels, useVideoEnhancement } from "@/hooks/use-video-enhancement";
 import { observeCallTile } from "@/services/call-service";
 import { useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -196,7 +196,7 @@ export function PersonTile({
           <Hint
             label={
               enhance
-                ? `Turn off camera enhancement · ${enhancementLabels[mode]}`
+                ? `Turn off camera enhancement · ${cameraEnhancementLabels[mode]}`
                 : "Improve lighting and reduce noise on incoming cameras"
             }
           >
@@ -220,7 +220,7 @@ export function PersonTile({
               )}
               {mode === "native" ? "Original" : visible ? "Enhanced" : "Enhance"}
               <span className="sr-only" role="status">
-                {enhancementLabels[mode]}
+                {cameraEnhancementLabels[mode]}
               </span>
             </Button>
           </Hint>
