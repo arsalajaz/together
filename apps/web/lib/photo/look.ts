@@ -10,8 +10,9 @@
  *    what is left, mostly where something moved.
  * 2. Sharpen detail lightly: only above a threshold, so leftover noise isn't sharpened, and less
  *    on skin, so pores and blemishes don't stand out.
- * 3. Brighten the picture only if it is dim (as incoming video), then a gentle S-curve for
- *    contrast and some vibrance: muted colours gain more than strong ones, and skin hardly any.
+ * 3. Brighten the picture only if it is dim (as incoming video), then add contrast and some
+ *    vibrance to everything but skin. Skin keeps the brightness and colour the camera saw, for
+ *    every skin tone: a contrast curve would darken darker skin most, and in shade.
  *
  * Smooth skin: the same, after an edge-preserving blur of skin. Skin is told apart by its hue,
  * which skin of every tone shares, and by its smoothness, which hair, eyes and eyebrows lack. A
@@ -62,15 +63,16 @@ fn luma(c: vec3f) -> f32 {
 }
 
 // How skin-coloured a colour is, 0 to 1. Skin of every tone has much the same hue, between red
-// and yellow (Cr about 0.7 to 1.4 times -Cb), and moderate chroma; it differs in brightness.
+// and yellow (Cr about 0.5 to 1.5 times -Cb), and as much colour for its brightness, from the
+// lightest to the darkest skin of the Monk Skin Tone scale, lit or in shade.
 fn skinColour(c: vec3f) -> f32 {
   let y = luma(c);
   let cb = (c.b - y) * 0.564;
   let cr = (c.r - y) * 0.713;
-  let chroma = length(vec2f(cb, cr));
-  let hue = 1.0 - smoothstep(0.25, 0.45, abs(atan2(cr, -cb) - 0.87));
-  let saturation = smoothstep(0.02, 0.05, chroma) * (1.0 - smoothstep(0.22, 0.3, chroma));
-  let light = smoothstep(0.06, 0.16, y) * (1.0 - smoothstep(0.92, 0.99, y));
+  let relative = length(vec2f(cb, cr)) / max(y, 0.02);
+  let hue = 1.0 - smoothstep(0.3, 0.5, abs(atan2(cr, -cb) - 0.8));
+  let saturation = smoothstep(0.005, 0.025, relative) * (1.0 - smoothstep(0.5, 0.7, relative));
+  let light = smoothstep(0.02, 0.06, y) * (1.0 - smoothstep(0.95, 0.995, y));
   return hue * saturation * light;
 }
 
@@ -121,13 +123,13 @@ fn skinColour(c: vec3f) -> f32 {
   // Brighter only if dim.
   let gain = exp2(stats.stops);
   if (gain > 1.01) { c = expose(c, gain); }
-  // A gentle S-curve on luma around middle grey: black and white stay where they are.
+  // A gentle S-curve on luma around middle grey (black and white stay where they are), and
+  // vibrance, which saturates muted colours more than strong ones: neither for skin.
   let y = luma(c);
-  c += CONTRAST * y * (1.0 - y) * (2.0 * y - 1.0);
-  // Vibrance.
+  c += CONTRAST * (1.0 - skin) * y * (1.0 - y) * (2.0 * y - 1.0);
   let grey = luma(c);
   let saturation = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-  c = vec3f(grey) + (c - vec3f(grey)) * (1.0 + VIBRANCE * (1.0 - saturation) * (1.0 - 0.7 * skin));
+  c = vec3f(grey) + (c - vec3f(grey)) * (1.0 + VIBRANCE * (1.0 - saturation) * (1.0 - skin));
   return vec4f(clamp(c, vec3f(0), vec3f(1)) + bayer(vec2u(p)) / 255.0, 1.0);
 }
 `;
