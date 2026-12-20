@@ -38,6 +38,14 @@ function receivedHeight(page: Page, name: string) {
     .evaluate((video: HTMLVideoElement) => video.videoHeight);
 }
 
+/** The size an image decodes to. */
+function decodedSize(image: ReturnType<Page["getByRole"]>) {
+  return image.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    return { width: img.naturalWidth, height: img.naturalHeight };
+  });
+}
+
 async function setAllowPhotos(page: Page, allowed: boolean) {
   await page.getByTestId("call-devices").click();
   const item = page.getByTestId("call-allow-photos");
@@ -53,7 +61,14 @@ test.describe("photos in calls", () => {
     browser,
   }) => {
     test.setTimeout(90_000);
+    // Without WebGPU, Alice's computer can't make the looks: she gets the photo as it came.
+    await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
     const bob = await startTwoPersonCall(page, browser);
+    // Bob's computer merges a burst of frames in a worker; it falls back to one frame on failure.
+    const mergeFailures: string[] = [];
+    bob.on("console", (message) => {
+      if (message.text().includes("could not merge")) mergeFailures.push(message.text());
+    });
     const camera = await capturedSize(bob, "Bob");
     expect(camera.height).toBeGreaterThanOrEqual(480);
 
@@ -75,13 +90,9 @@ test.describe("photos in calls", () => {
     await expect(photo).toBeVisible({ timeout: 15_000 });
     await expect(photo).toHaveAttribute("data-width", String(camera.width));
     await expect(photo).toHaveAttribute("data-height", String(camera.height));
-    const decoded = await photo
-      .getByRole("img", { name: "Photo of Bob" })
-      .evaluate(async (img: HTMLImageElement) => {
-        await img.decode();
-        return { width: img.naturalWidth, height: img.naturalHeight };
-      });
-    expect(decoded).toEqual(camera);
+    expect(await decodedSize(photo.getByRole("img", { name: "Photo of Bob" }))).toEqual(camera);
+
+    expect(mergeFailures).toEqual([]);
 
     // Bob is told, as FaceTime tells people.
     await expect(bob.getByTestId("photo-notice")).toHaveText("Alice took a photo of you");
@@ -101,9 +112,61 @@ test.describe("photos in calls", () => {
     // Seen big, then discarded.
     await photo.getByRole("button", { name: "See the photo of Bob" }).click();
     const dialog = page.getByTestId("photo-dialog");
-    await expect(dialog).toContainText(`${camera.width} × ${camera.height}`);
+    await expect(dialog).toContainText(
+      `${camera.width} × ${camera.height}, as their camera took it`,
+    );
+    await expect(dialog.getByRole("tab")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Discard" }).click();
     await expect(page.getByTestId("photo-tray")).toHaveCount(0);
+  });
+
+  test("finishes the photo with looks on the taker's computer, and saves the one chosen", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const bob = await startTwoPersonCall(page, browser);
+    const hardware = await page.evaluate(async () => {
+      const adapter = await navigator.gpu?.requestAdapter();
+      return adapter && !adapter.info?.isFallbackAdapter;
+    });
+    test.skip(!hardware, "Requires a hardware WebGPU adapter");
+    const camera = await capturedSize(bob, "Bob");
+
+    await tile(page, "Bob").hover();
+    await tile(page, "Bob").getByTestId("tile-photo").click();
+    const photo = page.getByTestId("photo");
+    await expect(photo).toBeVisible({ timeout: 15_000 });
+    await photo.getByRole("button", { name: "See the photo of Bob" }).click();
+    const dialog = page.getByTestId("photo-dialog");
+    const look = (name: string) => dialog.getByRole("tab", { name });
+    const image = dialog.getByRole("img", { name: "Photo of Bob" });
+    const save = dialog.getByTestId("photo-dialog-save");
+
+    // Enhanced first; every version keeps every pixel.
+    await expect(look("Enhanced")).toHaveAttribute("aria-selected", "true");
+    await expect(dialog).toContainText("enhanced on your computer");
+    expect(await decodedSize(image)).toEqual(camera);
+    const enhanced = await image.getAttribute("src");
+    await expect(save).toHaveAttribute("download", /\d\.jpg$/);
+
+    await look("Original").click();
+    await expect(dialog).toContainText("as their camera took it");
+    await expect(image).not.toHaveAttribute("src", enhanced!);
+    await expect(save).toHaveAttribute("download", / \(original\)\.jpg$/);
+    // The tray shows and saves the same version.
+    await expect(photo.getByTestId("photo-save")).toHaveAttribute(
+      "download",
+      / \(original\)\.jpg$/,
+    );
+
+    await look("Smooth skin").click();
+    await expect(dialog).toContainText("with smoother skin");
+    expect(await decodedSize(image)).toEqual(camera);
+    const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
+    expect(download.suggestedFilename()).toMatch(/ \(smooth skin\)\.jpg$/);
+    const bytes = await readFile(await download.path());
+    expect([...bytes.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
   });
 
   test("respects people who turn photos off, and cameras that are off", async ({

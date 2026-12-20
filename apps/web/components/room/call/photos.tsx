@@ -9,13 +9,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@vibe/ui/components/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@vibe/ui/components/tabs";
 import { cn } from "@vibe/ui/lib/utils";
 import { CameraIcon, DownloadIcon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useState } from "react";
-import { photoFileName } from "@/lib/call-photos";
+import { PHOTO_LOOK_NAMES, type PhotoLook } from "@/lib/call-photos";
 import { takeCallPhoto } from "@/services/call-service";
 import { useCallStore } from "@/stores/call-store";
-import { usePhotoStore, type CallShot } from "@/stores/photo-store";
+import { shotFileName, shotUrl, usePhotoStore, type CallShot } from "@/stores/photo-store";
 import { useParticipantStore, useRoomStore } from "@/stores/room-store";
 import { Hint } from "./hint";
 
@@ -90,8 +91,8 @@ export function PhotoNotice() {
 }
 
 /**
- * The photos this tab took, newest first: open one to see it big, save it or discard it. They
- * stay until then, also after the call ends (until leaving the room).
+ * The photos this tab took, newest first: open one to see it big and choose its look, save it or
+ * discard it. They stay until then, also after the call ends (until leaving the room).
  */
 export function PhotoTray({ className }: { className?: string }) {
   const shots = usePhotoStore((s) => s.shots);
@@ -132,7 +133,8 @@ function ShotCard({ shot, onOpen }: { shot: CallShot; onOpen: () => void }) {
       </div>
     );
   }
-  if (shot.status === "failed" || !shot.url) {
+  const url = shotUrl(shot);
+  if (shot.status === "failed" || !url) {
     return (
       <div
         className={cn(NOTE, "flex items-start gap-1 py-2 pr-1 pl-3")}
@@ -167,7 +169,7 @@ function ShotCard({ shot, onOpen }: { shot: CallShot; onOpen: () => void }) {
         {/* A local blob: nothing for next/image to optimize. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={shot.url}
+          src={url}
           alt={`Photo of ${shot.name}`}
           width={shot.width}
           height={shot.height}
@@ -180,8 +182,8 @@ function ShotCard({ shot, onOpen }: { shot: CallShot; onOpen: () => void }) {
           <Hint label="Save photo">
             <Button asChild variant="overlay" size="icon-sm" className="size-7">
               <a
-                href={shot.url}
-                download={photoFileName(shot.name, shot.takenAt)}
+                href={url}
+                download={shotFileName(shot)}
                 aria-label={`Save the photo of ${shot.name}`}
                 data-testid="photo-save"
               >
@@ -207,42 +209,75 @@ function ShotCard({ shot, onOpen }: { shot: CallShot; onOpen: () => void }) {
   );
 }
 
+const LOOKS: PhotoLook[] = ["original", "enhanced", "smooth"];
+
+const LOOK_NOTES: Record<PhotoLook, string> = {
+  original: "as their camera took it",
+  enhanced: "enhanced on your computer",
+  smooth: "enhanced on your computer, with smoother skin",
+};
+
 function PhotoDialog({ shot, onClose }: { shot: CallShot | null; onClose: () => void }) {
   const discard = usePhotoStore((s) => s.discard);
+  const setLook = usePhotoStore((s) => s.setLook);
+  const url = shot && shotUrl(shot);
   return (
     <Dialog open={shot !== null} onOpenChange={(open) => !open && onClose()}>
-      {shot?.url && (
+      {shot && url && (
         <DialogContent className="max-w-4xl gap-3 p-3 sm:p-4" data-testid="photo-dialog">
           <DialogHeader className="pr-10 pl-1">
             <DialogTitle className="text-lg">Photo of {shot.name}</DialogTitle>
             <DialogDescription>
-              {shot.width} × {shot.height}, straight from their camera
+              {shot.width} × {shot.height}, {LOOK_NOTES[shot.look]}
             </DialogDescription>
           </DialogHeader>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={shot.url}
-            alt={`Photo of ${shot.name}`}
-            width={shot.width}
-            height={shot.height}
-            className="max-h-[70dvh] w-full rounded-2xl bg-black object-contain"
-          />
-          <DialogFooter>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                discard(shot.id);
-                onClose();
-              }}
-            >
-              Discard
-            </Button>
-            <Button asChild>
-              <a href={shot.url} download={photoFileName(shot.name, shot.takenAt)}>
-                <DownloadIcon /> Save photo
-              </a>
-            </Button>
-          </DialogFooter>
+          <Tabs
+            value={shot.look}
+            onValueChange={(look) => setLook(shot.id, look as PhotoLook)}
+            className="gap-3"
+          >
+            {(shot.looks ? LOOKS : (["original"] as const)).map((look) => (
+              <TabsContent key={look} value={look}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={look === "original" || !shot.looks ? shot.url! : shot.looks[look]}
+                  alt={`Photo of ${shot.name}`}
+                  width={shot.width}
+                  height={shot.height}
+                  className="max-h-[70dvh] w-full rounded-2xl bg-black object-contain"
+                />
+              </TabsContent>
+            ))}
+            <DialogFooter className="sm:items-center">
+              {shot.looks && (
+                // Stacked on phones (in reverse): right under the photo.
+                <TabsList
+                  aria-label="Look"
+                  className="order-last self-center sm:order-none sm:mr-auto"
+                >
+                  {LOOKS.map((look) => (
+                    <TabsTrigger key={look} value={look} data-testid={`photo-look-${look}`}>
+                      {PHOTO_LOOK_NAMES[look]}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              )}
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  discard(shot.id);
+                  onClose();
+                }}
+              >
+                Discard
+              </Button>
+              <Button asChild>
+                <a href={url} download={shotFileName(shot)} data-testid="photo-dialog-save">
+                  <DownloadIcon /> Save photo
+                </a>
+              </Button>
+            </DialogFooter>
+          </Tabs>
         </DialogContent>
       )}
     </Dialog>

@@ -275,6 +275,11 @@ export interface CallSessionOptions {
   /** Let the others take photos of this member (snap.ts). Default true, as in FaceTime. */
   allowPhotos?: boolean;
   /**
+   * Takes the photo another member asked for, from the live camera track. Default: the camera's
+   * next frame as a JPEG (`capturePhoto`); an app can merge a burst of frames instead.
+   */
+  capturePhoto?: (camera: MediaStreamTrack) => Promise<CallPhoto>;
+  /**
    * Creates LiveKit's end-to-end encryption worker (`livekit-client/e2ee-worker`), for servers
    * that encrypt calls on LiveKit. Without it, such calls cannot be joined over LiveKit.
    */
@@ -352,6 +357,7 @@ export class CallSession {
   private readonly noiseReducerAssets: NoiseReducerAssets | null;
   private noiseReduction: boolean;
   private photosAllowed: boolean;
+  private readonly takeCameraPhoto: (camera: MediaStreamTrack) => Promise<CallPhoto>;
   private reducer: NoiseReducer | null = null;
   /** Outgoing microphone updates run one at a time (they wait for the reducer to start). */
   private micUpdates: Promise<void> = Promise.resolve();
@@ -389,6 +395,7 @@ export class CallSession {
     this.noiseReducerAssets = options.noiseReducerAssets ?? null;
     this.noiseReduction = (options.noiseReduction ?? false) && this.canReduceNoise();
     this.photosAllowed = options.allowPhotos ?? true;
+    this.takeCameraPhoto = options.capturePhoto ?? capturePhoto;
     this.createE2eeWorker = options.createE2eeWorker;
     this.watchTrack(this.micTrack);
     this.watchTrack(this.cameraTrack);
@@ -965,7 +972,7 @@ export class CallSession {
   /** A photo from the camera, for another member who asked; null while the camera is off. */
   private async capturePhoto(): Promise<CallPhoto | null> {
     const track = this.cameraTrack;
-    return track?.readyState === "live" ? capturePhoto(track) : null;
+    return track?.readyState === "live" ? this.takeCameraPhoto(track) : null;
   }
 
   /** Answering side: send our tracks on the transceivers the offer created. */

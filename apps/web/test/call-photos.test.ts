@@ -1,7 +1,7 @@
 import { SnapError } from "@vibe/webrtc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { photoErrorMessage, photoFileName } from "@/lib/call-photos";
-import { usePhotoStore } from "@/stores/photo-store";
+import { shotFileName, shotUrl, usePhotoStore } from "@/stores/photo-store";
 
 describe("call photo names and messages", () => {
   it("names a photo after the person and the local time, safely", () => {
@@ -12,6 +12,9 @@ describe("call photo names and messages", () => {
     );
     expect(photoFileName("  ../  ", at)).toBe("Photo of .. 2026-12-19 at 09.05.07.jpg");
     expect(photoFileName("///", at)).toBe("Photo of someone 2026-12-19 at 09.05.07.jpg");
+    expect(photoFileName("Bob", at, "smooth skin")).toBe(
+      "Photo of Bob 2026-12-19 at 09.05.07 (smooth skin).jpg",
+    );
   });
 
   it("says why there is no photo", () => {
@@ -78,6 +81,52 @@ describe("photo store", () => {
     expect(usePhotoStore.getState().snappedBy).toMatchObject({ name: "Carol" });
     vi.advanceTimersByTime(1_500);
     expect(usePhotoStore.getState().snappedBy).toBeNull();
+  });
+
+  it("keeps the original and both looks, and shows and saves the chosen one", () => {
+    let made = 0;
+    vi.mocked(URL.createObjectURL).mockImplementation(() => `blob:${++made}`);
+    const jpeg = (byte: number) =>
+      new Blob([new Uint8Array([0xff, 0xd8, byte])], { type: "image/jpeg" });
+    const id = usePhotoStore.getState().start("bob", "Bob");
+    usePhotoStore
+      .getState()
+      .ready(
+        id,
+        { blob: jpeg(1), width: 1280, height: 720 },
+        { enhanced: jpeg(2), smooth: jpeg(3) },
+      );
+    const shot = () => usePhotoStore.getState().shots[0]!;
+    expect(shot()).toMatchObject({
+      url: "blob:1",
+      looks: { enhanced: "blob:2", smooth: "blob:3" },
+      look: "enhanced",
+    });
+    expect(shotUrl(shot())).toBe("blob:2");
+    expect(shotFileName(shot())).toMatch(/^Photo of Bob \S+ at [\d.]+\.jpg$/);
+
+    usePhotoStore.getState().setLook(id, "original");
+    expect(shotUrl(shot())).toBe("blob:1");
+    expect(shotFileName(shot())).toMatch(/ \(original\)\.jpg$/);
+    usePhotoStore.getState().setLook(id, "smooth");
+    expect(shotUrl(shot())).toBe("blob:3");
+    expect(shotFileName(shot())).toMatch(/ \(smooth skin\)\.jpg$/);
+
+    usePhotoStore.getState().discard(id);
+    const revoked = vi.mocked(URL.revokeObjectURL).mock.calls.map(([url]) => url);
+    expect(revoked.sort()).toEqual(["blob:1", "blob:2", "blob:3"]);
+  });
+
+  it("has only the original where this computer can't make the looks", () => {
+    const id = usePhotoStore.getState().start("bob", "Bob");
+    const blob = new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: "image/jpeg" });
+    usePhotoStore.getState().ready(id, { blob, width: 640, height: 480 }, null);
+    const shot = () => usePhotoStore.getState().shots[0]!;
+    expect(shot()).toMatchObject({ looks: null, look: "original" });
+    usePhotoStore.getState().setLook(id, "enhanced");
+    expect(shot().look).toBe("original");
+    expect(shotUrl(shot())).toBe("blob:photo");
+    expect(shotFileName(shot())).not.toContain("(");
   });
 
   it("drops a photo that arrives after leaving the room", () => {

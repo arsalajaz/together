@@ -428,31 +428,110 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   ]).finally(() => clearTimeout(timer));
 }
 
+/** The frame, or null if it takes longer than `ms`: one that arrives later is closed. */
+function frameWithin(frame: Promise<ImageBitmap>, ms: number): Promise<ImageBitmap | null> {
+  return new Promise((resolve, reject) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      resolve(null);
+    }, ms);
+    frame.then(
+      (image) => {
+        if (late) return image.close();
+        clearTimeout(timer);
+        resolve(image);
+      },
+      (error: unknown) => {
+        if (late) return;
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
 /**
- * The camera's next frame, as it captures it. `ImageCapture` reads the track itself, so it also
- * works while the page is hidden (say, with the call in its picture-in-picture window); browsers
- * without it play the track in a detached video element instead.
+ * Up to `count` consecutive frames of a camera track, as the camera captures them: the first
+ * within a few seconds, the rest within `burstMs` of it. Never none: it throws instead.
+ *
+ * `ImageCapture` reads the track itself, so it also works while the page is hidden (say, with the
+ * call in its picture-in-picture window), and each grab waits for the camera's next frame.
+ * Browsers without it play the track in a detached video element instead, and take a frame each
+ * time the element shows a new one.
  */
-async function grabFrame(track: MediaStreamTrack): Promise<ImageBitmap> {
+export async function grabFrames(
+  track: MediaStreamTrack,
+  count = 1,
+  burstMs = 0,
+): Promise<ImageBitmap[]> {
+  if (track.kind !== "video" || track.readyState !== "live") throw new Error("The camera is off.");
   const ImageCapture = (globalThis as { ImageCapture?: ImageCaptureLike }).ImageCapture;
   if (ImageCapture) {
+    const frames: ImageBitmap[] = [];
     try {
-      return await withTimeout(new ImageCapture(track).grabFrame(), FRAME_TIMEOUT_MS, NO_FRAME);
+      const capture = new ImageCapture(track);
+      let deadline = Infinity;
+      while (frames.length < count) {
+        const left = frames.length === 0 ? FRAME_TIMEOUT_MS : deadline - performance.now();
+        const frame = left > 0 ? await frameWithin(capture.grabFrame(), left) : null;
+        if (!frame) break;
+        frames.push(frame);
+        if (frames.length === 1) deadline = performance.now() + burstMs;
+      }
     } catch {
-      // Some cameras refuse it: read a frame from a video element instead.
+      // Some cameras refuse it, or stop giving frames: keep what came.
     }
+    if (frames.length > 0) return frames;
   }
-  const video = document.createElement("video");
+  return grabFromVideo(track, count, burstMs);
+}
+
+type FrameCallbackVideo = HTMLVideoElement & {
+  requestVideoFrameCallback?(callback: () => void): number;
+  cancelVideoFrameCallback?(handle: number): void;
+};
+
+async function grabFromVideo(
+  track: MediaStreamTrack,
+  count: number,
+  burstMs: number,
+): Promise<ImageBitmap[]> {
+  const video: FrameCallbackVideo = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
   video.srcObject = new MediaStream([track]);
+  const frames: ImageBitmap[] = [];
   try {
     const playing = video.play().then(async () => {
       if (video.videoWidth) return;
       await new Promise((resolve) => video.addEventListener("resize", resolve, { once: true }));
     });
     await withTimeout(playing, FRAME_TIMEOUT_MS, NO_FRAME);
-    return await createImageBitmap(video);
+    frames.push(await createImageBitmap(video));
+    const deadline = performance.now() + burstMs;
+    // Without a callback for each new frame, a burst would repeat frames: one is enough.
+    while (frames.length < count && video.requestVideoFrameCallback) {
+      const left = deadline - performance.now();
+      if (left <= 0) break;
+      const shown = await new Promise<boolean>((resolve) => {
+        let handle = 0;
+        const timer = setTimeout(() => {
+          video.cancelVideoFrameCallback?.(handle);
+          resolve(false);
+        }, left);
+        handle = video.requestVideoFrameCallback!(() => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+      if (!shown) break;
+      frames.push(await createImageBitmap(video));
+    }
+    return frames;
+  } catch (error) {
+    if (frames.length > 0) return frames;
+    throw error;
   } finally {
     video.pause();
     video.srcObject = null;
@@ -484,13 +563,14 @@ async function encodeJpeg(image: ImageBitmap): Promise<Blob> {
 }
 
 /**
- * A photo from a camera track: its current frame at the resolution the camera captures, before
- * any video encoding, as a JPEG. It is not mirrored (only the self view is), and it shows the
- * same field of view as the video, nothing more of the room.
+ * A photo from a camera track: its next frame at the resolution the camera captures, before any
+ * video encoding, as a JPEG. It is not mirrored (only the self view is), and it shows the same
+ * field of view as the video, nothing more of the room.
  */
 export async function capturePhoto(track: MediaStreamTrack): Promise<CallPhoto> {
-  if (track.kind !== "video" || track.readyState !== "live") throw new Error("The camera is off.");
-  const image = await grabFrame(track);
+  const [image, ...rest] = await grabFrames(track);
+  for (const extra of rest) extra.close();
+  if (!image) throw new Error(NO_FRAME);
   try {
     const blob = await encodeJpeg(image);
     return { blob, width: image.width, height: image.height };

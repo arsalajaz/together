@@ -17,14 +17,15 @@
  */
 
 /** Noise level for the non-local means, from the 25th percentile of block spread. */
-const NOISE_GAIN = 4.5;
+export const NOISE_GAIN = 4.5;
 
 /** Strength cap in 8-bit levels: full strength at 720p, light at 440 lines and below. */
 export function noiseCap(height: number) {
   return Math.min(6, Math.max(2, (height - 300) / 70));
 }
 
-const common = /* wgsl */ `
+/** The measurements' layout, and a vertex shader covering the target with one triangle. */
+export const common = /* wgsl */ `
 struct Stats {
   noise: f32,
   stops: f32,
@@ -38,7 +39,8 @@ struct Stats {
 }
 `;
 
-const statsShader = /* wgsl */ `
+/** Measures noise and brightness (`measure` per block, then `update`); photo looks reuse it. */
+export const statsShader = /* wgsl */ `
 ${common}
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> bins: array<atomic<u32>, 128>;
@@ -129,7 +131,8 @@ fn update() {
 }
 `;
 
-const denoiseShader = /* wgsl */ `
+/** Non-local means; with a blank `previous` texture (alpha 0), a single picture's. */
+export const denoiseShader = /* wgsl */ `
 ${common}
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var previous: texture_2d<f32>;
@@ -210,11 +213,8 @@ fn colour(t: texture_2d<f32>, p: vec2i) -> vec3f {
 }
 `;
 
-const outputShader = /* wgsl */ `
-${common}
-@group(0) @binding(0) var picture: texture_2d<f32>;
-@group(0) @binding(1) var<storage, read> stats: Stats;
-
+/** An ordered dither against banding, and the exposure gain. */
+export const tone = /* wgsl */ `
 fn bayer(p: vec2u) -> f32 {
   let m = array(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
   return (m[(p.y & 3u) * 4u + (p.x & 3u)] + 0.5) / 16.0 - 0.5;
@@ -231,6 +231,13 @@ fn expose(c: vec3f, gain: f32) -> vec3f {
   if (peak > 1.0) { o = vec3f(lifted) + (o - vec3f(lifted)) * ((1.0 - lifted) / max(peak - lifted, 1e-6)); }
   return pow(max(o, vec3f(0)), vec3f(1.0 / 2.2));
 }
+`;
+
+const outputShader = /* wgsl */ `
+${common}
+${tone}
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read> stats: Stats;
 
 // The denoised picture to 8 bits, brightened if dim, with an ordered dither against banding.
 @fragment fn present(@builtin(position) pixel: vec4f) -> @location(0) vec4f {

@@ -8,10 +8,13 @@ import {
   PAUSED,
   type CallMode,
   type CallEndReason,
+  type CallPhoto,
   type NoiseReducerAssets,
 } from "@vibe/webrtc";
 import { nextActiveSpeaker, stageContentOf, type ActiveSpeaker } from "@/lib/call-layout";
 import { photoErrorMessage } from "@/lib/call-photos";
+import { captureBurstPhoto } from "@/lib/photo/capture";
+import { applyLooks } from "@/lib/photo/look";
 import { resetCallStore, useCallStore } from "@/stores/call-store";
 import { useConnectionStore } from "@/stores/connection-store";
 import { usePhotoStore } from "@/stores/photo-store";
@@ -91,6 +94,7 @@ export async function joinCall(client: VibeClient, preview?: MediaStream): Promi
     noiseReduction: prefs.callNoiseReduction,
     noiseReducerAssets: NOISE_REDUCER_ASSETS,
     allowPhotos: prefs.callAllowPhotos,
+    capturePhoto: captureBurstPhoto,
     createE2eeWorker,
     logger: console,
   });
@@ -161,11 +165,15 @@ export async function takeCallPhoto(participantId: string): Promise<void> {
   if (!call) return;
   const name = nameOf(participantId);
   const id = usePhotoStore.getState().start(participantId, name);
+  let photo: CallPhoto;
   try {
-    usePhotoStore.getState().ready(id, await call.takePhoto(participantId));
+    photo = await call.takePhoto(participantId);
   } catch (error) {
     usePhotoStore.getState().failed(id, photoErrorMessage(error, name));
+    return;
   }
+  // The looks take a moment on this computer's GPU; without one, there is only the original.
+  usePhotoStore.getState().ready(id, photo, await applyLooks(photo.blob));
 }
 
 /** Whether others may take photos of you, now and in the next calls. */
