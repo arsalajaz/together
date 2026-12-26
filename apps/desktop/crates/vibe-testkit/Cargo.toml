@@ -1,0 +1,20 @@
+# Runs the real Vibe server for integration tests. Never a dependency of the app.
+[package]
+name = "vibe-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+ring = "0.17"
+tokio.workspace = true
+turn = { version = "0.17", features = ["metrics"] }
+url.workspace = true
+vibe-client.workspace = true
+webrtc-util = { version = "0.17", default-features = false, features = ["conn", "vnet"] }

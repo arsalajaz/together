@@ -108,7 +108,7 @@ Create **one** app, for example `vibe`.
 
 ### Deploying with GitHub Actions
 
-`.github/workflows/deploy.yml` runs on every push to `main`. You can also start it by hand (_Actions_ → _Deploy (CapRover)_ → _Run workflow_) to pick the platform. It:
+`.github/workflows/deploy.yml` runs on every push to `main`, except when a push changes only the [desktop app](DESKTOP.md#ci-packaging-and-deployment). You can also start it by hand (_Actions_ → _Deploy (CapRover)_ → _Run workflow_) to pick the platform. It:
 
 1. runs lint, typecheck and the unit tests;
 2. builds the image for the chosen platform (`linux/arm64` by default and on every push; `linux/amd64` is the other choice) on a GitHub runner of that architecture, so nothing is emulated;

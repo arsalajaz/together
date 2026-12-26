@@ -405,3 +405,13 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 **Why:** people watching together want to say something without unmuting or joining a call. Keeping it in memory matches the rest of the room state (D16) and keeps Vibe free of any stored user content.
 
 **Cost:** a restart loses the chat with the rooms. The server operator could still read messages in memory while the room exists. Messages carry the sender's display name at the time they were sent. The extension does not show the chat.
+
+### D35. A native desktop app beside the web app, with GPUI, wgpu and libwebrtc
+
+**Decision:** `apps/desktop` is a native client for macOS and Windows in Rust: [GPUI](https://github.com/zed-industries/gpui) for the interface, wgpu for the video, the `libwebrtc` bindings of the LiveKit Rust SDK for media, and a small Socket.IO client of its own. It speaks the existing protocol as `client: "web"` and needs no change to the server. It covers rooms of two with sharing, a call and chat, not Netflix or LiveKit calls. Details, measurements and what is still unproven are in [DESKTOP.md](DESKTOP.md).
+
+**Why:** the [brief](DESKTOP-MVP.md) asks for a native client that works with the existing rooms and with people in a browser. These parts are published releases without patches, they ran the whole path from capture to picture in tests here, and `libwebrtc` is the engine that Chrome uses, so both clients negotiate alike.
+
+**Cost:** a second client that has to follow every change of the protocol, in a second language and with its own CI. On Windows, GPUI cannot show a GPU texture, so the picture takes a detour through memory; whether that is fast enough has to be measured on a Windows computer.
+
+**Alternatives rejected:** `rust_socketio` (a lost acknowledgement never times out, and a refused handshake looks like a connection); a fork or patches of GPUI (excluded by the brief). **Open:** Iced's shader primitive, to be compared if the detour is too slow on Windows.

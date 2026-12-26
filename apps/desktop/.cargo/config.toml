@@ -1,0 +1,8 @@
+# The oldest macOS the app supports (see packaging/Info.plist): its screen chooser came with 14.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "14.0"
+
+# The prebuilt WebRTC library contains the static C++ runtime, and everything must agree on one.
+# It also means that the app needs no Visual C++ redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -49,6 +49,10 @@ Debugging:
 | Offscreen session host | `chrome://extensions` → Vibe → "offscreen.html" (listed under _Inspect views_ while it exists) |
 | Netflix content script | DevTools on the Netflix tab → Console → choose the "Vibe" context                              |
 
+## Working on the desktop app
+
+The native client for macOS and Windows needs Rust. Prerequisites, commands and permissions are in [DESKTOP.md](DESKTOP.md). `pnpm dev:pair --synthetic` shows two people with test pictures, without any device. Nothing in the other commands on this page needs Rust.
+
 ## Sync harness
 
 http://localhost:3000/harness runs the real `SyncController`, socket client and server against a generated silent audio track in an HTML5 media element. Open it in two browser profiles, create a room in one and join with the room id in the other. Then play, pause and seek in either one. The page shows sync phase, drift and revision. It is enabled automatically in development; in production it needs `ENABLE_TEST_HARNESS=true`.

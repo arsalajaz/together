@@ -12,3 +12,5 @@
 .env
 .env.*
 !.env.example
+# The native client is no part of the server's image, and its build output is large.
+apps/desktop

@@ -2,11 +2,20 @@ name: Deploy (CapRover)
 
 # Builds the single Vibe image (web app + signaling server), pushes it to GHCR and deploys it
 # to one CapRover app. A deployment restarts the container, which ends every active room.
-# Runs on every push to main, and can also be started by hand to pick the platform.
+# Runs on every push to main, except when all of its changes belong to the desktop app, which is
+# no part of the image. It can also be started by hand to pick the platform.
 on:
   push:
     branches:
       - main
+    # GitHub skips the run only if every changed file is listed here. One other file, such as the
+    # root package.json or .dockerignore, is enough to deploy.
+    paths-ignore:
+      - "apps/desktop/**"
+      - "docs/DESKTOP.md"
+      - "docs/DESKTOP-MVP.md"
+      - ".github/workflows/desktop.yml"
+      - ".github/workflows/desktop-package.yml"
   workflow_dispatch:
     inputs:
       platform:

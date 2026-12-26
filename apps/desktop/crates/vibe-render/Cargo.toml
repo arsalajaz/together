@@ -1,0 +1,28 @@
+[package]
+name = "vibe-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+parking_lot.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-video.workspace = true
+objc2-io-surface.workspace = true
+objc2-metal.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-video.workspace = true

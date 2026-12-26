@@ -58,6 +58,7 @@ No configuration is needed locally. Copy `.env.example` to `.env` only to change
 | `pnpm test`                    | Unit and integration tests (Vitest)                                                        |
 | `pnpm test:e2e`                | Builds the web app, then runs the Playwright browser tests (server, web app and extension) |
 | `pnpm check`                   | Lint, typecheck, test and build                                                            |
+| `pnpm dev:native`              | The native desktop app with a local server ([docs/DESKTOP.md](docs/DESKTOP.md))            |
 
 ## Repository layout
 
@@ -66,6 +67,7 @@ apps/
   web/          Next.js app: landing page, room UI, sync test harness (/harness)
   extension/    WXT Chrome MV3 extension: popup, background, offscreen session host, Netflix integration
   server/       Fastify + Socket.IO signaling and room server (in-memory rooms)
+  desktop/      Native app for macOS and Windows, in Rust (a Cargo workspace, not a pnpm package)
 packages/
   shared/       Types, Zod schemas, socket events, sync engine (SyncController, clock, drift)
   socket-client/ Typed Socket.IO client with session resume, clock sync and acknowledgements
@@ -76,6 +78,7 @@ infrastructure/
   coturn/       TURN server configuration
   caprover/     captain-definition file
 .github/workflows/deploy.yml   Build the image, push it to GHCR and deploy it to CapRover
+.github/workflows/desktop*.yml Check and package the desktop app; never deploys
 docs/           Architecture, development, deployment, security, testing, decisions, progress
 ```
 
@@ -86,6 +89,7 @@ docs/           Architecture, development, deployment, security, testing, decisi
 - [Deployment](docs/DEPLOYMENT.md): the single-container image, Docker Compose, reverse proxies, CapRover and GitHub Actions, Coturn, extension builds
 - [WebRTC](docs/WEBRTC.md): signaling, quality, TURN, statistics
 - [Calls](docs/CALLS.md): voice and camera calls, mesh, LiveKit for three or more, recovery, privacy
+- [Desktop app](docs/DESKTOP.md): the native client for macOS and Windows, commands, permissions, measurements, manual test matrix
 - [Netflix integration](docs/NETFLIX_INTEGRATION.md): approach, lifecycle handling, limitations, manual test plan
 - [Security and privacy](docs/SECURITY.md)
 - [Testing](docs/TESTING.md): automated coverage and the manual test checklist
@@ -97,4 +101,4 @@ Vibe never proxies, records or stores media. The server only relays signaling me
 
 ## Out of scope
 
-Chat, accounts, public rooms, analytics, recording, downloads, DRM circumvention, other streaming services and native apps. These are intentionally not part of this MVP. (Voice and webcams were added later as calls: [docs/CALLS.md](docs/CALLS.md).)
+Chat, accounts, public rooms, analytics, recording, downloads, DRM circumvention, other streaming services and native apps. These are intentionally not part of this MVP. (Voice and webcams were added later as calls: [docs/CALLS.md](docs/CALLS.md); a native desktop app is in progress: [docs/DESKTOP.md](docs/DESKTOP.md).)

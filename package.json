@@ -9,6 +9,9 @@
   "scripts": {
     "dev": "turbo run dev --filter=@vibe/server --filter=@vibe/web",
     "dev:extension": "turbo run dev --filter=@vibe/extension",
+    "dev:desktop": "node apps/desktop/scripts/dev.mjs desktop",
+    "dev:native": "node apps/desktop/scripts/dev.mjs native",
+    "dev:pair": "node apps/desktop/scripts/dev.mjs pair",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
@@ -18,6 +21,9 @@
     "test:e2e": "turbo run build --filter=@vibe/web && pnpm --filter @vibe/web test:e2e",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "check:desktop": "node apps/desktop/scripts/check.mjs",
+    "build:desktop": "node apps/desktop/scripts/build.mjs",
+    "package:desktop": "node apps/desktop/scripts/package.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "devDependencies": {

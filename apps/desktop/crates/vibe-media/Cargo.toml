@@ -1,0 +1,29 @@
+[package]
+name = "vibe-media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures-util.workspace = true
+libwebrtc.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+vibe-capture.workspace = true
+vibe-client.workspace = true
+vibe-protocol.workspace = true
+vibe-render.workspace = true
+
+[dev-dependencies]
+vibe-capture = { workspace = true, features = ["synthetic"] }
+tracing-subscriber.workspace = true
+vibe-testkit.workspace = true

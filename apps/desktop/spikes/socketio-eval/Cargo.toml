@@ -1,0 +1,14 @@
+# Evaluation only: does `rust_socketio` meet Vibe's needs? See docs/DESKTOP.md.
+[package]
+name = "socketio-eval"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+futures-util = "0.3"
+rust_socketio = { version = "=0.6.0", features = ["async"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }

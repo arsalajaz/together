@@ -1,0 +1,90 @@
+name: Desktop app
+
+# Checks and builds the native client for macOS and Windows. Uses no secrets, publishes nothing
+# and never touches the running server.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/desktop/**"
+      # The protocol and the server that the tests run against.
+      - "apps/server/**"
+      - "packages/shared/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "apps/desktop/**"
+      # The protocol and the server that the tests run against.
+      - "apps/server/**"
+      - "packages/shared/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    strategy:
+      # A problem on one system says nothing about the other.
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple silicon)
+            runner: macos-15
+            artifact: vibe-desktop-macos-arm64
+          - name: Windows (x64)
+            runner: windows-2022
+            artifact: vibe-desktop-windows-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The tests run apps/server.
+      - name: Install the server's dependencies
+        run: pnpm install --frozen-lockfile --filter "@vibe/server..."
+
+      # Rustup reads the version from rust-toolchain.toml.
+      - name: Set up Rust
+        working-directory: apps/desktop
+        run: rustup toolchain install
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop
+
+      # The scripts behind `pnpm check:desktop` and `pnpm package:desktop`. Called directly, because
+      # pnpm would first install the rest of the workspace.
+      - name: Formatting, lints and tests
+        run: node apps/desktop/scripts/check.mjs
+
+      - name: Development build
+        run: node apps/desktop/scripts/package.mjs
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: apps/desktop/dist/*.zip
+          if-no-files-found: error
+          retention-days: 7

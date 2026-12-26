@@ -1,0 +1,56 @@
+[package]
+name = "vibe-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Test pictures and tones in place of devices. For development, never for a package.
+synthetic = ["vibe-capture/synthetic"]
+
+[dependencies]
+anyhow.workspace = true
+futures-channel.workspace = true
+futures-util.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+image = { workspace = true, features = ["webp"] }
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+unicode-segmentation.workspace = true
+vibe-capture.workspace = true
+vibe-client.workspace = true
+vibe-media.workspace = true
+vibe-protocol.workspace = true
+vibe-render.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support", "profiler"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+image = { workspace = true, features = ["png"] }
+vibe-capture = { workspace = true, features = ["synthetic"] }
+vibe-testkit.workspace = true
+
+[[example]]
+name = "walkthrough"
+required-features = ["synthetic"]
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc.workspace = true
+objc2-app-kit.workspace = true

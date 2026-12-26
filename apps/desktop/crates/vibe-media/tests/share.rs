@@ -1,0 +1,253 @@
+//! Sharing and watching through the real server, with real connections and codecs.
+
+#![allow(clippy::print_stdout)] // Measurements, shown with `--nocapture`.
+
+mod common;
+
+use common::{Devices, ended, engine, pair, share, share_as, still_share, watch};
+use std::time::Duration;
+use vibe_media::{MediaError, Presenter, ShareEnd, ViewerPhase};
+use vibe_protocol::ErrorCode;
+use vibe_protocol::quality::PresetId;
+use vibe_testkit::{TestServer, eventually};
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_moves_and_sounds_and_leaves_nothing_behind() {
+    let server = TestServer::start();
+    let (alice, bob) = pair(&server).await;
+    let (hers, his, devices) = (engine(), engine(), Devices::default());
+
+    let share_ = share(&hers, &devices, Some(440.0));
+    let presenter = Presenter::start(&hers, &alice, share_)
+        .await
+        .expect("starts");
+    let (viewer, eye, ear) = watch(&his, &bob).await;
+    eye.sees_motion("Bob sees new frames").await;
+    ear.hears(440.0, "Bob hears the film").await;
+    assert_eq!(viewer.view().borrow().phase, ViewerPhase::Connected);
+    eventually("full size", || eye.size() == (1280, 720)).await;
+
+    let received = viewer.stats().await;
+    assert!(
+        received.frames > 0 && received.audio_bytes > 0,
+        "{received:?}"
+    );
+    let sent = presenter.stats().await;
+    assert!(sent.len() == 1 && sent[0].frames > 0, "{sent:?}");
+    println!("sent {sent:?}\nreceived {received:?}");
+
+    presenter.set_sound(false);
+    ear.stops_hearing(440.0, "silence").await;
+    eye.sees_motion("the picture goes on").await;
+    presenter.set_sound(true);
+    ear.hears(440.0, "sound again").await;
+
+    presenter.stop(ShareEnd::Stopped);
+    ended(&presenter).await;
+    assert_eq!(devices.running(), 0, "the capture has stopped");
+    eventually("the room knows", || {
+        bob.room().is_some_and(|room| room.screen.live().is_none())
+    })
+    .await;
+    eventually("no frozen picture stays", || !eye.is_showing()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn presenters_take_turns_but_never_two_at_once() {
+    let server = TestServer::start();
+    let (alice, bob) = pair(&server).await;
+    let (hers, his, devices) = (engine(), engine(), Devices::default());
+
+    let first = Presenter::start(&hers, &alice, share(&hers, &devices, None))
+        .await
+        .expect("starts");
+    let (watching, eye, _) = watch(&his, &bob).await;
+    eye.sees_motion("Bob watches Alice").await;
+
+    let refused = Presenter::start(&his, &bob, share(&his, &devices, None)).await;
+    let Err(MediaError::Refused(error)) = refused else {
+        panic!("Bob must not present over Alice");
+    };
+    assert_eq!(error.code, ErrorCode::PresenterActive);
+    eventually("the refused capture is gone", || devices.running() == 1).await;
+
+    first.stop(ShareEnd::Stopped);
+    ended(&first).await;
+    drop(watching);
+    let second = Presenter::start(&his, &bob, share(&his, &devices, Some(880.0)))
+        .await
+        .expect("now he may");
+    eventually("Alice hears about it", || {
+        alice
+            .room()
+            .and_then(|room| room.screen.live().map(|(_, who, _)| who.clone()))
+            == bob.participant_id()
+    })
+    .await;
+    let (_watching, eye, ear) = watch(&hers, &alice).await;
+    eye.sees_motion("Alice watches Bob").await;
+    ear.hears(880.0, "and hears him").await;
+
+    // The owner ends it: his capture must stop although he did not ask.
+    let session = second_session(&alice);
+    let stopped = alice
+        .request::<serde_json::Value>("screen:stop", session)
+        .await;
+    stopped.expect("the owner may stop a share");
+    ended(&second).await;
+    assert_eq!(second.view().borrow().ended, Some(ShareEnd::Room));
+    assert_eq!(devices.running(), 0);
+}
+
+fn second_session(client: &vibe_client::RoomClient) -> serde_json::Value {
+    let room = client.room().expect("in a room");
+    serde_json::json!({ "sessionId": room.screen.session_id })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_survives_interruptions_of_both_sides() {
+    let server = TestServer::start();
+    let (alice, bob) = pair(&server).await;
+    let (hers, his, devices) = (engine(), engine(), Devices::default());
+    let presenter = Presenter::start(&hers, &alice, share(&hers, &devices, Some(440.0)))
+        .await
+        .expect("starts");
+    let (viewer, eye, ear) = watch(&his, &bob).await;
+    eye.sees_motion("before").await;
+
+    for client in [&bob, &alice, &bob] {
+        client.interrupt();
+        eventually("noticed", || {
+            client.status() != vibe_client::ConnectionStatus::Connected
+        })
+        .await;
+        eventually("back", || {
+            client.status() == vibe_client::ConnectionStatus::Connected
+        })
+        .await;
+        eye.sees_motion("the picture goes on").await;
+        ear.hears(440.0, "the sound goes on").await;
+    }
+    assert_eq!(devices.running(), 1, "one capture throughout");
+    assert_eq!(
+        presenter.view().borrow().viewers,
+        1,
+        "one connection to Bob"
+    );
+    assert_eq!(viewer.view().borrow().phase, ViewerPhase::Connected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_who_comes_late_or_again_is_served() {
+    let server = TestServer::start();
+    let alice = server.client();
+    alice.create("Alice").await.expect("creates");
+    let (hers, devices) = (engine(), Devices::default());
+    let presenter = Presenter::start(&hers, &alice, share(&hers, &devices, None))
+        .await
+        .expect("starts");
+    let room = alice.room().expect("in a room").id.clone();
+    for name in ["Bob", "Bob again"] {
+        let (bob, his) = (server.client(), engine());
+        bob.join(&room, name).await.expect("joins");
+        let (_viewer, eye, _) = watch(&his, &bob).await;
+        eye.sees_motion("a late viewer sees it").await;
+        bob.leave().await;
+        eventually("Alice lets go of him", || {
+            presenter.view().borrow().viewers == 0
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_film_is_shown_to_somebody_who_comes_late() {
+    let server = TestServer::start();
+    let (alice, bob) = pair(&server).await;
+    let (hers, his, devices) = (engine(), engine(), Devices::default());
+    let _presenter = Presenter::start(&hers, &alice, still_share(&hers, &devices))
+        .await
+        .expect("starts");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (_viewer, eye, _) = watch(&his, &bob).await;
+    eventually("the still picture arrives", || eye.number() == Some(7)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_the_room_or_dropping_the_share_stops_the_capture() {
+    let server = TestServer::start();
+    let (alice, bob) = pair(&server).await;
+    let (hers, his, devices) = (engine(), engine(), Devices::default());
+    let presenter = Presenter::start(&hers, &alice, share(&hers, &devices, None))
+        .await
+        .expect("starts");
+    drop(presenter);
+    eventually("dropped", || devices.running() == 0).await;
+    eventually("the room knows", || {
+        bob.room().is_some_and(|room| room.screen.live().is_none())
+    })
+    .await;
+
+    let presenter = Presenter::start(&his, &bob, share(&his, &devices, None))
+        .await
+        .expect("starts");
+    bob.leave().await;
+    ended(&presenter).await;
+    assert_eq!(devices.running(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_server_ends_the_share() {
+    let mut server = TestServer::start();
+    let (alice, _bob) = pair(&server).await;
+    let (hers, devices) = (engine(), Devices::default());
+    let presenter = Presenter::start(&hers, &alice, share(&hers, &devices, None))
+        .await
+        .expect("starts");
+    server.restart(); // Its rooms are gone.
+    tokio::time::timeout(Duration::from_secs(20), ended(&presenter))
+        .await
+        .expect("in time");
+    assert_eq!(devices.running(), 0);
+}
+
+/// How size and speed develop. Prints numbers for people; run it by name with `--ignored`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement"]
+async fn how_quality_develops() {
+    let server = TestServer::start();
+    let (alice, bob) = pair(&server).await;
+    let (hers, his, devices) = (engine(), engine(), Devices::default());
+    for (preset, format) in [
+        (PresetId::P720F30, (1280, 720, 30)),
+        (PresetId::P1080F60, (1920, 1080, 60)),
+    ] {
+        let film = share_as(&hers, &devices, Some(440.0), preset, format);
+        let presenter = Presenter::start(&hers, &alice, film).await.expect("starts");
+        let (viewer, eye, _) = watch(&his, &bob).await;
+        let (mut seen, mut decoded) = (0, 0);
+        for second in 1..=8 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let (sent, received) = (presenter.stats().await, viewer.stats().await);
+            println!(
+                "{format:?} {second} s: {} {}x{} by {} at {:.0} fps; decoded {} by {}, {} new pictures, {} dropped",
+                sent[0].video_codec.as_deref().unwrap_or("-"),
+                received.width,
+                received.height,
+                sent[0].implementation,
+                sent[0].frames_per_second,
+                received.frames - decoded,
+                received.implementation,
+                eye.changes() - seen,
+                received.frames_dropped,
+            );
+            (seen, decoded) = (eye.changes(), received.frames);
+        }
+        presenter.stop(ShareEnd::Stopped);
+        ended(&presenter).await;
+        eventually("over", || {
+            bob.room().is_some_and(|r| r.screen.live().is_none())
+        })
+        .await;
+    }
+}

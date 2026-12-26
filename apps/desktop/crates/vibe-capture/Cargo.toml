@@ -1,0 +1,40 @@
+[package]
+name = "vibe-capture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# A test picture and tone instead of real devices. For development and tests only.
+synthetic = []
+
+[dependencies]
+parking_lot.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+vibe-render.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+dispatch2.workspace = true
+futures-channel.workspace = true
+objc2.workspace = true
+objc2-av-foundation.workspace = true
+objc2-core-audio-types.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-media.workspace = true
+objc2-core-video.workspace = true
+objc2-foundation.workspace = true
+objc2-screen-capture-kit.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true
+windows-core.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true

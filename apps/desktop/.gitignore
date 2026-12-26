@@ -1,0 +1,4 @@
+# Cargo output, and packaged apps (scripts/package.mjs).
+/target/
+/dist/
+/spikes/*/target/

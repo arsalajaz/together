@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Vibe</string>
+  <key>CFBundleDisplayName</key>
+  <string>Vibe</string>
+  <!-- For internal builds. A public release needs an identifier under a domain of its own. -->
+  <key>CFBundleIdentifier</key>
+  <string>local.vibe.desktop</string>
+  <key>CFBundleExecutable</key>
+  <string>Vibe</string>
+  <key>CFBundleIconFile</key>
+  <string>Vibe</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$VERSION</string>
+  <key>CFBundleVersion</key>
+  <string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.social-networking</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <!-- Shown by macOS when it asks. Without them it ends the app instead. -->
+  <key>NSCameraUsageDescription</key>
+  <string>Vibe shows your camera to the people in your call, only while you turn it on.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Vibe lets the people in your call hear you.</string>
+</dict>
+</plist>
