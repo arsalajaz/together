@@ -71,6 +71,8 @@ pub struct Preferences {
     pub floating_corner: Corner,
     /// Cameras cover their whole place. What is shared never does.
     pub fill_cameras: bool,
+    /// New versions are fetched and installed without a question.
+    pub update_by_itself: bool,
 }
 
 impl Default for Preferences {
@@ -98,6 +100,7 @@ impl Default for Preferences {
             self_view: SelfView::Floating,
             floating_corner: Corner::BottomRight,
             fill_cameras: true,
+            update_by_itself: true,
         }
     }
 }
@@ -375,6 +378,7 @@ mod tests {
             self_view: SelfView::Tile,
             floating_corner: Corner::TopLeft,
             fill_cameras: false,
+            update_by_itself: false,
         }
     }
 

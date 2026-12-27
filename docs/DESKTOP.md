@@ -24,6 +24,18 @@ Choices such as the name, light or dark, and the quality of a share are saved on
 
 A file that is damaged, too large or from another version means the defaults; one wrong value does not affect the others. Rooms, sessions, messages and pictures are never in it. A saved choice also never starts anything: the microphone and the camera stay closed until somebody opens the look before a call, and sharing always begins with a choice of what to share. The code is in [preferences.rs](../apps/desktop/crates/vibe-desktop/src/preferences.rs).
 
+A new version that is not installed yet waits in `~/Library/Caches/Vibe/updates` or `%LOCALAPPDATA%\Vibe\updates`.
+
+## Installing and updating
+
+**macOS:** open the `.dmg` file and drag Vibe to _Applications_. **Windows:** open the `-setup.exe` file. It installs for one person, without an administrator, into `%LOCALAPPDATA%\Programs\Vibe`, and Windows can remove it under _Installed apps_. What was chosen in the app stays.
+
+A released app looks for a newer version when it starts and every six hours. It gets it only while the first screen is open, because in a room the connection belongs to the people in it. Entering a room interrupts that, and it goes on afterwards where it stopped. The new version is installed when the app is closed, or at once with **Restart to update**. Nothing ever closes the app by itself.
+
+The first screen says which version this is and has **Check for updates**; on a Mac, so does the _Vibe_ menu. _Settings → Advanced → Keep Vibe up to date_ turns off everything that nobody asked for.
+
+An app cannot replace itself when it runs from the disk image or a downloads folder, when it belongs to another account, or after three tries that changed nothing. Then it says so and has a button for the installer. Development builds and packages without `--update-url` never look for updates.
+
 ## Invitations and notices
 
 **Invite** copies the link and shows it, with the system's own list of apps to send it with (macOS). The shortcut only copies. If the clipboard is busy, the link is there, selected, to copy by hand. A room that is locked or full says so before anybody sends a link that lets nobody in, and its host can go straight to the setting.
@@ -45,14 +57,14 @@ The first build downloads the prebuilt WebRTC library and takes a few minutes. `
 
 Run these from the root of the repository.
 
-| Command                | What it does                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `pnpm dev:desktop`     | Runs the app against a server that is already running                          |
-| `pnpm dev:native`      | Starts a server, waits until it is ready, then runs the app                    |
-| `pnpm dev:pair`        | Starts a server and the app twice, for Alice and Bob, side by side             |
-| `pnpm check:desktop`   | Formatting, Clippy and all tests, with the versions in `Cargo.lock`            |
-| `pnpm build:desktop`   | An optimized build for this computer                                           |
-| `pnpm package:desktop` | `dist/Vibe.app` or `dist/Vibe/Vibe.exe`, and a `.zip` of it, in `apps/desktop` |
+| Command                | What it does                                                                                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev:desktop`     | Runs the app against a server that is already running                                                                                                                                  |
+| `pnpm dev:native`      | Starts a server, waits until it is ready, then runs the app                                                                                                                            |
+| `pnpm dev:pair`        | Starts a server and the app twice, for Alice and Bob, side by side                                                                                                                     |
+| `pnpm check:desktop`   | Formatting, Clippy and all tests, with the versions in `Cargo.lock`                                                                                                                    |
+| `pnpm build:desktop`   | An optimized build for this computer                                                                                                                                                   |
+| `pnpm package:desktop` | The app in `apps/desktop/dist`, as a `.zip` file and as an installer: `.dmg` on macOS, `-setup.exe` on Windows (needs [NSIS](https://nsis.sourceforge.io): `winget install NSIS.NSIS`) |
 
 The `dev` commands use a server that is already on port 4000, or start their own and stop it when they end. They accept these options:
 
@@ -105,9 +117,9 @@ While the film has the keyboard, which a click on it does: **F** or a double cli
 - **Screen:** the app uses the system's own chooser for windows and screens (macOS 14). macOS may still ask for _Screen & System Audio Recording_.
 - **Camera** and **Microphone:** the two sentences that macOS shows are in [Info.plist](../apps/desktop/packaging/Info.plist).
 - With `pnpm dev:*`, macOS asks on behalf of the terminal or editor that started the app, not of Vibe.
-- Packages have no Apple identity ("ad hoc" signature). macOS therefore treats each new build as a new app and can ask again. On another Mac, the first start needs _System Settings → Privacy & Security → Open Anyway_.
+- Without a certificate, packages have an "ad hoc" signature. macOS then treats each new build as a new app and can ask again, **also after every update**. Any certificate prevents that, but only one from Apple avoids _System Settings → Privacy & Security → Open Anyway_ at the first start on another Mac ([Releasing](#releasing)). Updates do not need that step again.
 
-**Windows** has one switch each for the camera and the microphone, under _Settings → Privacy & security → … → Let desktop apps access_. Sharing needs no permission. SmartScreen warns about the unsigned `.exe`: _More info → Run anyway_.
+**Windows** has one switch each for the camera and the microphone, under _Settings → Privacy & security → … → Let desktop apps access_. Sharing needs no permission. SmartScreen warns about the unsigned installer: _More info → Run anyway_. Updates that the app gets itself do not show that.
 
 If something is denied, the app says what no longer works and has a button to the right settings page.
 
@@ -255,6 +267,7 @@ Vibe's own output, which has the other person's voice in it, is always left out,
 | `vibe-capture`  | Screen, window, sound and camera of the system; test pictures and tones                             |
 | `vibe-render`   | Turns I420 and NV12 frames into a picture with wgpu, makes moving pictures and photos better        |
 | `vibe-photo`    | A photo from the frames of a camera: merging a burst, JPEG in and out                               |
+| `vibe-update`   | Newer versions of the app: finding, checking and installing them                                    |
 | `vibe-desktop`  | The app, with GPUI                                                                                  |
 | `vibe-testkit`  | Starts the real server, and a TURN relay, for tests                                                 |
 
@@ -352,6 +365,8 @@ A picture has 33 ms at 30 per second and 16.7 ms at 60, so this Mac keeps the la
 | `vibe-render`                  | Colours, orientation, strides and scaling, read back from the GPU; a video that moves to another window without a gap; the looks of photos on skin and on other colours; moving pictures with less noise, more light and clearer edges, one of them without the other, with another camera, and as they came at once when the graphics device is lost, slow or stuck; the networks against those of the web app                                                                                                                                                                                                                                                        |
 | `vibe-capture`, `vibe-desktop` | Pixel conversion, the texts of the interface, saved choices, who is where in a call, and that a report of the connection names nobody                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
+`vibe-update` has tests with a web server and signed releases of its own: lists that somebody else signed, changed or made up, files that are not the ones in the list, a download that breaks off, a second Vibe at the same time, and why an app cannot be replaced. On a Mac, a real app bundle takes the place of an older one, and one that does not start is never installed. On Windows, CI installs the real installer, updates it while an older version runs, and removes it ([try-installer.mjs](../apps/desktop/scripts/try-installer.mjs)).
+
 The tests with a call server need [`livekit-server`](https://github.com/livekit/livekit) on the `PATH` (`brew install livekit`), and start it themselves. Without it they say that they were skipped. Set `VIBE_NEEDS_LIVEKIT=1` to make that a failure.
 
 Two more need a window or a browser and are started by hand:
@@ -422,29 +437,80 @@ Write down the date, both computers, both systems and the commit with each run. 
 
 **Once per system**
 
-| #   | Do                                                                                       | Expect                                                              |
-| --- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| 16  | Deny the screen, the camera and the microphone, one at a time, then allow them again     | A sentence says what does not work. The button opens the right page |
-| 17  | Start the package on a computer without development tools and without `VIBE_*` variables | It starts and uses the address it was packaged with                 |
-| 18  | Join over two networks that need TURN, such as a phone's hotspot and an office           | It connects. `apps/server` has `TURN_URLS` set                      |
-| 19  | Run the scene for ten minutes (see [Rendering measurements](#rendering-measurements))    | Under 1% missed frames at 60 Hz                                     |
-| 20  | Watch on a display with 120 Hz or more, and on two with different scales                 | Even motion, sharp text                                             |
+| #   | Do                                                                                         | Expect                                                              |
+| --- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| 16  | Deny the screen, the camera and the microphone, one at a time, then allow them again       | A sentence says what does not work. The button opens the right page |
+| 17  | Start the package on a computer without development tools and without `VIBE_*` variables   | It starts and uses the address it was packaged with                 |
+| 18  | Join over two networks that need TURN, such as a phone's hotspot and an office             | It connects. `apps/server` has `TURN_URLS` set                      |
+| 19  | Run the scene for ten minutes (see [Rendering measurements](#rendering-measurements))      | Under 1% missed frames at 60 Hz                                     |
+| 20  | Watch on a display with 120 Hz or more, and on two with different scales                   | Even motion, sharp text                                             |
+| 21  | Install from the `.dmg` or `-setup.exe` file, on a computer that never had Vibe            | It opens after the system's warning, and is where other apps are    |
+| 22  | With an older version installed: publish a newer one, open Vibe, press _Restart to update_ | The new version opens. Name, look and other choices are still there |
+| 23  | The same, but close the app instead, and open it again a minute later                      | The new version opens                                               |
+| 24  | Allow the camera, the microphone and the screen, then update (macOS)                       | With a certificate, macOS does not ask again                        |
 
 ## CI, packaging and deployment
 
 - [desktop.yml](../.github/workflows/desktop.yml) checks, tests and packages the app on macOS and Windows, for changes to the app, the server or `packages/shared`. The builds are kept for 7 days and use a local server. No secrets.
-- [desktop-package.yml](../.github/workflows/desktop-package.yml) is started by hand with the address of a Vibe, and makes packages for internal use. It publishes nothing.
-- [deploy.yml](../.github/workflows/deploy.yml) no longer runs for a push that changes **only** `apps/desktop/**`, this document, the [brief](DESKTOP-MVP.md) or the two workflows above. A deployment restarts the server and ends every room, and none of those files are in the image.
+- [desktop-package.yml](../.github/workflows/desktop-package.yml) is started by hand with the address of a Vibe, and makes packages for internal use. It publishes nothing, and these packages never update themselves.
+- [desktop-release.yml](../.github/workflows/desktop-release.yml) runs for a tag like `desktop-v0.2.0` and drafts a release ([Releasing](#releasing)).
+- [deploy.yml](../.github/workflows/deploy.yml) no longer runs for a push that changes **only** `apps/desktop/**`, this document, the [brief](DESKTOP-MVP.md) or the three workflows above. A deployment restarts the server and ends every room, and none of those files are in the image.
 
 Everything else still deploys, also when desktop files change in the same push. That includes the root files that the app touches: `package.json` (its commands), `.dockerignore`, `.prettierignore`, and `apps/web/e2e`. **The push that adds the desktop app therefore deploys once.** They are not excluded because a change to them can change the image.
 
 `.dockerignore` keeps `apps/desktop` out of the image. `target`, `dist` and packages are not in Git.
 
+## Releasing
+
+The apps look for updates in the **latest published release** of this repository on GitHub, without an account. So the repository has to be public, and nothing else may be released from it. Another web server works too: `pnpm package:desktop --update-url` takes the address of any folder that has the files and `latest.json`.
+
+**Once**
+
+1. Make the key that signs updates, in a safe place outside of the repository:
+
+   ```bash
+   node apps/desktop/scripts/release.mjs new-key ~/vibe-update-key.pem
+   ```
+
+   Commit `apps/desktop/packaging/update-key.pub`. **Keep a copy of the private key.** Installed apps trust only this one: without it, everybody has to install the next version by hand, and whoever else has it can put any program on their computers.
+
+2. On GitHub, under _Settings → Secrets and variables → Actions_:
+
+   | Name                                                          | Kind     | Value                                                                                   |
+   | ------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------- |
+   | `VIBE_WEB_URL`                                                | Variable | The address of your Vibe, like `https://vibe.example`                                   |
+   | `VIBE_UPDATE_PRIVATE_KEY`                                     | Secret   | The text of the private key                                                             |
+   | `VIBE_MACOS_CERTIFICATE`, `VIBE_MACOS_CERTIFICATE_PASSWORD`   | Secret   | Optional: a certificate for code signing with its key, as a `.p12` file in Base64       |
+   | `VIBE_NOTARY_KEY`, `VIBE_NOTARY_KEY_ID`, `VIBE_NOTARY_ISSUER` | Secret   | Optional: an App Store Connect API key (the text of the `.p8` file, its id, the issuer) |
+
+   | Certificate for macOS                                                     | Permissions after an update | First start on another Mac |
+   | ------------------------------------------------------------------------- | --------------------------- | -------------------------- |
+   | None                                                                      | Asked again every time      | _Open Anyway_              |
+   | Made by yourself (_Keychain Access → Certificate Assistant_)              | Stay                        | _Open Anyway_              |
+   | _Developer ID Application_, with the notary key (Apple Developer Program) | Stay                        | Opens                      |
+
+   Changing the certificate or the identifier in [Info.plist](../apps/desktop/packaging/Info.plist) later makes macOS ask once more. The identifier is still `local.vibe.desktop`; choose the final one before the first release.
+
+**Every time**
+
+1. Raise `version` in [Cargo.toml](../apps/desktop/Cargo.toml), run `cargo check` in `apps/desktop` so that `Cargo.lock` follows, and commit both.
+2. Push a tag with the same version:
+
+   ```bash
+   git tag desktop-v0.2.0 && git push origin desktop-v0.2.0
+   ```
+
+3. The workflow leaves a **draft** under _Releases_. Install the packages from it on both systems and try them.
+4. Press _Publish_. From then on, installed apps update themselves. A release cannot be taken back from those that have it: publish a higher version instead.
+
+`latest.json` has the version, and the size and SHA-256 of every file, and is signed with Ed25519. An app accepts nothing without that signature and never an older version. On a Mac it also checks the signature of the new app and starts it once with `--version` before the two trade places.
+
 ## Known gaps
 
 **Never run**
 
-- Anything on Windows. The code for capture, sound, cameras and the copied picture was only type-checked.
+- Anything on Windows. The code for capture, sound, cameras, the copied picture and updates was only type-checked, and the installer was only compiled.
+- The release workflow, Apple's notarization, and an update from GitHub. Updates were tried on a Mac with a local web server.
 - A real screen, its sound, a real camera and a real microphone, on any system. The names of real microphones were read on a Mac, nothing more. So echo cancellation, hearing incoming sound exactly once, the isolation of the shared sound and changing headphones during a call are built but not proven.
 - Whether the systems really leave Vibe's windows out of a shared screen. Only that the app asks for it is tested, on macOS.
 - A photo from a real camera, and the system's dialog for saving it.
@@ -458,6 +524,8 @@ Everything else still deploys, also when desktop files change in the same push. 
 - While a tab is shared, the browser sends it at the extension's usual quality, up to 1080p at 60. The app's quality choices do not reach it, and it does not step back for a call as the app's own shares do.
 - The extension works in Chrome and in browsers made from it, not in Safari or Firefox.
 - No choice of speakers: the app uses the system's default, and follows it when it changes.
-- On Windows, pixel conversion runs on the processor, the picture is copied through memory, and the `.exe` has no icon.
+- On Windows, pixel conversion runs on the processor, the picture is copied through memory, and the `.exe` has no icon of its own (its shortcut has).
 - If the connection drops between joining and the server's answer, the server keeps an extra seat until its reconnect grace period ends (5 minutes by default). In a room for two, that seat is the last one.
-- No signature, notarization, installer, updates or third-party licence notices. A public release needs all of them, and an identifier other than `local.vibe.desktop`.
+- Nothing signs the Windows app. That needs a certificate from a company that Microsoft trusts; the place for it is `packageForWindows` in [package.mjs](../apps/desktop/scripts/package.mjs), for `Vibe.exe` and for the installer.
+- No third-party licence notices, and the identifier is still `local.vibe.desktop`. A public release needs both changed.
+- No packages for Intel Macs or Windows on ARM (which can run the x64 one).

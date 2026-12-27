@@ -16,6 +16,7 @@ on:
       - "docs/DESKTOP-MVP.md"
       - ".github/workflows/desktop.yml"
       - ".github/workflows/desktop-package.yml"
+      - ".github/workflows/desktop-release.yml"
   workflow_dispatch:
     inputs:
       platform:

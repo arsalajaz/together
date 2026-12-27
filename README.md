@@ -78,7 +78,7 @@ infrastructure/
   coturn/       TURN server configuration
   caprover/     captain-definition file
 .github/workflows/deploy.yml   Build the image, push it to GHCR and deploy it to CapRover
-.github/workflows/desktop*.yml Check and package the desktop app; never deploys
+.github/workflows/desktop*.yml Check, package and release the desktop app; never deploys
 docs/           Architecture, development, deployment, security, testing, decisions, progress
 ```
 

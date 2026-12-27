@@ -34,13 +34,17 @@ mod photos;
 mod popouts;
 mod presenting;
 mod quitting;
+#[path = "../../../vibe-update/tests/common/mod.rs"]
+mod releases;
 mod settings;
+mod updates;
 mod walk;
 
 use gpui::{AppContext as _, Bounds, Entity, WindowBounds, WindowOptions, px, size};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use updates::Releases;
 use vibe_desktop::app::{Root, Start, prepare};
 use vibe_desktop::assets::Assets;
 use vibe_desktop::clipboard;
@@ -54,7 +58,7 @@ use vibe_testkit::{CallServer, TestServer};
 use walk::Walk;
 
 /// In the order they run. The app is gone after the last one.
-const CHAPTERS: [&str; 18] = [
+const CHAPTERS: [&str; 19] = [
     "evening",
     "film",
     "devices",
@@ -72,6 +76,7 @@ const CHAPTERS: [&str; 18] = [
     "popouts",
     "presenting",
     "settings",
+    "updates",
     "quitting",
 ];
 
@@ -162,6 +167,7 @@ async fn run(walk: &mut Walk<'_>, only: Option<&'static str>) -> anyhow::Result<
             "popouts" => popouts::run(walk).await?,
             "presenting" => presenting::run(walk).await?,
             "settings" => settings::run(walk).await?,
+            "updates" => updates::run(walk).await?,
             // Ends the program itself, when the app has ended as it should.
             "quitting" => quitting::run(walk).await?,
             other => anyhow::bail!("no chapter {other}"),
@@ -219,6 +225,8 @@ fn main() {
             prepare(choices, cx);
             clipboard::pretend::hold("", true);
             links::pretend::hold();
+            let releases = Releases::start();
+            releases.look_for_updates(runtime.clone(), cx);
             let start = Start::default();
             let devices = Devices::Synthetic { seed: walk::SEED };
             let core = match Core::new(server.config(), runtime.clone(), devices) {
@@ -253,6 +261,7 @@ fn main() {
                         core,
                         server: server.config(),
                         call_server,
+                        releases,
                         pictures: options.pictures,
                         chapter: "",
                         step: 0,

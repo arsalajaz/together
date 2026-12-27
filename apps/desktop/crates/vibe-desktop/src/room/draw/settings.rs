@@ -8,6 +8,7 @@ use crate::theme::theme;
 use crate::ui::button::{Look, button};
 use crate::ui::controls::{RADIOS, Segment, TABS, row_text, segments, switch};
 use crate::ui::parts::{field, problem};
+use crate::updates::updates;
 use gpui::{App, Context, Div, FontWeight, Role, Stateful, div, prelude::*, px};
 
 /// Light, dark, or like everything else on this computer.
@@ -165,6 +166,24 @@ impl RoomView {
                 )
                 .mx(px(-10.0)),
             )
+            .children(updates(cx).is_some().then(|| {
+                switch(
+                    "setting-updates",
+                    "Keep Vibe up to date",
+                    Some(
+                        "Gets new versions while you’re not in a room, and installs them when \
+                         you quit."
+                            .into(),
+                    ),
+                    preferences(cx).update_by_itself,
+                    false,
+                    cx,
+                    |_, _, cx| {
+                        choose(cx, |now| now.update_by_itself = !now.update_by_itself);
+                    },
+                )
+                .mx(px(-10.0))
+            }))
     }
 
     fn room_settings(&self, cx: &mut Context<Self>) -> Stateful<Div> {

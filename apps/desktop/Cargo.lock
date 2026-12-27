@@ -7296,6 +7296,8 @@ name = "vibe-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
+ "base64 0.22.1",
  "block2 0.6.2",
  "futures-channel",
  "futures-util",
@@ -7321,6 +7323,7 @@ dependencies = [
  "vibe-protocol",
  "vibe-render",
  "vibe-testkit",
+ "vibe-update",
  "windows 0.62.2",
 ]
 
@@ -7399,6 +7402,24 @@ dependencies = [
  "vibe-client",
  "vibe-protocol",
  "webrtc-util",
+]
+
+[[package]]
+name = "vibe-update"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "libc",
+ "objc2-foundation 0.3.2",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "windows-version",
 ]
 
 [[package]]

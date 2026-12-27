@@ -19,4 +19,5 @@ pub mod runtime;
 pub mod system_share;
 pub mod theme;
 pub mod ui;
+pub mod updates;
 mod words;

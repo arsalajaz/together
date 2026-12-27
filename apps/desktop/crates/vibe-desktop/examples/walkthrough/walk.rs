@@ -1,6 +1,7 @@
 //! Hands and eyes for the chapters: the person in front of the window, and friends elsewhere.
 
 use crate::common::{self, Devices as Running, Others};
+use crate::updates::Releases;
 use anyhow::{Context as _, ensure};
 use gpui::{
     AnyWindowHandle, AsyncApp, Bounds, InputEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
@@ -33,6 +34,8 @@ pub struct Walk<'a> {
     pub server: ServerConfig,
     /// What larger calls go over, if there is one.
     pub call_server: Option<CallServer>,
+    /// Where the app looks for newer versions of itself.
+    pub releases: Releases,
     pub pictures: Option<PathBuf>,
     pub chapter: &'static str,
     pub step: usize,

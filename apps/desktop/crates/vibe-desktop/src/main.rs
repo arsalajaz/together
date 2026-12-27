@@ -14,6 +14,8 @@ use vibe_desktop::core::Core;
 use vibe_desktop::devices::Devices;
 use vibe_desktop::preferences::Store;
 use vibe_desktop::runtime::Runtime;
+use vibe_desktop::updates;
+use vibe_update::Updater;
 
 const USAGE: &str = "\
 Usage: vibe-desktop [options]
@@ -137,6 +139,9 @@ fn main() {
             let profile = options.start.label.as_deref();
             let choices = Store::of_profile(profile).named(profile.unwrap_or_default());
             prepare(choices, cx);
+            if let Some(updater) = Updater::of_this_app(env!("CARGO_PKG_VERSION")) {
+                updates::start(updater, runtime.clone(), cx);
+            }
             let mut bounds = Bounds::centered(None, size(px(1180.0), px(760.0)), cx);
             if let (Some(place), Some(display)) = (options.place, cx.primary_display()) {
                 let screen = display.bounds();
@@ -172,6 +177,7 @@ fn main() {
             })
             .detach_and_log_err(cx);
         });
+    updates::finish();
     // The media engine's threads end with the process.
     drop(tokio);
 }

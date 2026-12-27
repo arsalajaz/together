@@ -2,6 +2,7 @@
 
 use futures_util::future::FutureExt;
 use gpui::{App, Global};
+use tokio::task::JoinSet;
 
 #[derive(Clone)]
 pub struct Runtime(tokio::runtime::Handle);
@@ -25,6 +26,18 @@ impl Runtime {
         F: Future<Output = T> + Send + 'static,
     {
         self.0.spawn(future).map(Result::ok)
+    }
+
+    /// Runs on Tokio until it is done, or until nobody waits for the result any more.
+    pub fn run_while_wanted<T, F>(&self, future: F) -> impl Future<Output = Option<T>> + use<T, F>
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+    {
+        // It ends its tasks when it is dropped.
+        let mut tasks = JoinSet::new();
+        tasks.spawn_on(future, &self.0);
+        async move { tasks.join_next().await?.ok() }
     }
 
     /// For work that blocks, like opening a camera.

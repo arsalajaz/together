@@ -2,6 +2,7 @@
 
 use crate::assets::{Icon, icon, living_room};
 use crate::core::Core;
+use crate::links;
 use crate::preferences::preferences;
 use crate::room::appearance_choice;
 use crate::theme::theme;
@@ -9,9 +10,11 @@ use crate::ui::button::{Look as ButtonLook, button, custom};
 use crate::ui::parts::{card, field, problem, spinner};
 use crate::ui::places;
 use crate::ui::text_input::{TextInput, TextInputEvent};
+use crate::updates::{State, updates};
+use crate::words;
 use gpui::{
-    Context, Div, Entity, EventEmitter, Focusable, ObjectFit, Role, SharedString, Task, Window,
-    div, img, prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, Focusable, ObjectFit, Role, SharedString, Task,
+    Window, div, img, prelude::*, px,
 };
 use std::time::Duration;
 use vibe_protocol::invite::{InviteError, parse_invite};
@@ -124,6 +127,9 @@ impl Home {
             &invite_field
         };
         window.focus(&first.focus_handle(cx), cx);
+        if let Some(updates) = updates(cx) {
+            cx.observe(&updates, |_, _, cx| cx.notify()).detach();
+        }
         let mut this = Self {
             core,
             name: name_field,
@@ -336,6 +342,82 @@ impl Home {
     }
 }
 
+/// Which version this is, and whether there is a newer one.
+fn version_state(cx: &App) -> Option<Div> {
+    let updates = updates(cx)?;
+    let state = updates.read(cx).state();
+    let text = words::update(state);
+    let theme = theme(cx);
+    let plain = |id: &'static str, label: &'static str| {
+        let updates = updates.clone();
+        button(
+            id,
+            label,
+            None,
+            ButtonLook::Plain,
+            false,
+            cx,
+            move |_, _, cx| updates.update(cx, |updates, cx| updates.ask(cx)),
+        )
+        .h(px(28.0))
+        .px_2()
+        .text_size(px(13.0))
+    };
+    let next = match state {
+        State::Asking | State::Getting(_) | State::Newest | State::NeedsNewerSystem(_) => None,
+        State::Quiet => Some(plain("check-for-updates", "Check for updates")),
+        State::Failed => Some(plain("check-for-updates", "Try again")),
+        State::Ready(_) => {
+            let updates = updates.clone();
+            Some(button(
+                "restart-to-update",
+                "Restart to update",
+                Some(Icon::Refresh),
+                ButtonLook::Secondary,
+                false,
+                cx,
+                move |_, _, cx| updates.update(cx, |updates, cx| updates.restart(cx)),
+            ))
+        }
+        State::ByHand { installer, .. } => {
+            let installer = installer.clone();
+            Some(button(
+                "download-update",
+                "Download",
+                Some(Icon::Download),
+                ButtonLook::Secondary,
+                false,
+                cx,
+                move |_, _, cx| links::open(&installer, cx),
+            ))
+        }
+    };
+    let waits = matches!(state, State::Asking | State::Getting(_));
+    Some(
+        div()
+            .max_w(px(400.0))
+            .min_h(px(40.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_size(px(13.0))
+            .text_color(theme.muted)
+            .children(waits.then(|| spinner(px(14.0), cx)))
+            .child(
+                div()
+                    .id("version")
+                    .children(places::mark_text("version", &text))
+                    .relative()
+                    .role(Role::Status)
+                    .aria_label(text.clone())
+                    .min_w_0()
+                    .child(text),
+            )
+            .children(next),
+    )
+}
+
 fn describe(room: &RoomPreview) -> String {
     let mut parts = vec![
         match &room.host_name {
@@ -509,7 +591,8 @@ impl Render for Home {
                     .items_center()
                     .gap_4()
                     .child(form)
-                    .child(appearance_choice(cx).w(px(320.0))),
+                    .child(appearance_choice(cx).w(px(320.0)))
+                    .children(version_state(cx)),
             );
         // Higher than the smallest window.
         div()

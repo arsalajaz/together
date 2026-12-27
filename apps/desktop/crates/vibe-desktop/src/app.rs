@@ -7,13 +7,14 @@ use crate::preferences::{self, Store, preferences};
 use crate::room::{self, RoomEvent, RoomView};
 use crate::theme::{Theme, theme};
 use crate::ui::text_input;
+use crate::updates::updates;
 use crate::words;
 use gpui::{
     AnyElement, App, Context, Entity, KeyBinding, Menu, MenuItem, OsAction, Render, Window,
     actions, div, prelude::*, px,
 };
 
-actions!(vibe, [Quit, CloseWindow, Next, Previous]);
+actions!(vibe, [Quit, CloseWindow, Next, Previous, CheckForUpdates]);
 
 /// What the app was started with.
 #[derive(Debug, Clone, Default)]
@@ -65,7 +66,12 @@ pub fn prepare(choices: Store, cx: &mut App) {
     // Without a window that asks first.
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus([
-        Menu::new("Vibe").items([MenuItem::action("Quit Vibe", Quit)]),
+        Menu::new("Vibe").items([
+            // Can only be chosen where something listens to it.
+            MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::separator(),
+            MenuItem::action("Quit Vibe", Quit),
+        ]),
         Menu::new("Edit").items([
             MenuItem::os_action("Cut", text_input::Cut, OsAction::Cut),
             MenuItem::os_action("Copy", text_input::Copy, OsAction::Copy),
@@ -159,6 +165,7 @@ impl Root {
         })
         .detach();
         self.screen = Screen::Room(room);
+        self.tell_updates(true, cx);
         self.set_title(window, cx);
         cx.notify();
     }
@@ -168,8 +175,15 @@ impl Root {
         hide_from_captures(window, false);
         if let Some(core) = self.core.clone() {
             self.screen = Self::home(&core, &self.start, notice, window, cx);
+            self.tell_updates(false, cx);
             self.set_title(window, cx);
             cx.notify();
+        }
+    }
+
+    fn tell_updates(&self, in_room: bool, cx: &mut Context<Self>) {
+        if let Some(updates) = updates(cx) {
+            updates.update(cx, |updates, cx| updates.set_in_room(in_room, cx));
         }
     }
 
@@ -211,6 +225,11 @@ impl Render for Root {
                 .key_context("Home")
                 .on_action(|_: &Next, window, cx| window.focus_next(cx))
                 .on_action(|_: &Previous, window, cx| window.focus_prev(cx))
+                .when_some(updates(cx), |this, updates| {
+                    this.on_action(move |_: &CheckForUpdates, _, cx| {
+                        updates.update(cx, |updates, cx| updates.ask(cx));
+                    })
+                })
                 .child(home.clone())
                 .into_any_element(),
             Screen::Room(room) => room.clone().into_any_element(),

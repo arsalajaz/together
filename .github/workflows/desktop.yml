@@ -87,11 +87,26 @@ jobs:
       - name: Development build
         run: node apps/desktop/scripts/package.mjs
 
+      - name: Install, update and remove it
+        if: runner.os == 'Windows'
+        run: node apps/desktop/scripts/try-installer.mjs
+
       - name: Keep the build
         uses: actions/upload-artifact@v7
         with:
           path: apps/desktop/dist/*.zip
           # As it is. In a second .zip file around it, macOS stops at the inner one with an error.
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v7
+        with:
+          # One of them, depending on the system.
+          path: |
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*-setup.exe
           archive: false
           if-no-files-found: error
           retention-days: 7

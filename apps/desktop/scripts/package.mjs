@@ -1,34 +1,70 @@
-// pnpm package:desktop [--web-url https://vibe.example]
+// pnpm package:desktop [--web-url https://vibe.example] [--update-url https://files.example/]
 //
-// macOS: dist/Vibe.app, signed "ad hoc", without an identity. Windows: dist/Vibe/Vibe.exe. Both
-// also as a .zip file to pass on.
-// For internal use: neither is signed for distribution.
+// macOS: dist/Vibe.app, as a .zip file and as a disk image to install it from. Windows:
+// dist/Vibe/Vibe.exe, as a .zip file and, if NSIS is there, as an installer.
 //
 // --web-url is the address of the Vibe that the app uses when nothing else is set. It becomes
 // part of the program, so it must be public. The default is a local server.
+//
+// --update-url is the folder on the web where the app looks for newer versions of itself
+// (release.mjs). Without it, the app never does.
+//
+// On a Mac, these variables say how it is signed. Without them it is signed "ad hoc", without an
+// identity. Nothing signs the Windows app.
+//   VIBE_SIGN_IDENTITY     The name of a certificate in the keychain
+//   VIBE_NOTARY_KEY        The file of an App Store Connect API key, to let Apple notarize it.
+//   VIBE_NOTARY_KEY_ID     This needs a "Developer ID Application" certificate
+//   VIBE_NOTARY_ISSUER
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { binary, buildRelease, desktop, environment, fail, mac } from "./tools.mjs";
 
 const options = process.argv.slice(2).filter((option) => option !== "--");
-let address;
+const given = {};
 while (options.length) {
   const option = options.shift();
-  if (option !== "--web-url" || !options.length) fail("Usage: package [--web-url <address>]");
-  address = options.shift();
-}
-if (address !== undefined) {
-  const url = URL.canParse(address) ? new URL(address) : null;
-  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.search) {
-    fail("--web-url needs an http:// or https:// address.");
+  if (!["--web-url", "--update-url"].includes(option) || !options.length) {
+    fail("Usage: package [--web-url <address>] [--update-url <address>]");
   }
+  const text = options.shift();
+  const url = URL.canParse(text) ? new URL(text) : null;
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.search) {
+    fail(`${option} needs an http:// or https:// address.`);
+  }
+  given[option] = url;
 }
+const address = given["--web-url"]?.href;
+const updates = given["--update-url"];
+if (updates && updates.protocol !== "https:" && updates.hostname !== "127.0.0.1") {
+  fail("--update-url needs an https:// address.");
+}
+if (updates && !updates.pathname.endsWith("/")) updates.pathname += "/";
 
 const env = environment();
+// Never whatever happens to be set.
+for (const name of ["VIBE_DEFAULT_WEB_URL", "VIBE_UPDATE_URL", "VIBE_UPDATE_KEY"]) delete env[name];
 if (address) env.VIBE_DEFAULT_WEB_URL = address;
-else delete env.VIBE_DEFAULT_WEB_URL;
+if (updates) {
+  const key = join(desktop, "packaging", "update-key.pub");
+  if (!existsSync(key)) {
+    fail("There is no key for updates yet: node apps/desktop/scripts/release.mjs new-key <file>");
+  }
+  env.VIBE_UPDATE_URL = updates.href;
+  env.VIBE_UPDATE_KEY = readFileSync(key, "utf8").trim();
+}
 await buildRelease(env);
 if (readFileSync(binary("release")).includes(homedir())) {
   fail(`The app contains the path ${homedir()}, which would tell others about this computer.`);
@@ -36,11 +72,16 @@ if (readFileSync(binary("release")).includes(homedir())) {
 
 const version = /^version = "(.+)"$/m.exec(readFileSync(join(desktop, "Cargo.toml"), "utf8"))[1];
 const dist = join(desktop, "dist");
-const name = `Vibe-${version}-${mac ? "macos" : "windows"}-${process.arch}.zip`;
-const archive = join(dist, name);
+// release.mjs knows these names.
+const name = `Vibe-${version}-${mac ? "macos" : "windows"}-${process.arch}`;
+const archive = join(dist, `${name}.zip`);
+const installer = join(dist, mac ? `${name}.dmg` : `${name}-setup.exe`);
 rmSync(archive, { force: true });
+rmSync(installer, { force: true });
 const output = mac ? packageForMac() : packageForWindows();
-console.info(`\nPackaged ${output} (${version}, ${process.arch}, ${address ?? "local server"})`);
+const about = [version, process.arch, address ?? "local server"];
+about.push(updates ? `updates from ${updates.host}` : "no updates");
+console.info(`\nPackaged ${output} (${about.join(", ")})`);
 
 function must(command, args) {
   const result = spawnSync(command, args, { encoding: "utf8", env });
@@ -67,11 +108,64 @@ function packageForMac() {
     .map((line) => line.trim())
     .filter((line) => line && !/^(\/System\/Library|\/usr\/lib)\//.test(line));
   if (foreign.length) fail(`The app needs libraries that are not in it:\n${foreign.join("\n")}`);
-  must("codesign", ["--force", "--sign", "-", app]);
+  const identity = env.VIBE_SIGN_IDENTITY;
+  if (identity) {
+    const entitlements = join(desktop, "packaging", "Vibe.entitlements");
+    const hardened = ["--options", "runtime", "--timestamp", "--entitlements", entitlements];
+    must("codesign", ["--force", "--sign", identity, ...hardened, app]);
+  } else {
+    must("codesign", ["--force", "--sign", "-", app]);
+  }
   must("codesign", ["--verify", "--strict", app]);
   must(program, ["--version"]);
-  must("ditto", ["-c", "-k", "--keepParent", app, archive]);
+  const pack = () => must("ditto", ["-c", "-k", "--keepParent", app, archive]);
+  pack();
+  if (notarize(archive, app)) pack();
+  makeDiskImage(app);
+  if (identity) must("codesign", ["--sign", identity, "--timestamp", installer]);
+  notarize(installer, installer);
   return app;
+}
+
+/** Lets Apple check a file, and attaches the answer to what is in it. */
+function notarize(file, target) {
+  const { VIBE_NOTARY_KEY: key, VIBE_NOTARY_KEY_ID: id, VIBE_NOTARY_ISSUER: issuer } = env;
+  if (!key) return false;
+  if (!env.VIBE_SIGN_IDENTITY || !id || !issuer) {
+    fail("VIBE_NOTARY_KEY also needs VIBE_NOTARY_KEY_ID, VIBE_NOTARY_ISSUER, VIBE_SIGN_IDENTITY.");
+  }
+  const account = ["--key", key, "--key-id", id, "--issuer", issuer];
+  // Ends with an error only if it could not ask.
+  const answer = must("xcrun", ["notarytool", "submit", file, ...account, "--wait"]);
+  if (!/^\s*status: Accepted$/m.test(answer)) fail(`Apple did not accept it:\n${answer}`);
+  must("xcrun", ["stapler", "staple", target]);
+  return true;
+}
+
+/** Opens as a window with the app, and the folder to drag it to. */
+function makeDiskImage(app) {
+  const folder = mkdtempSync(join(tmpdir(), "vibe-image-"));
+  try {
+    // It becomes the root of the image, and is only for this person at first.
+    chmodSync(folder, 0o755);
+    must("ditto", [app, join(folder, "Vibe.app")]);
+    symlinkSync("/Applications", join(folder, "Applications"));
+    // Where the Finder keeps the size of the window and the places of the icons.
+    cpSync(join(desktop, "packaging", "disk-image.DS_Store"), join(folder, ".DS_Store"));
+    const about = ["-volname", "Vibe", "-srcfolder", folder, "-fs", "HFS+", "-format", "ULMO"];
+    // The system's virus scanner can hold on to the image while it is being made, above all on
+    // the computers of GitHub: "Resource busy". The next try works.
+    for (let tries = 1; ; tries++) {
+      const made = spawnSync("hdiutil", ["create", "-ov", ...about, installer], {
+        encoding: "utf8",
+      });
+      if (made.status === 0) break;
+      if (tries === 5) fail(`hdiutil failed: ${made.stderr || made.error}`);
+      spawnSync("sleep", ["3"]);
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 function packageForWindows() {
@@ -86,5 +180,25 @@ function packageForWindows() {
   // The `tar` that comes with Windows; one from Git may be first in the PATH and has no zip.
   const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
   must(tar, ["-a", "-c", "-f", archive, "-C", dist, "Vibe"]);
+  makeInstaller(program);
   return folder;
+}
+
+function makeInstaller(program) {
+  const programs = process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
+  const nsis = join(programs, "NSIS", "makensis.exe");
+  if (!existsSync(nsis)) {
+    console.warn("\nNo installer: it needs NSIS. winget install NSIS.NSIS");
+    return;
+  }
+  const values = {
+    VERSION: version,
+    // Windows knows only numbers.
+    NUMBERS: version.split("-")[0],
+    PROGRAM: program,
+    ICON: join(desktop, "packaging", "Vibe.ico"),
+    OUTPUT: installer,
+  };
+  const defines = Object.entries(values).map(([name, value]) => `/D${name}=${value}`);
+  must(nsis, ["/V2", "/WX", ...defines, join(desktop, "packaging", "windows.nsi")]);
 }

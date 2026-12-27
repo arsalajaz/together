@@ -33,6 +33,7 @@ vibe-media.workspace = true
 vibe-photo.workspace = true
 vibe-protocol.workspace = true
 vibe-render.workspace = true
+vibe-update.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true
@@ -46,6 +47,8 @@ raw-window-handle.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
 gpui = { workspace = true, features = ["test-support", "profiler"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 image = { workspace = true, features = ["png"] }

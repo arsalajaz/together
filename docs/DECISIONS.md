@@ -442,3 +442,18 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 **Cost:** three more socket events, a claim in the token, and a code to type once per room and browser start. The same connection shares a single browser tab, which an app cannot capture by itself. A production server has to list the extension in `ALLOWED_EXTENSION_ORIGINS`, and the extension has to be built for the same server.
 
 **Alternatives rejected:** a link that opens the browser with the session in it (it would stay in the history); Chrome's native messaging (it needs an installer that registers a program with every browser, and there is no installer); a small web server in the app (every page and program on the computer can reach it).
+
+### D38. The desktop app updates itself, from signed releases on GitHub
+
+**Decision:** a tag builds a disk image for macOS and an installer (NSIS, per person) for Windows and drafts a release on GitHub. Installed apps read `latest.json` of the newest published release, get the file for their system while nobody is in a room, and put it in place when they are closed. The list is signed with an Ed25519 key of our own. The code is the crate `vibe-update`; the steps are in [DESKTOP.md](DESKTOP.md#releasing).
+
+**Why:**
+
+- With a signature of our own, neither GitHub, a stolen account nor the network can give people another program, and it works without a certificate from Apple or Microsoft, which cost money and are about the system's warnings.
+- The version and the checksums are what is signed, not only the files. Otherwise an old release with known problems could be offered as a new one.
+- Vibe's own server restarts with every deployment, which ends all rooms, and would have to carry every download.
+- Everything it needs was in the app already: `reqwest` and `semver` from the LiveKit client, `aws-lc-rs` from TLS.
+
+**Cost:** whoever loses the private key has to ask everybody to install by hand. GitHub sees the network addresses of the apps that look for updates; this can be turned off in the settings. Without a certificate, macOS asks for its permissions again after every update.
+
+**Alternatives rejected:** Sparkle and WinSparkle (two frameworks, one of them to be loaded by an app that is a single program today); Velopack and `cargo-packager` (a tool and a format of their own for what is a few hundred lines here); an MSI (made for administrators); Vibe's own server, for the reason above.

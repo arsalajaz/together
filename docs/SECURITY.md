@@ -156,6 +156,14 @@ No `tabs`, `scripting`, `webRequest`, `cookies`, `history` or `<all_urls>` permi
 - The page-world Netflix script exchanges JSON strings with the isolated script and validates them. It only calls the player's `seek`, and it feature-detects that player.
 - Navigation only goes to well-formed `https://www.netflix.com/watch/<id>` URLs.
 
+## Desktop app updates
+
+- **Where from:** released apps ask GitHub for the newest release when they start and every six hours, and download it from there. GitHub sees the network address, and nothing about the person, a room or the Vibe server. _Settings → Advanced → Keep Vibe up to date_ turns it off. Development builds never ask.
+- **What is accepted:** only a list signed with Vibe's own Ed25519 key, whose public half is part of the app, and only files with the size and SHA-256 in that list. The version is signed too, and an app never goes back to an older one. File names in the list cannot be paths.
+- **How it is installed:** as the person who uses the app, never as an administrator. An app that this person may not change is left alone.
+- **The private key** is a secret of the GitHub repository and used in one job of one workflow. Whoever has it, or can change that workflow, can run programs on every computer with a released app. A release stays a draft until somebody publishes it.
+- **Not covered:** somebody who controls the downloads can hold back a new version. The app then goes on without a warning.
+
 ## Known risks and limitations
 
 - **Invitation links are bearer secrets.** Anyone with the link can join until the room is locked or full. Lock the room once everyone is in. Before joining, the link also shows its holder the host's display name, how many people are in the room and what it is doing (`room:preview`), even when the room is locked or full.

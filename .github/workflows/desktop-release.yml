@@ -1,0 +1,141 @@
+name: Release the desktop app
+
+# Runs for a tag like desktop-v0.2.0. Builds, signs and packages the app for macOS and Windows and
+# puts everything into a draft of a release. Nobody gets it before somebody publishes that draft:
+# then the installed apps find it and update themselves. docs/DESKTOP.md has the steps.
+on:
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - name: macOS (Apple silicon)
+            runner: macos-15
+          - name: Windows (x64)
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      # Where the app looks for the newest published release.
+      UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/
+      WEB_URL: ${{ vars.VIBE_WEB_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Compare the tag with the version
+        shell: bash
+        run: node apps/desktop/scripts/release.mjs check-tag "$GITHUB_REF_NAME"
+
+      # Rustup reads the version from rust-toolchain.toml.
+      - name: Set up Rust
+        working-directory: apps/desktop
+        run: rustup toolchain install
+
+      # The same as in desktop-package.yml.
+      - name: Keep Cargo's files out of the home folder
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "CARGO_HOME=${RUNNER_TEMP}\\cargo" >> "$GITHUB_ENV"
+
+      # Without a certificate, macOS asks for the camera, the microphone and the screen again after
+      # every update.
+      - name: Unlock the certificate for macOS
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATE: ${{ secrets.VIBE_MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.VIBE_MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.VIBE_NOTARY_KEY }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            echo "::warning::There is no certificate, so macOS will not know this app from its last version."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/vibe.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -t 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/vibe.p12"
+          security import "$RUNNER_TEMP/vibe.p12" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          rm "$RUNNER_TEMP/vibe.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          # The first one in it, by its fingerprint.
+          identity="$(security find-identity -p codesigning "$keychain" | awk '/1\)/ { print $2; exit }')"
+          echo "VIBE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          if [ -n "$NOTARY_KEY" ]; then
+            printf '%s' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+            echo "VIBE_NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+          fi
+
+      - name: Package
+        shell: bash
+        env:
+          VIBE_NOTARY_KEY_ID: ${{ secrets.VIBE_NOTARY_KEY_ID }}
+          VIBE_NOTARY_ISSUER: ${{ secrets.VIBE_NOTARY_ISSUER }}
+        run: |
+          if [ -z "$WEB_URL" ]; then
+            echo "::error::Set the variable VIBE_WEB_URL of this repository to the address of your Vibe."
+            exit 1
+          fi
+          node apps/desktop/scripts/package.mjs --web-url "$WEB_URL" --update-url "$UPDATE_URL"
+
+      - name: Keep the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ runner.os }}
+          # Not the .zip file for Windows: an app from there cannot update itself.
+          path: |
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*-macos-*.zip
+            apps/desktop/dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Draft the release
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Collect the packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          path: release
+          merge-multiple: true
+
+      - name: Sign the list of packages
+        env:
+          VIBE_UPDATE_PRIVATE_KEY: ${{ secrets.VIBE_UPDATE_PRIVATE_KEY }}
+        run: node apps/desktop/scripts/release.mjs list release
+
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag \
+            --title "Vibe ${GITHUB_REF_NAME#desktop-v}" --generate-notes

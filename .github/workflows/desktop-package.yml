@@ -1,7 +1,7 @@
 name: Package the desktop app (internal)
 
 # Started by hand. Builds packages for people who test Vibe: they are not signed for
-# distribution, and this does not publish them. Nothing is deployed.
+# distribution, never update themselves, and are not published. Nothing is deployed.
 on:
   workflow_dispatch:
     inputs:
@@ -60,6 +60,17 @@ jobs:
         with:
           path: apps/desktop/dist/*.zip
           # As it is. In a second .zip file around it, macOS stops at the inner one with an error.
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v7
+        with:
+          # One of them, depending on the system.
+          path: |
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*-setup.exe
           archive: false
           if-no-files-found: error
           retention-days: 14

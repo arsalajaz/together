@@ -1,6 +1,7 @@
 //! What the app says when something is not as hoped. Plain words, and what to do next.
 
 use crate::room::{Level, Obstacle, Quick};
+use crate::updates::State as Update;
 use vibe_capture::{CaptureEnd, CaptureError, Device, SoundScope, SourceKind};
 use vibe_client::ConnectionStatus;
 use vibe_media::{
@@ -13,6 +14,7 @@ use vibe_protocol::room::{
 };
 use vibe_protocol::{ErrorCode, ParticipantId};
 use vibe_render::{Mode, Purpose};
+use vibe_update::Obstacle as UpdateObstacle;
 
 /// "Arsal & Sarah’s room". The host comes first, whoever joined first.
 pub fn room_title(room: &RoomState) -> String {
@@ -35,6 +37,44 @@ pub fn company(room: &RoomState, me: &ParticipantId) -> String {
         (None, _) => "Invite someone, then pick something to watch.".into(),
         (Some(one), None) => format!("{} is here. Let’s watch something.", one.display_name),
         _ => "The others are here. Let’s watch something.".into(),
+    }
+}
+
+/// On the first screen: which version this is, and what is going on with a newer one.
+pub fn update(state: &Update) -> String {
+    let system = if cfg!(target_os = "macos") {
+        "macOS"
+    } else {
+        "Windows"
+    };
+    match state {
+        Update::Quiet => concat!("Vibe ", env!("CARGO_PKG_VERSION")).into(),
+        Update::Asking => "Looking for a newer version…".into(),
+        Update::Newest => concat!(
+            "Vibe ",
+            env!("CARGO_PKG_VERSION"),
+            " is the newest version."
+        )
+        .into(),
+        Update::Getting(version) => format!("Getting Vibe {version}…"),
+        Update::Ready(ready) => format!("Vibe {} is ready.", ready.version()),
+        Update::NeedsNewerSystem(version) => {
+            format!("Vibe {version} needs a newer version of {system}.")
+        }
+        Update::Failed => "The update didn’t work. Check your connection.".into(),
+        Update::ByHand { version, why, .. } => match why {
+            UpdateObstacle::Misplaced if cfg!(target_os = "macos") => format!(
+                "Vibe {version} is out. Once Vibe is in your Applications folder, it updates \
+                 itself."
+            ),
+            UpdateObstacle::Misplaced => {
+                format!("Vibe {version} is out. Once Vibe is installed, it updates itself.")
+            }
+            UpdateObstacle::NotAllowed => {
+                format!("Vibe {version} is out, but this account can’t replace the app.")
+            }
+            UpdateObstacle::Failed => format!("Vibe {version} couldn’t be installed by itself."),
+        },
     }
 }
 
