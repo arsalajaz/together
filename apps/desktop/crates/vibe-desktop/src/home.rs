@@ -505,13 +505,13 @@ impl Render for Home {
                         div()
                             .text_size(px(26.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Watch together"),
+                            .child("Watch together, anywhere"),
                     )
                     .child(
                         div()
                             .text_size(px(14.0))
                             .text_color(theme.muted)
-                            .child("Share your screen, talk and see each other, wherever you are."),
+                            .child("Share your screen, talk and see each other while you watch."),
                     ),
             )
             .children(
