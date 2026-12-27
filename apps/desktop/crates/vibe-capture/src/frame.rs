@@ -5,7 +5,7 @@ use std::time::Instant;
 use vibe_render::{Colour, Frame, Picture, Plane, Planes, Rotation};
 
 /// Planes in ordinary memory, for sources that do not hand out buffers of the system.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct I420 {
     pub width: u32,
     pub height: u32,

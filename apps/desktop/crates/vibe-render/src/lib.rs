@@ -4,16 +4,24 @@
 //! Frames never queue up. Each video has room for one frame that waits to be drawn, and a newer
 //! frame replaces it. Nothing here knows about the interface framework or about audio.
 
+mod broadcast;
 mod convert;
+mod enhance;
 mod frame;
 mod gpu;
+#[doc(hidden)]
+pub mod measure;
 mod output;
 mod stream;
 
+pub use broadcast::Broadcast;
+pub use enhance::{Looks, Mode, Purpose, apply_looks};
 pub use frame::{Colour, Fit, Layout, Matrix, Picture, Plane, Planes, Rotation, View};
 #[cfg(target_os = "macos")]
 pub use output::macos::PixelBuffer;
 pub use output::{Output, OutputKind, Pixels};
+#[doc(hidden)]
+pub use stream::Trouble;
 pub use stream::{Frame, Renderer, StreamStats, Update, VideoStream};
 
 #[derive(Debug, thiserror::Error)]

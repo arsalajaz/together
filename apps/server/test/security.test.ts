@@ -12,7 +12,7 @@ import {
 import { loadConfig } from "../src/config/env";
 import { ManualClock } from "../src/lib/clock";
 import { loggerOptions, redactId } from "../src/lib/logger";
-import { checkOrigin, clientIp } from "../src/middleware/origin";
+import { checkOrigin, clientIp, mayRedeemPairing } from "../src/middleware/origin";
 import { RateLimiter } from "../src/middleware/rate-limiter";
 import { SessionTokenService } from "../src/participants/session-tokens";
 import { buildIceServers, createTurnCredentials } from "../src/signaling/turn-credentials";
@@ -26,6 +26,14 @@ describe("SessionTokenService", () => {
   it("round-trips claims", () => {
     const { token, expiresAt } = service.issue(claims);
     expect(service.verify(token)).toEqual({ ...claims, expiresAt });
+  });
+
+  it("keeps whom a token is for, which cannot be changed", () => {
+    const { token, expiresAt } = service.issue({ ...claims, client: "extension" });
+    expect(service.verify(token)).toEqual({ ...claims, client: "extension", expiresAt });
+    const [v, , sig] = token.split(".");
+    const wider = service.issue(claims).token.split(".")[1];
+    expect(() => service.verify(`${v}.${wider}.${sig}`)).toThrow(AppError);
   });
 
   it("rejects modified payloads and signatures", () => {
@@ -238,6 +246,26 @@ describe("origin validation", () => {
       ALLOWED_EXTENSION_ORIGINS: ext,
     });
     expect(checkOrigin(ext, prodWithExt).allowed).toBe(true);
+  });
+});
+
+describe("who may use a pairing code", () => {
+  const extension = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+
+  it("is an extension, never a web page", () => {
+    const config = testConfig({ ALLOWED_ORIGINS: "https://app.example.com" });
+    expect(mayRedeemPairing(extension, config)).toBe(true);
+    expect(mayRedeemPairing("https://app.example.com", config)).toBe(false);
+    expect(mayRedeemPairing("https://evil.example.com", config)).toBe(false);
+  });
+
+  it("is only the configured extension in production", () => {
+    const production = { NODE_ENV: "production", SESSION_SECRET: "x".repeat(40) };
+    expect(mayRedeemPairing(extension, loadConfig(production))).toBe(false);
+    expect(mayRedeemPairing(undefined, loadConfig(production))).toBe(false);
+    const configured = loadConfig({ ...production, ALLOWED_EXTENSION_ORIGINS: extension });
+    expect(mayRedeemPairing(extension, configured)).toBe(true);
+    expect(mayRedeemPairing("chrome-extension://" + "b".repeat(32), configured)).toBe(false);
   });
 });
 

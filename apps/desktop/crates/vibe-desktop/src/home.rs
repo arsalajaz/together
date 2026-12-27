@@ -1,24 +1,29 @@
 //! The first screen: a name, then a new room or somebody's invitation.
 
-use crate::assets::{Icon, living_room};
+use crate::assets::{Icon, icon, living_room};
 use crate::core::Core;
+use crate::preferences::preferences;
+use crate::room::appearance_choice;
 use crate::theme::theme;
-use crate::ui::button::{Look, button};
+use crate::ui::button::{Look as ButtonLook, button, custom};
 use crate::ui::parts::{card, field, problem, spinner};
+use crate::ui::places;
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use gpui::{
-    Context, Entity, EventEmitter, Focusable, ObjectFit, Role, SharedString, Task, Window, div,
-    img, prelude::*, px,
+    Context, Div, Entity, EventEmitter, Focusable, ObjectFit, Role, SharedString, Task, Window,
+    div, img, prelude::*, px,
 };
 use std::time::Duration;
 use vibe_protocol::invite::{InviteError, parse_invite};
 use vibe_protocol::limits::DISPLAY_NAME_MAX;
 use vibe_protocol::room::{RoomPreview, ViewingMode};
-use vibe_protocol::{AppError, RoomId, validate_display_name};
+use vibe_protocol::{AppError, ErrorCode, RoomId, validate_display_name};
 
 /// Longer than any invitation.
 const INVITE_MAX: usize = 300;
 const PREVIEW_DELAY: Duration = Duration::from_millis(350);
+/// What is known about a room is worth this long: people come, go and start calls.
+const FRESH: Duration = Duration::from_secs(15);
 
 pub enum HomeEvent {
     /// The session is there: show the room.
@@ -40,12 +45,25 @@ enum Problem {
     Join(SharedString),
 }
 
+/// What is known about the room of the invitation.
+enum Look {
+    /// There is no invitation yet.
+    Nowhere,
+    Asking(#[allow(dead_code)] Task<()>),
+    Seen {
+        room: RoomPreview,
+        is_old: bool,
+        _aging: Task<()>,
+    },
+    /// The server did not say. The reason is the problem below the invitation.
+    Failed,
+}
+
 pub struct Home {
     core: Core,
     name: Entity<TextInput>,
     invite: Entity<TextInput>,
-    preview: Option<RoomPreview>,
-    looking: Option<Task<()>>,
+    look: Look,
     busy: Busy,
     problem: Option<Problem>,
     /// Why the last room is gone.
@@ -57,16 +75,16 @@ impl EventEmitter<HomeEvent> for Home {}
 impl Home {
     pub fn new(
         core: Core,
-        name: &str,
         invite: &str,
         notice: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let name = preferences(cx).display_name.clone();
         let name_field = cx.new(|cx| {
             let mut input =
                 TextInput::new("What friends call you", "Your name", DISPLAY_NAME_MAX, cx);
-            input.set_text(name.to_owned(), cx);
+            input.set_text(name.clone(), cx);
             input
         });
         let invite_field = cx.new(|cx| {
@@ -94,7 +112,7 @@ impl Home {
             |this, _, event, window, cx| match event {
                 TextInputEvent::Changed => {
                     this.forgive(cx);
-                    this.look(cx);
+                    this.look(PREVIEW_DELAY, cx);
                 }
                 TextInputEvent::Submitted => this.join(window, cx),
             },
@@ -110,13 +128,19 @@ impl Home {
             core,
             name: name_field,
             invite: invite_field,
-            preview: None,
-            looking: None,
+            look: Look::Nowhere,
             busy: Busy::No,
             problem: None,
             notice: notice.map(Into::into),
         };
-        this.look(cx);
+        this.look(PREVIEW_DELAY, cx);
+        // Back from the chat where the invitation came from, perhaps minutes later.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && matches!(this.look, Look::Seen { is_old: true, .. }) {
+                this.look(Duration::ZERO, cx);
+            }
+        })
+        .detach();
         this
     }
 
@@ -135,30 +159,47 @@ impl Home {
     }
 
     /// Asks who is in the room, once the invitation is complete.
-    fn look(&mut self, cx: &mut Context<Self>) {
-        self.preview = None;
-        self.looking = None;
+    fn look(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        self.look = Look::Nowhere;
+        cx.notify();
         let Ok(room) = self.room(cx) else {
             return;
         };
         let (client, runtime) = (self.core.client.clone(), self.core.runtime.clone());
-        self.looking = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PREVIEW_DELAY).await;
+        self.look = Look::Asking(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
             let result = runtime
                 .run(async move { client.preview(&room).await })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.looking = None;
-                match result {
-                    Some(Ok(preview)) => this.preview = Some(preview),
+                this.look = match result {
+                    Some(Ok(room)) => Look::Seen {
+                        room,
+                        is_old: false,
+                        _aging: cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(FRESH).await;
+                            let _ = this.update(cx, |this, cx| {
+                                if let Look::Seen { is_old, .. } = &mut this.look {
+                                    *is_old = true;
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                    },
                     Some(Err(error)) => {
                         this.problem = Some(Problem::Join(error.user_message().into()));
+                        Look::Failed
                     }
-                    None => {}
-                }
+                    None => Look::Failed,
+                };
                 cx.notify();
             });
         }));
+    }
+
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.problem = None;
+        self.look(Duration::ZERO, cx);
     }
 
     fn valid_name(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
@@ -224,9 +265,15 @@ impl Home {
                 this.busy = Busy::No;
                 match result {
                     Some(Ok(())) => cx.emit(HomeEvent::Entered),
-                    Some(Err(error)) => this.problem = Some(problem(error.user_message().into())),
+                    Some(Err(error)) => {
+                        this.problem = Some(problem(error.user_message().into()));
+                        // It is not the way it looked.
+                        if matches!(error.code, ErrorCode::RoomLocked | ErrorCode::RoomFull) {
+                            this.look(Duration::ZERO, cx);
+                        }
+                    }
                     None => {
-                        let text = vibe_protocol::ErrorCode::InternalError.message();
+                        let text = ErrorCode::InternalError.message();
                         this.problem = Some(problem(text.into()));
                     }
                 }
@@ -236,49 +283,85 @@ impl Home {
         .detach();
     }
 
-    fn invitation_state(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+    /// Who is there, and a way to ask again when it may be different by now.
+    fn invitation_state(&self, cx: &mut Context<Self>) -> Option<Div> {
         let muted = theme(cx).muted;
-        if self.looking.is_some() {
-            let row = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_color(muted)
-                .child(spinner(px(14.0), cx))
-                .child("Looking for the room…");
-            return Some(row.into_any_element());
-        }
-        let preview = self.preview.as_ref()?;
+        let row = div().flex().items_center().gap_2().text_color(muted);
+        let (text, again) = match &self.look {
+            Look::Nowhere => return None,
+            Look::Asking(_) => {
+                return Some(
+                    row.child(spinner(px(14.0), cx))
+                        .child("Looking for the room…"),
+                );
+            }
+            Look::Seen { room, is_old, .. } => {
+                let text = describe(room);
+                if *is_old {
+                    (Some(format!("Earlier: {text}")), true)
+                } else {
+                    (Some(text), room.locked || room.full)
+                }
+            }
+            Look::Failed => (None, true),
+        };
+        let again = again.then(|| {
+            custom(
+                "look-again",
+                "Look again who is there",
+                ButtonLook::Plain,
+                cx,
+                cx.listener(|this, _, _, cx| this.look_again(cx)),
+            )
+            .h(px(28.0))
+            .px_2()
+            .gap(px(6.0))
+            .child(icon(Icon::Refresh).size(px(14.0)).text_color(muted))
+            .child("Check again")
+        });
         Some(
-            div()
-                .id("room-preview")
-                .role(Role::Status)
-                .text_color(muted)
-                .child(describe(preview))
-                .into_any_element(),
+            row.children(text.map(|text| {
+                div()
+                    .id("room-preview")
+                    .children(places::mark_text("room-preview", &text))
+                    .relative()
+                    .role(Role::Status)
+                    .aria_label(text.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .child(text)
+            }))
+            .children(again),
         )
     }
 }
 
-fn describe(preview: &RoomPreview) -> String {
-    let mut text = match &preview.host_name {
-        Some(host) => format!("{host}’s room"),
-        None => "An open room".into(),
-    };
-    text += &format!(
-        " · {} of {} here",
-        preview.participant_count, preview.max_participants
-    );
-    if preview.full {
-        text += " · full";
-    } else if preview.locked {
-        text += " · locked";
-    } else if preview.mode != ViewingMode::Screen {
-        text += " · watching Netflix, which works in the browser";
-    } else if preview.sharing {
-        text += " · watching now";
+fn describe(room: &RoomPreview) -> String {
+    let mut parts = vec![
+        match &room.host_name {
+            Some(host) => format!("{host}’s room"),
+            None => "An open room".into(),
+        },
+        format!(
+            "{} of {} here",
+            room.participant_count, room.max_participants
+        ),
+    ];
+    if room.locked {
+        parts.push("locked".into());
     }
-    text
+    if room.full {
+        parts.push("full".into());
+    }
+    if room.in_call > 0 {
+        parts.push(format!("{} in the call", room.in_call));
+    }
+    if room.mode != ViewingMode::Screen {
+        parts.push("watching Netflix".into());
+    } else if room.sharing {
+        parts.push("watching now".into());
+    }
+    parts.join(" · ")
 }
 
 impl Render for Home {
@@ -305,7 +388,7 @@ impl Render for Home {
                 "Start a room"
             },
             None,
-            Look::Primary,
+            ButtonLook::Primary,
             self.busy != Busy::No,
             cx,
             cx.listener(|this, _, window, cx| this.create(window, cx)),
@@ -318,93 +401,96 @@ impl Render for Home {
                 "Join"
             },
             Some(Icon::ArrowRight),
-            Look::Secondary,
+            ButtonLook::Secondary,
             self.busy != Busy::No,
             cx,
             cx.listener(|this, _, window, cx| this.join(window, cx)),
         );
         let line = || div().flex_1().h(px(1.0)).bg(theme.border);
-        let form =
-            card(cx)
-                .w(px(400.0))
-                .flex_none()
-                .p(px(28.0))
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_size(px(26.0))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Watch together"),
-                        )
-                        .child(div().text_size(px(14.0)).text_color(theme.muted).child(
-                            "Share your screen, talk and see each other, wherever you are.",
-                        )),
-                )
-                .children(
-                    self.notice
-                        .clone()
-                        .map(|text| problem("room-ended", text, cx)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(label("Your name"))
-                        .child(field("name", &self.name, cx))
-                        .children(name_problem.map(|text| problem("name-problem", text, cx))),
-                )
-                .child(create.w_full().h(px(44.0)))
-                .children(create_problem.map(|text| problem("create-problem", text, cx)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .text_size(px(12.0))
-                        .text_color(theme.muted)
-                        .child(line())
-                        .child("or join a room")
-                        .child(line()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(field("invitation", &self.invite, cx).flex_1().min_w_0())
-                                .child(join),
-                        )
-                        .child(div().min_h(px(20.0)).text_size(px(13.0)).children(
-                            match join_problem {
-                                Some(text) => {
-                                    Some(problem("join-problem", text, cx).into_any_element())
-                                }
-                                None => self.invitation_state(cx),
-                            },
-                        )),
-                );
-        div()
-            .size_full()
+        let form = card(cx)
+            .w(px(400.0))
+            .flex_none()
+            .p(px(28.0))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(26.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Watch together"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .text_color(theme.muted)
+                            .child("Share your screen, talk and see each other, wherever you are."),
+                    ),
+            )
+            .children(
+                self.notice
+                    .clone()
+                    .map(|text| problem("room-ended", text, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(label("Your name"))
+                    .child(field("name", &self.name, cx))
+                    .children(name_problem.map(|text| problem("name-problem", text, cx))),
+            )
+            .child(create.w_full().h(px(44.0)))
+            .children(create_problem.map(|text| problem("create-problem", text, cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_size(px(12.0))
+                    .text_color(theme.muted)
+                    .child(line())
+                    .child("or join a room")
+                    .child(line()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(field("invitation", &self.invite, cx).flex_1().min_w_0())
+                            .child(join),
+                    )
+                    .child(
+                        div()
+                            .min_h(px(28.0))
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .gap_1()
+                            .text_size(px(13.0))
+                            .children(join_problem.map(|text| problem("join-problem", text, cx)))
+                            .children(self.invitation_state(cx)),
+                    ),
+            );
+        let content = div()
+            .min_h_full()
             .flex()
             .items_center()
             .justify_center()
             .gap(px(48.0))
             .p_6()
-            .bg(theme.background)
-            .text_color(theme.foreground)
             .when(wide, |this| {
                 this.child(div().flex_1().max_w(px(560.0)).h(px(330.0)).children(
                     living_room().map(|picture| {
@@ -415,6 +501,50 @@ impl Render for Home {
                     }),
                 ))
             })
-            .child(form)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .items_center()
+                    .gap_4()
+                    .child(form)
+                    .child(appearance_choice(cx).w(px(320.0))),
+            );
+        // Higher than the smallest window.
+        div()
+            .id("home")
+            .size_full()
+            .overflow_y_scroll()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(content)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_guest_reads_whether_they_can_come_in_and_what_is_on() {
+        let mut room = RoomPreview {
+            host_name: Some("Sarah".into()),
+            participant_count: 1,
+            max_participants: 2,
+            mode: ViewingMode::Screen,
+            locked: false,
+            full: false,
+            sharing: false,
+            in_call: 0,
+        };
+        assert_eq!(describe(&room), "Sarah’s room · 1 of 2 here");
+        (room.in_call, room.sharing) = (1, true);
+        assert_eq!(
+            describe(&room),
+            "Sarah’s room · 1 of 2 here · 1 in the call · watching now"
+        );
+        (room.locked, room.full) = (true, true);
+        assert!(describe(&room).contains("here · locked · full · 1 in the call"));
     }
 }

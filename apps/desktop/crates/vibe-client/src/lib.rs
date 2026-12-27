@@ -2,6 +2,7 @@
 //! state and the chat. No interface and no media here.
 
 mod chat;
+mod clock;
 mod config;
 mod room;
 mod socket;

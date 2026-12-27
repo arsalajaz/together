@@ -135,5 +135,30 @@ export function createTestService(
     return { grant, ctx };
   }
 
-  return { config, clock, sink, repository, tokens, service, create, join, resume, nextSocket };
+  /** An extension that uses a pairing code. */
+  function redeem(code: string) {
+    const socketId = nextSocket();
+    const grant = service.redeemPairing({ code, socketId });
+    const ctx: ConnectionContext = {
+      roomId: grant.roomId,
+      participantId: grant.participantId,
+      client: "extension",
+      socketId,
+    };
+    return { grant, ctx };
+  }
+
+  return {
+    config,
+    clock,
+    sink,
+    repository,
+    tokens,
+    service,
+    create,
+    join,
+    resume,
+    redeem,
+    nextSocket,
+  };
 }

@@ -9,12 +9,9 @@ use vibe_protocol::quality::Codec;
 /// Puts the preferred codec first. All the others stay in the offer, so a receiver that lacks it
 /// still gets a picture.
 pub(crate) fn prefer(factory: &PeerConnectionFactory, transceiver: &RtpTransceiver, codec: Codec) {
-    let order = match codec {
-        Codec::Auto => AUTOMATIC.to_vec(),
-        Codec::H264 => vec!["H264"],
-        Codec::Vp8 => vec!["VP8"],
-        Codec::Vp9 => vec!["VP9"],
-        Codec::Av1 => vec!["AV1"],
+    let order = match NAMES.iter().find(|(named, _)| *named == codec) {
+        Some((_, name)) => vec![*name],
+        None => AUTOMATIC.to_vec(),
     };
     let mut codecs = factory.get_rtp_sender_capabilities(MediaType::Video).codecs;
     codecs.sort_by_key(|codec| (rank(codec, &order), !is_high_profile(codec)));
@@ -22,6 +19,21 @@ pub(crate) fn prefer(factory: &PeerConnectionFactory, transceiver: &RtpTransceiv
         // The engine's own order then stays.
         tracing::debug!(kind = ?error.error_type, "codec preference refused");
     }
+}
+
+const NAMES: [(Codec, &str); 4] = [
+    (Codec::H264, "H264"),
+    (Codec::Vp8, "VP8"),
+    (Codec::Vp9, "VP9"),
+    (Codec::Av1, "AV1"),
+];
+
+/// Those that this engine can send.
+pub(crate) fn supported(factory: &PeerConnectionFactory) -> Vec<Codec> {
+    let codecs = factory.get_rtp_sender_capabilities(MediaType::Video).codecs;
+    let has = |name: &str| codecs.iter().any(|codec| rank(codec, &[name]) == 0);
+    let known = NAMES.iter().filter(|(_, name)| has(name));
+    known.map(|(codec, _)| *codec).collect()
 }
 
 /// H.264 is what Macs and graphics cards encode in hardware, and 1080p at 60 frames is a lot for

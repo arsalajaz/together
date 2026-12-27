@@ -7,12 +7,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use vibe_capture::VideoFrame;
-use vibe_capture::synthetic::{Pattern, SyntheticVideo, Tone, read_number, strength};
+use vibe_capture::synthetic::{
+    Pattern, SyntheticScreen, SyntheticVideo, Tone, read_number, strength,
+};
+use vibe_capture::{CaptureError, Reshaping, Screen, VideoFrame};
 use vibe_client::RoomClient;
 use vibe_media::{
     AudioFeed, AudioListener, AudioMode, Call, CallPhase, CallSinks, Camera, CaptureGuard, Engine,
-    Microphone, Presenter, Share, Timing, VideoFeed, VideoSink, Viewer,
+    Joining, Microphone, Presenter, Share, Timing, VideoFeed, VideoSink, Viewer,
 };
 use vibe_protocol::ParticipantId;
 use vibe_protocol::quality::{PresetId, QualitySettings};
@@ -23,13 +25,17 @@ use vibe_testkit::{TestServer, eventually};
 
 /// A silent engine that recovers sooner than people need it to.
 pub fn engine() -> Engine {
+    engine_with(AudioMode::Silent)
+}
+
+pub fn engine_with(audio: AudioMode) -> Engine {
     // `VIBE_TEST_LOG=debug` shows what happens. Never the engine's own log: it has addresses.
     if let Ok(level) = std::env::var("VIBE_TEST_LOG") {
         let filter = format!("vibe_media={level},vibe_client={level}");
         let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
     }
     Engine::new(
-        AudioMode::Silent,
+        audio,
         Timing {
             disconnected: Duration::from_secs(1),
             offer: Duration::from_secs(2),
@@ -57,14 +63,40 @@ impl Devices {
     }
 
     fn guard(&self, device: impl Send + 'static) -> CaptureGuard {
-        struct Running<D>(Arc<AtomicUsize>, #[allow(dead_code)] D);
-        impl<D> Drop for Running<D> {
-            fn drop(&mut self) {
-                self.0.fetch_sub(1, Ordering::SeqCst);
+        Box::new(self.running_with(device))
+    }
+
+    fn running_with<D>(&self, device: D) -> Running<D> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Running(self.0.clone(), device)
+    }
+}
+
+struct Running<D>(Arc<AtomicUsize>, #[allow(dead_code)] D);
+
+impl<D> Drop for Running<D> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A test picture and its sound.
+struct Film {
+    /// `None`: a still one, which refuses to be reshaped.
+    picture: Option<SyntheticScreen>,
+    _grain: Option<SyntheticVideo>,
+    _tone: Option<ToneThread>,
+}
+
+impl Screen for Running<Film> {
+    fn reshape(&mut self, max_size: (u32, u32), fps: u32) -> Reshaping {
+        match &mut self.1.picture {
+            Some(picture) => picture.reshape(max_size, fps),
+            None => {
+                let refused = CaptureError::System("still".into());
+                Box::pin(std::future::ready(Err(refused)))
             }
         }
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Box::new(Running(self.0.clone(), device))
     }
 }
 
@@ -121,13 +153,53 @@ pub fn share_as(
 ) -> Share {
     let video = engine.share_feed((format.0, format.1));
     let sound = frequency.map(|_| engine.share_sound());
-    let tone = sound.clone().zip(frequency).map(|(s, f)| tone(s, f));
-    let capture = devices.guard((picture(video.clone(), format), tone));
+    let to = video.clone();
+    let picture = SyntheticScreen::start(format, 0, move |frame| to.push(&frame));
+    let capture = Box::new(devices.running_with(Film {
+        picture: Some(picture.expect("a thread")),
+        _grain: None,
+        _tone: sound.clone().zip(frequency).map(|(s, f)| tone(s, f)),
+    }));
     Share {
         source: CaptureSource::Window,
         video,
         sound,
         quality: QualitySettings::preset(preset),
+        capture,
+    }
+}
+
+/// A film with a wide band of noise, as grainy as an old one. The other pictures are so simple
+/// that they never need what they may use; this one takes all of it.
+pub fn grainy_share(engine: &Engine, devices: &Devices, frequency: f32) -> Share {
+    let (video, sound) = (engine.share_feed((1280, 720)), engine.share_sound());
+    let to = video.clone();
+    let mut seed = 1_u32;
+    let mut pattern = Pattern::new(1280, 720, 0);
+    let grain = SyntheticVideo::start((1280, 720, 30), 0, move |number, frame| {
+        let mut planes = (*pattern.draw(number)).clone();
+        let width = planes.width as usize;
+        for four in planes.y[width * 200..width * 500].as_chunks_mut::<4>().0 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            four.copy_from_slice(&seed.to_ne_bytes());
+        }
+        to.push(&VideoFrame::from_planes(
+            Arc::new(planes),
+            frame.captured_at,
+        ));
+    });
+    let capture = Box::new(devices.running_with(Film {
+        picture: None,
+        _grain: Some(grain.expect("a thread")),
+        _tone: Some(tone(sound.clone(), frequency)),
+    }));
+    Share {
+        source: CaptureSource::Window,
+        video,
+        sound: Some(sound),
+        quality: QualitySettings::preset(PresetId::P720F30),
         capture,
     }
 }
@@ -142,13 +214,21 @@ pub fn still_share(engine: &Engine, devices: &Devices) -> Share {
         video,
         sound: None,
         quality: QualitySettings::preset(PresetId::P720F30),
-        capture: devices.guard(()),
+        capture: Box::new(devices.running_with(Film {
+            picture: None,
+            _grain: None,
+            _tone: None,
+        })),
     }
 }
 
 pub fn camera(engine: &Engine, devices: &Devices) -> Camera {
+    camera_as(engine, devices, (640, 360, 20))
+}
+
+pub fn camera_as(engine: &Engine, devices: &Devices, format: (u32, u32, u32)) -> Camera {
     let feed = engine.camera_feed();
-    let capture = devices.guard(picture(feed.clone(), (640, 360, 20)));
+    let capture = devices.guard(picture(feed.clone(), format));
     Camera { feed, capture }
 }
 
@@ -308,6 +388,13 @@ impl Ear {
         f32::from(peak.unwrap_or(0)) / 32_768.0
     }
 
+    /// The root mean square of what was heard last, from 0 to 1.
+    pub fn power(&self) -> f32 {
+        let heard = self.0.lock();
+        let sum: f32 = heard.iter().map(|&s| f32::from(s).powi(2)).sum();
+        (sum / heard.len().max(1) as f32).sqrt() / 32_768.0
+    }
+
     pub async fn hears(&self, frequency: f32, what: &str) {
         eventually(what, || self.strength(frequency) > 0.05).await;
     }
@@ -388,7 +475,14 @@ pub async fn join(
 ) -> (Call, Others) {
     let others = Others::default();
     let sinks = Arc::new(others.clone());
-    let call = Call::join(engine, client, microphone, true, camera, sinks);
+    let joining = Joining {
+        microphone,
+        microphone_on: true,
+        camera,
+        photos: true,
+        ..Default::default()
+    };
+    let call = Call::join(engine, client, joining, sinks);
     (call.await.expect("joins the call"), others)
 }
 

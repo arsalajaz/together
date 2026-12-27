@@ -17,6 +17,7 @@ import {
   modeChangeRequestSchema,
   offerRequestSchema,
   ownerTransferRequestSchema,
+  pairingRedeemRequestSchema,
   participantRemoveRequestSchema,
   participantUpdateRequestSchema,
   pauseRequestSchema,
@@ -52,6 +53,8 @@ import type { ConnectionContext, RoomEventSink, RoomService } from "../rooms/roo
 
 export interface SocketData {
   ip: string;
+  /** Connected from an extension, which is what pairing codes are for. */
+  mayRedeemPairing: boolean;
 }
 
 export type VibeServer = Server<
@@ -256,6 +259,16 @@ export function attachGateway({
     on("session:refresh", emptyRequestSchema, "general", room, (ctx) =>
       service.refreshSession(must(ctx)),
     );
+    on("pairing:create", emptyRequestSchema, "general", room, (ctx) =>
+      service.createPairing(must(ctx)),
+    );
+    // Shares the join budget, which leaves no chance of guessing a code while it lasts.
+    on("pairing:redeem", pairingRedeemRequestSchema, "general", open, (_ctx, p) => {
+      if (!ipLimiter.consume(ip, "join")) throw new AppError("RATE_LIMITED");
+      if (!socket.data.mayRedeemPairing) throw new AppError("FORBIDDEN");
+      return service.redeemPairing({ code: p.code, socketId: socket.id });
+    });
+    on("pairing:end", emptyRequestSchema, "general", room, (ctx) => service.endPairing(must(ctx)));
     on("clock:ping", clockPingRequestSchema, "clock", open, (_ctx, p) => ({
       t0: p.t0,
       serverTime: clock.now(),

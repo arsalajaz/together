@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LIMITS, PAIRING_CODE_ALPHABET } from "../constants";
 import { qualitySettingsSchema } from "../quality";
 import {
   clientKindSchema,
@@ -45,6 +46,29 @@ export const resumeRoomRequestSchema = z.object({
    */
   exclusive: z.boolean().default(false),
 });
+
+/**
+ * The code that connects a browser extension to somebody in the Vibe app, as they typed it:
+ * capitals, spaces and the dash do not matter, and letters that look like digits count as those.
+ */
+export const pairingCodeSchema = z
+  .string()
+  .max(32)
+  .transform((typed) =>
+    typed
+      .toUpperCase()
+      .replace(/[\s\-–—]/g, "")
+      .replace(/O/g, "0")
+      .replace(/[IL]/g, "1"),
+  )
+  .refine(
+    (code) =>
+      code.length === LIMITS.pairingCodeLength &&
+      [...code].every((character) => PAIRING_CODE_ALPHABET.includes(character)),
+    "That code isn’t complete",
+  );
+
+export const pairingRedeemRequestSchema = z.object({ code: pairingCodeSchema });
 
 export const emptyRequestSchema = z.object({}).strict();
 
@@ -141,6 +165,8 @@ export const screenQualityUpdateRequestSchema = z.object({
   sessionId: sessionIdSchema,
   quality: qualitySettingsSchema,
   audio: z.boolean().optional(),
+  /** What is shared now, after changing the source. Older clients leave it out. */
+  source: captureSourceSchema.optional(),
 });
 
 export type ScreenStartRequest = z.infer<typeof screenStartRequestSchema>;

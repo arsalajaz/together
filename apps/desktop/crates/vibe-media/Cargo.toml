@@ -9,9 +9,15 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Microphones that are not real, for development builds and tests.
+synthetic = ["vibe-capture/synthetic"]
+
 [dependencies]
 futures-util.workspace = true
 libwebrtc.workspace = true
+livekit.workspace = true
+nnnoiseless.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,10 +26,14 @@ tokio.workspace = true
 tracing.workspace = true
 vibe-capture.workspace = true
 vibe-client.workspace = true
+vibe-photo.workspace = true
 vibe-protocol.workspace = true
 vibe-render.workspace = true
 
 [dev-dependencies]
+# Itself, with everything that tests need.
+vibe-media = { path = ".", features = ["synthetic"] }
 vibe-capture = { workspace = true, features = ["synthetic"] }
+tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
 vibe-testkit.workspace = true

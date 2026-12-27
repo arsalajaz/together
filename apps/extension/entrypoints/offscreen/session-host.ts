@@ -33,6 +33,8 @@ export class SessionHost {
   private presenter: PresenterSession | null = null;
   private audioContext: AudioContext | null = null;
   private publishTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The session is the one of somebody in the Vibe app (see `session:pair`). */
+  private paired = false;
 
   constructor() {
     const client = this.client;
@@ -40,16 +42,23 @@ export class SessionHost {
     client.on("room", (room) => this.onRoom(room));
     client.on("session", (session) => {
       if (!session) return;
-      this.update({ roomId: session.roomId, participantId: session.participantId, error: null });
+      this.update({
+        roomId: session.roomId,
+        participantId: session.participantId,
+        paired: this.paired,
+        error: null,
+      });
       // Persisted by the background (session storage) so the session survives worker restarts.
       notify("background", {
         type: "offscreen:session",
         roomId: session.roomId,
         sessionToken: session.sessionToken,
+        paired: this.paired,
       });
     });
     client.on("session-lost", (error) => {
       const roomId = this.state.roomId;
+      this.paired = false;
       void this.stopSharing();
       this.update({
         ...EMPTY_OFFSCREEN_STATE,
@@ -90,6 +99,7 @@ export class SessionHost {
         // restart): the resume then succeeds without a status change, so nothing reset it, and the
         // Netflix tab stayed inactive because its context requires "connected".
         this.update({ error: null });
+        this.paired = message.paired;
         try {
           await client.resumeRoom(message.roomId, message.sessionToken, false);
         } catch (error) {
@@ -97,6 +107,17 @@ export class SessionHost {
           throw error;
         }
         return this.state;
+      }
+      case "session:pair": {
+        if (client.session) await this.leave();
+        this.paired = true;
+        try {
+          const grant = await client.pair(message.code);
+          return { roomId: grant.roomId };
+        } catch (error) {
+          this.paired = false;
+          throw error;
+        }
       }
       case "session:create": {
         if (client.session) await this.leave();
@@ -159,9 +180,12 @@ export class SessionHost {
     }
   }
 
+  /** Leaves the room. A paired extension only goes itself: its person stays, in the Vibe app. */
   private async leave(): Promise<void> {
     await this.stopSharing();
-    await this.client.leaveRoom().catch(() => undefined);
+    const left = this.paired ? this.client.unpair() : this.client.leaveRoom();
+    await left.catch(() => undefined);
+    this.paired = false;
     this.update({ ...EMPTY_OFFSCREEN_STATE, connection: CONNECTION[this.client.status] });
   }
 
@@ -169,6 +193,7 @@ export class SessionHost {
   private async disconnectSession(): Promise<void> {
     await this.stopSharing();
     this.client.clearSession();
+    this.paired = false;
     this.update({ ...EMPTY_OFFSCREEN_STATE, connection: CONNECTION[this.client.status] });
   }
 

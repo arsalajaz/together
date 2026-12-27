@@ -7,7 +7,10 @@ use super::sound::{Loopback, Processes};
 use super::{Portable, explain};
 use crate::pixels::{Bgra, bgra_to_i420};
 use crate::screen::fit;
-use crate::{CaptureEnd, CaptureError, ScreenHandlers, ScreenOptions, SourceKind, VideoFrame};
+use crate::{
+    CaptureEnd, CaptureError, Reshaping, Screen, ScreenHandlers, ScreenOptions, SourceKind,
+    VideoFrame,
+};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -155,7 +158,7 @@ struct Reader {
     context: ID3D11DeviceContext,
     /// A texture that the processor can read, and its size.
     staging: Option<(ID3D11Texture2D, (u32, u32))>,
-    options: ScreenOptions,
+    options: Arc<Mutex<ScreenOptions>>,
     pool_size: SizeInt32,
     due: Instant,
 }
@@ -167,6 +170,8 @@ pub struct ScreenCapture {
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
     handlers: Arc<Mutex<Option<ScreenHandlers>>>,
+    /// The next frame follows these.
+    options: Arc<Mutex<ScreenOptions>>,
     _sound: Option<Loopback>,
 }
 
@@ -197,14 +202,25 @@ impl ScreenCapture {
             })
             .transpose()?;
         let item = pick.item().map_err(explain)?;
-        let (session, pool) = open(&item, options, &handlers).map_err(explain)?;
+        let options = Arc::new(Mutex::new(options));
+        let (session, pool) = open(&item, &options, &handlers).map_err(explain)?;
         Ok(Self {
             _item: item,
             session,
             pool,
             handlers,
+            options,
             _sound: sound,
         })
+    }
+}
+
+impl Screen for ScreenCapture {
+    fn reshape(&mut self, max_size: (u32, u32), fps: u32) -> Reshaping {
+        let mut options = self.options.lock();
+        options.max_size = max_size;
+        options.fps = fps;
+        Box::pin(std::future::ready(Ok(())))
     }
 }
 
@@ -219,7 +235,7 @@ impl Drop for ScreenCapture {
 
 fn open(
     item: &GraphicsCaptureItem,
-    options: ScreenOptions,
+    options: &Arc<Mutex<ScreenOptions>>,
     handlers: &Arc<Mutex<Option<ScreenHandlers>>>,
 ) -> windows::core::Result<(GraphicsCaptureSession, Direct3D11CaptureFramePool)> {
     let (device, context) = graphics_card()?;
@@ -237,7 +253,7 @@ fn open(
         device,
         context,
         staging: None,
-        options,
+        options: options.clone(),
         pool_size: size,
         due: Instant::now(),
     }));
@@ -303,7 +319,7 @@ impl Reader {
     ) -> windows::core::Result<Option<VideoFrame>> {
         let frame = pool.TryGetNextFrame()?;
         let now = Instant::now();
-        let step = Duration::from_secs(1) / self.options.fps.max(1);
+        let step = Duration::from_secs(1) / self.options.lock().fps.max(1);
         // Fast displays bring more than wanted. A quarter early is still in time.
         if now + step / 4 < self.due {
             frame.Close()?;
@@ -368,7 +384,7 @@ impl Reader {
             };
             let target = fit(
                 (f64::from(width).max(2.0), f64::from(height).max(2.0)),
-                self.options.max_size,
+                self.options.lock().max_size,
             );
             let planes = bgra_to_i420(source, target);
             self.context.Unmap(staging, 0);

@@ -9,7 +9,7 @@ const host = new SessionHost();
 serve("offscreen", offscreenRequestSchema, (message) => host.handle(message));
 
 // Ask the background for a session to restore (after a crash, an update or a worker restart).
-void request<{ roomId: string; sessionToken: string } | null>("background", {
+void request<{ roomId: string; sessionToken: string; paired: boolean } | null>("background", {
   type: "offscreen:ready",
 })
   .then((session) => {

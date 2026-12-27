@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { AppError } from "@vibe/shared";
+import { AppError, CLIENT_KINDS, type ClientKind } from "@vibe/shared";
 import { z } from "zod";
 import type { Clock } from "../lib/clock";
 
@@ -10,6 +10,7 @@ const payloadSchema = z.object({
   p: z.string(), // participant id
   n: z.string(), // participant session nonce
   e: z.number().int(), // expiry, ms since epoch
+  c: z.enum(CLIENT_KINDS).optional(), // the only kind of client that may use it
 });
 
 export interface SessionClaims {
@@ -17,6 +18,8 @@ export interface SessionClaims {
   participantId: string;
   nonce: string;
   expiresAt: number;
+  /** Given to a paired extension: good for that kind of client only. */
+  client?: ClientKind;
 }
 
 /**
@@ -36,7 +39,13 @@ export class SessionTokenService {
   issue(claims: Omit<SessionClaims, "expiresAt">): { token: string; expiresAt: number } {
     const expiresAt = this.clock.now() + this.ttlMs;
     const body = Buffer.from(
-      JSON.stringify({ r: claims.roomId, p: claims.participantId, n: claims.nonce, e: expiresAt }),
+      JSON.stringify({
+        r: claims.roomId,
+        p: claims.participantId,
+        n: claims.nonce,
+        e: expiresAt,
+        c: claims.client,
+      }),
     ).toString("base64url");
     const unsigned = `${VERSION}.${body}`;
     return { token: `${unsigned}.${this.sign(unsigned)}`, expiresAt };
@@ -58,7 +67,13 @@ export class SessionTokenService {
       throw new AppError("SESSION_INVALID");
     }
     if (claims.e <= this.clock.now()) throw new AppError("SESSION_EXPIRED");
-    return { roomId: claims.r, participantId: claims.p, nonce: claims.n, expiresAt: claims.e };
+    return {
+      roomId: claims.r,
+      participantId: claims.p,
+      nonce: claims.n,
+      expiresAt: claims.e,
+      ...(claims.c ? { client: claims.c } : {}),
+    };
   }
 
   private sign(data: string): string {

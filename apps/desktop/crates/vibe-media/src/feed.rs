@@ -13,6 +13,7 @@ use libwebrtc::video_track::RtcVideoTrack;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 use vibe_capture::VideoFrame;
 
@@ -28,7 +29,11 @@ pub struct VideoFeed {
     /// Width and height of the last frame, in one number.
     size: Arc<AtomicU64>,
     last: Arc<Mutex<Option<(Instant, VideoFrame)>>>,
+    watchers: Arc<Mutex<Vec<SyncSender<VideoFrame>>>>,
 }
+
+/// So many frames wait for somebody who watches. A camera has only a few of its own.
+const WAITING: usize = 3;
 
 impl VideoFeed {
     pub(crate) fn new(factory: &PeerConnectionFactory, label: &str, size: (u32, u32)) -> Self {
@@ -47,11 +52,23 @@ impl VideoFeed {
             track,
             size: Arc::new(AtomicU64::new(pack(size))),
             last: Arc::default(),
+            watchers: Arc::default(),
         }
+    }
+
+    /// The frames that come from now on, as they are captured. Whoever is slow misses some.
+    pub(crate) fn watch(&self) -> Receiver<VideoFrame> {
+        let (watcher, frames) = sync_channel(WAITING);
+        self.watchers.lock().push(watcher);
+        frames
     }
 
     /// Sends a frame to everybody who is watching. Call it from any thread.
     pub fn push(&self, frame: &VideoFrame) {
+        self.watchers.lock().retain(|watcher| {
+            let sent = watcher.try_send(frame.clone());
+            !matches!(sent, Err(TrySendError::Disconnected(_)))
+        });
         let mut last = self.last.lock(); // Until it is sent, so that no older one overtakes it.
         *last = Some((Instant::now(), frame.clone()));
         self.send(frame);
@@ -96,6 +113,24 @@ impl VideoFeed {
 
     pub(crate) fn track(&self) -> RtcVideoTrack {
         self.track.clone()
+    }
+
+    /// The same pictures once more, with a switch of its own.
+    pub(crate) fn another_track(
+        &self,
+        factory: &PeerConnectionFactory,
+        label: &str,
+    ) -> RtcVideoTrack {
+        factory.create_video_track(label, self.source.clone())
+    }
+
+    pub(crate) fn source(&self) -> NativeVideoSource {
+        self.source.clone()
+    }
+
+    /// Whether a frame has come yet.
+    pub(crate) fn has_begun(&self) -> bool {
+        self.last.lock().is_some()
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -156,5 +191,14 @@ impl AudioFeed {
 
     pub(crate) fn track(&self) -> RtcAudioTrack {
         self.track.clone()
+    }
+
+    /// The same sound once more, with a switch of its own.
+    pub(crate) fn another_track(
+        &self,
+        factory: &PeerConnectionFactory,
+        label: &str,
+    ) -> RtcAudioTrack {
+        factory.create_audio_track(label, self.source.clone())
     }
 }

@@ -1,0 +1,15 @@
+[package]
+name = "vibe-photo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+image = { workspace = true, features = ["jpeg"] }
+thiserror.workspace = true
+vibe-render.workspace = true

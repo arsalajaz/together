@@ -256,6 +256,23 @@ export class VibeClient {
     return grant;
   }
 
+  /** The extension: take part as whoever made this code in the Vibe app. */
+  async pair(code: string): Promise<SessionGrant> {
+    await this.waitForConnection();
+    const grant = await this.request("pairing:redeem", { code });
+    this.adoptGrant(grant);
+    return grant;
+  }
+
+  /** A paired extension: stop acting for that person, who stays in the room. */
+  async unpair(): Promise<void> {
+    try {
+      if (this.socket.connected && this.sessionValue) await this.request("pairing:end", {});
+    } finally {
+      this.clearSession();
+    }
+  }
+
   /** Permanently leave the room. */
   async leaveRoom(): Promise<void> {
     try {

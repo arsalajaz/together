@@ -5,22 +5,36 @@ mod call;
 mod codecs;
 mod engine;
 mod feed;
-mod following;
 mod ice;
+mod meter;
+mod network;
 mod peer;
 mod presenter;
+#[cfg(feature = "synthetic")]
+mod pretend;
 mod sdp;
 mod sink;
+mod sound;
 mod stats;
 mod viewer;
+mod voice;
 
-pub use call::{Call, CallEnd, CallMember, CallPhase, CallSinks, CallView, Camera, Microphone};
-pub use engine::{AudioMode, Engine, Timing};
+pub use call::{
+    Call, CallEnd, CallMember, CallPhase, CallSinks, CallView, Camera, Joining, LinkStats,
+    Microphone, Photo, PhotoFailure, Strain,
+};
+pub use engine::{AudioMode, Engine, Looking, Recording, Timing};
 pub use feed::{AudioFeed, CaptureGuard, VideoFeed};
-pub use presenter::{Presenter, PresenterView, Share, ShareEnd};
+pub use meter::{AudioStats, Limit, Path, Quality, StreamStats, VideoStats};
+pub use network::{CallMode, PAUSED, wanted_level};
+pub use presenter::{Audience, Presenter, PresenterView, Reception, Share, ShareEnd};
+#[cfg(feature = "synthetic")]
+pub use pretend::{PretendDesk, Weather};
 pub use sink::{AudioListener, VideoSink};
+pub use sound::MicrophoneInfo;
 pub use stats::MediaStats;
 pub use viewer::{Viewer, ViewerPhase, ViewerView};
+pub use voice::NoiseReduction;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MediaError {
@@ -28,9 +42,11 @@ pub enum MediaError {
     Rtc(libwebrtc::RtcErrorType),
     #[error("{0}")]
     Refused(#[from] vibe_protocol::AppError),
-    /// The call runs over a media server, which this app does not support.
-    #[error("this call uses a connection type that the desktop app does not support yet")]
+    /// The members of this call reach each other in a way that this version does not know.
+    #[error("this call uses a kind of connection that this version does not know")]
     UnsupportedCall,
+    #[error("{0}")]
+    Capture(#[from] vibe_capture::CaptureError),
     #[error("the session ended before it began")]
     Ended,
 }

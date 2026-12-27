@@ -7,7 +7,7 @@ mod common;
 use common::{Devices, camera, connected, engine, join, microphone, pair, share, watch};
 use std::time::Duration;
 use vibe_client::ConnectionStatus;
-use vibe_media::{AudioMode, Call, CallEnd, Engine, MediaError, Presenter, Timing};
+use vibe_media::{AudioMode, CallEnd, Engine, Presenter, Timing};
 use vibe_testkit::{TestServer, eventually};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -159,49 +159,6 @@ async fn joining_at_the_same_moment_and_again_works() {
     }
 }
 
-/// With a media server configured, a third member moves the call there. This app cannot follow.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_call_that_moves_to_a_media_server_ends_and_says_why() {
-    let server = TestServer::with_env(&[
-        ("ROOM_MAX_PARTICIPANTS", "3"),
-        ("LIVEKIT_URL", "ws://127.0.0.1:9"),
-        ("LIVEKIT_API_KEY", "test-key"),
-        ("LIVEKIT_API_SECRET", "test-secret-test-secret-test-secret"),
-    ]);
-    let (alice, bob) = pair(&server).await;
-    let (carol, room) = (server.client(), alice.room().expect("in a room").id.clone());
-    carol.join(&room, "Carol").await.expect("joins");
-    let (hers, his, devices) = (engine(), engine(), Devices::default());
-    let voice = microphone(&hers, &devices, 500.0);
-    let (her_call, _) = join(&hers, &alice, Some(voice), None).await;
-    let (his_call, _) = join(&his, &bob, None, None).await;
-    connected(&her_call, "connected").await;
-
-    // Two web members keep the call large after both desktop apps have left it.
-    let media = serde_json::json!({ "audio": false, "video": false });
-    carol
-        .request::<serde_json::Value>("call:join", media)
-        .await
-        .expect("Carol joins from the web app");
-    for call in [&her_call, &his_call] {
-        eventually("the call ends", || {
-            call.view().borrow().ended == Some(CallEnd::Unsupported)
-        })
-        .await;
-    }
-    assert_eq!(devices.running(), 0, "her microphone is released");
-    eventually("both have left", || {
-        alice
-            .room()
-            .is_some_and(|room| room.call.members.len() == 1)
-    })
-    .await;
-
-    let sinks = std::sync::Arc::new(common::Others::default());
-    let again = Call::join(&hers, &alice, None, true, None, sinks).await;
-    assert!(matches!(again, Err(MediaError::UnsupportedCall)));
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn leaving_the_room_ends_the_call() {
     let server = TestServer::start();
@@ -239,8 +196,7 @@ async fn sound_goes_on_through_real_speakers_when_the_devices_change() {
     let (_viewer, eye, ear) = watch(&his, &bob).await;
     eye.sees_motion("Bob sees the film").await;
     ear.goes_on("the speakers ask for sound").await;
-    let (_, speakers) = his.audio_devices();
-    assert!(!speakers.is_empty(), "this computer has speakers");
+    assert!(!his.speakers().is_empty(), "this computer has speakers");
     his.reopen_speakers();
     ear.goes_on("and again after they were opened again").await;
     assert!(!his.is_recording(), "no microphone was opened");

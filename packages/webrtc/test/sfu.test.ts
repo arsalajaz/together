@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SfuLink, type SfuLocalMedia } from "../src/sfu";
 
 // A stand-in for the parts of livekit-client that publishing uses.
@@ -29,10 +29,14 @@ const lk = vi.hoisted(() => {
     }),
     unpublishTrack: vi.fn(async () => undefined),
   };
+  type Handler = (...args: unknown[]) => void;
+  const handlers = new Map<string, Handler>();
+  const remoteParticipants = new Map<string, unknown>();
   class Room {
     localParticipant = localParticipant;
-    remoteParticipants = new Map();
-    on() {
+    remoteParticipants = remoteParticipants;
+    on(event: string, handler: Handler) {
+      handlers.set(event, handler);
       return this;
     }
     async connect() {}
@@ -41,6 +45,8 @@ const lk = vi.hoisted(() => {
   return {
     published,
     localParticipant,
+    remoteParticipants,
+    emit: (event: string, ...args: unknown[]) => handlers.get(event)!(...args),
     module: {
       setLogLevel: () => undefined,
       Room,
@@ -48,6 +54,7 @@ const lk = vi.hoisted(() => {
       VideoPresets: { h180: {}, h360: {} },
       RoomEvent: new Proxy({}, { get: (_, key) => String(key) }),
       Track: { Source: { Microphone: "microphone", Camera: "camera" } },
+      VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
     },
   };
 });
@@ -98,6 +105,58 @@ describe("publishing to LiveKit", () => {
     // Turning the camera off still releases it.
     await link.update({ ...next, camera: null });
     expect(lk.localParticipant.unpublishTrack).toHaveBeenCalledWith(camera, true);
+    link.close();
+  });
+});
+
+describe("receiving from LiveKit", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "MediaStream",
+      class {
+        constructor(public tracks: MediaStreamTrack[]) {}
+        getTracks() {
+          return this.tracks;
+        }
+      },
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    lk.remoteParticipants.clear();
+  });
+
+  it("shows the new camera when it arrives before the old one has gone", async () => {
+    const camera = () => ({
+      source: "camera",
+      isSubscribed: true,
+      track: { mediaStreamTrack: fakeTrack("video") },
+      setVideoQuality: vi.fn(),
+      setEnabled: vi.fn(),
+    });
+    const [old, next] = [camera(), camera()];
+    const trackPublications = new Map([["old", old]]);
+    const bob = {
+      identity: "bob",
+      trackPublications,
+      getTrackPublication: () => [...trackPublications.values()][0],
+    };
+    lk.remoteParticipants.set("bob", bob);
+    const link = new SfuLink({ onChange: () => undefined, onClosed: () => undefined });
+    await link.connect({ url: "wss://sfu.test", token: "token", e2eeKey: null });
+    link.setVideoLimit("bob", 2);
+    const shown = () => link.remote("bob")?.stream?.getTracks();
+    expect(shown()).toEqual([old.track.mediaStreamTrack]);
+
+    trackPublications.set("next", next);
+    lk.emit("TrackSubscribed", next.track, next, bob);
+    // In LiveKit's order: the old track is still listed while its subscription ends.
+    lk.emit("TrackUnsubscribed", old.track, old, bob);
+    trackPublications.delete("old");
+    lk.emit("TrackUnpublished", old, bob);
+    expect(shown()).toEqual([next.track.mediaStreamTrack]);
+    // And it is asked for in the size that was wanted.
+    expect(next.setVideoQuality).toHaveBeenLastCalledWith(1);
     link.close();
   });
 });

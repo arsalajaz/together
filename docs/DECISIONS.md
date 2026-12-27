@@ -408,10 +408,37 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 
 ### D35. A native desktop app beside the web app, with GPUI, wgpu and libwebrtc
 
-**Decision:** `apps/desktop` is a native client for macOS and Windows in Rust: [GPUI](https://github.com/zed-industries/gpui) for the interface, wgpu for the video, the `libwebrtc` bindings of the LiveKit Rust SDK for media, and a small Socket.IO client of its own. It speaks the existing protocol as `client: "web"` and needs no change to the server. It covers rooms of two with sharing, a call and chat, not Netflix or LiveKit calls. Details, measurements and what is still unproven are in [DESKTOP.md](DESKTOP.md).
+**Decision:** `apps/desktop` is a native client for macOS and Windows in Rust: [GPUI](https://github.com/zed-industries/gpui) for the interface, wgpu for the video, the `libwebrtc` bindings of the LiveKit Rust SDK for media, and a small Socket.IO client of its own. It speaks the existing protocol as `client: "web"`. At first it covered rooms of two with sharing, a call and chat; what it does today is in [DESKTOP.md](DESKTOP.md). Measurements and what is still unproven are there too.
 
-**Why:** the [brief](DESKTOP-MVP.md) asks for a native client that works with the existing rooms and with people in a browser. These parts are published releases without patches, they ran the whole path from capture to picture in tests here, and `libwebrtc` is the engine that Chrome uses, so both clients negotiate alike.
+**Why:** the [brief](DESKTOP-MVP.md) asks for a native client that works with the existing rooms and with people in a browser. These parts are published releases (three of the WebRTC crates with small changes, D36), they ran the whole path from capture to picture in tests here, and `libwebrtc` is the engine that Chrome uses, so both clients negotiate alike.
 
 **Cost:** a second client that has to follow every change of the protocol, in a second language and with its own CI. On Windows, GPUI cannot show a GPU texture, so the picture takes a detour through memory; whether that is fast enough has to be measured on a Windows computer.
 
 **Alternatives rejected:** `rust_socketio` (a lost acknowledgement never times out, and a refused handshake looks like a connection); a fork or patches of GPUI (excluded by the brief). **Open:** Iced's shader primitive, to be compared if the detour is too slow on Windows.
+
+### D36. The desktop app talks to LiveKit with the official SDK, on the app's own engine
+
+**Decision:** calls of three or more (D33) work in the desktop app through the `livekit` crate. Three crates of that SDK (`webrtc-sys`, `libwebrtc`, `livekit`) are kept as changed copies in `apps/desktop/vendor`, pinned to one release, with every difference marked `Vibe:` and listed in the [README](../apps/desktop/vendor/README.md) there. The change to `livekit` lets a room use a peer connection factory that already exists.
+
+**Why:**
+
+- LiveKit's protocol has reconnection, simulcast, layer selection and frame encryption. A second implementation of it would have to follow every server release, and encryption is the last thing to write twice.
+- Left alone, the SDK makes an engine per process with its own microphone and speakers. While a call moves, both ways are open for a moment. Two engines would mean two microphones, an echo cancellation that knows only half of what is played, and no noise filter on one of them.
+
+**Cost:** an update of the SDK means applying the changes again; the README has the commands. The app grows by the SDK's own client and its protobuf types.
+
+**Alternatives rejected:** the SDK unchanged, for the reasons above; writing the protocol by hand; making the desktop app always connect directly, which would leave it alone in a call that the server has moved.
+
+### D37. The desktop app connects the extension with a code
+
+**Decision:** Netflix stays in the browser, and the extension joins the room as the desktop app's second client (D9). The app shows a code of eight characters from the server; the person types it into the extension's popup, and the server gives the extension a session of the same participant that is good only for the role `extension`. Either side can end it. While it lasts, web pages cannot use the extension or see that room.
+
+**Why:**
+
+- Netflix needs a browser with its content protection and the person's own sign-in. A player inside the app would need a protected browser engine, and the person's password a second time.
+- The bridge of D12 needs a page of the web app. A page that joined the room to hand its session over would be a second person, and would end the app's own connection if it used the app's session.
+- With a code, nothing secret is in an address, on disk or on the clipboard longer than its five minutes. The server already knows both sides, so nothing on the computer has to listen for a browser.
+
+**Cost:** three more socket events, a claim in the token, and a code to type once per room and browser start. The same connection shares a single browser tab, which an app cannot capture by itself. A production server has to list the extension in `ALLOWED_EXTENSION_ORIGINS`, and the extension has to be built for the same server.
+
+**Alternatives rejected:** a link that opens the browser with the session in it (it would stay in the history); Chrome's native messaging (it needs an installer that registers a program with every browser, and there is no installer); a small web server in the app (every page and program on the computer can reach it).

@@ -4,7 +4,7 @@
 resolver = "3"
 members = ["crates/*"]
 # Compared against GPUI once, never shipped. Its dependencies stay out of this lockfile.
-exclude = ["spikes"]
+exclude = ["spikes", "vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,12 @@ edition = "2024"
 rust-version = "1.101"
 publish = false
 license = "UNLICENSED"
+
+# The WebRTC binding, and the LiveKit client on top of it, with a few lines of ours: `vendor/README.md` tells which and why.
+[patch.crates-io]
+libwebrtc = { path = "vendor/libwebrtc" }
+livekit = { path = "vendor/livekit" }
+webrtc-sys = { path = "vendor/webrtc-sys" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -28,6 +34,7 @@ vibe-protocol = { path = "crates/vibe-protocol" }
 vibe-client = { path = "crates/vibe-client" }
 vibe-capture = { path = "crates/vibe-capture" }
 vibe-media = { path = "crates/vibe-media" }
+vibe-photo = { path = "crates/vibe-photo" }
 vibe-render = { path = "crates/vibe-render" }
 vibe-testkit = { path = "crates/vibe-testkit" }
 
@@ -37,6 +44,8 @@ gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
 wgpu = "=31.0.1"
 libwebrtc = "=0.5.2"
+# For calls of three or more, where the server has a call server. The same WebRTC as above.
+livekit = { version = "=0.15.0", features = ["rustls-tls-native-roots"] }
 
 anyhow = "1"
 base64 = "0.22"
@@ -47,12 +56,15 @@ getrandom = "0.3"
 # The version GPUI uses: its pictures are made of this type.
 image = { version = "0.25", default-features = false }
 libc = "0.2"
+# RNNoise, in Rust.
+nnnoiseless = { version = "0.5", default-features = false }
 parking_lot = "0.12"
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-app-kit = "0.3.2"
 objc2-av-foundation = { version = "0.3.2", features = ["objc2-core-media"] }
+objc2-core-audio = "0.3.2"
 objc2-core-audio-types = "0.3.2"
 objc2-core-foundation = "0.3.2"
 objc2-core-media = "0.3.2"
@@ -62,6 +74,8 @@ objc2-io-surface = "0.3.2"
 objc2-metal = { version = "0.3.2", features = ["objc2-io-surface"] }
 objc2-screen-capture-kit = "0.3.2"
 pollster = "0.4"
+# The version GPUI uses.
+raw-window-handle = "0.6"
 # The TLS of `tokio-tungstenite`, which picks no provider of cryptography. Without one, every
 # https address fails.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
@@ -80,6 +94,7 @@ windows = { version = "0.62", features = [
     "Foundation_Metadata",
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",
+    "Win32_Globalization",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dwm",
@@ -91,6 +106,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Power",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_Variant",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
@@ -104,6 +120,9 @@ opt-level = 2
 
 # These handle every pixel and sample of a video.
 [profile.dev.package.vibe-capture]
+opt-level = 2
+
+[profile.dev.package.vibe-photo]
 opt-level = 2
 
 [profile.dev.package.vibe-render]

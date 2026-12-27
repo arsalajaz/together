@@ -1,54 +1,68 @@
 //! The call: before it, in it, and out of it.
 
+use super::demand::Demand;
+use super::notices::Subject;
+use super::popouts::Popout;
 use super::{RoomView, Sheet};
 use crate::core::Core;
-use crate::ui::video::VideoView;
+use crate::preferences::{choose, preferences};
+use crate::ui::video::{ModeChanged, VideoView};
 use crate::words;
-use futures_channel::mpsc;
-use futures_util::StreamExt;
-use gpui::{App, AppContext as _, Context, Entity, Task, Window, px};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Task, Window, px};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
-use vibe_capture::{Access, CaptureEnd, Device};
-use vibe_media::{Call, CallEnd, CallSinks, CallView, Camera, MediaError, VideoSink};
+use vibe_media::{Call, CallEnd, CallSinks, CallView, Joining, LinkStats, MediaError, VideoSink};
 use vibe_protocol::ParticipantId;
 use vibe_protocol::room::CallTransport;
-use vibe_render::{Frame, VideoStream};
+use vibe_render::{Broadcast, Mode};
 
 /// Rounded corners of the people's videos.
 pub const TILE_RADIUS: f32 = 16.0;
 
-/// Pictures of one person, from the engine's threads to wherever the interface shows them.
+/// Everybody's pictures, from the engine's threads to wherever the interface shows them.
 #[derive(Default)]
-struct Relay(Mutex<Option<VideoStream>>);
+pub struct Pictures(Mutex<HashMap<ParticipantId, Arc<Broadcast>>>);
 
-impl VideoSink for Relay {
-    fn frame(&self, frame: Box<dyn Frame>) {
-        if let Some(stream) = &*self.0.lock() {
-            stream.push(frame);
-        }
-    }
-
-    fn clear(&self) {
-        if let Some(stream) = &*self.0.lock() {
-            stream.clear();
-        }
-    }
-}
-
-#[derive(Default)]
-struct Relays(Mutex<HashMap<ParticipantId, Arc<Relay>>>);
-
-impl Relays {
-    fn of(&self, id: &ParticipantId) -> Arc<Relay> {
+impl Pictures {
+    pub fn of(&self, id: &ParticipantId) -> Arc<Broadcast> {
         self.0.lock().entry(id.clone()).or_default().clone()
     }
 }
 
-impl CallSinks for Relays {
+impl CallSinks for Pictures {
     fn video(&self, member: &ParticipantId) -> Arc<dyn VideoSink> {
         self.of(member)
+    }
+}
+
+/// Everybody else, in one window.
+#[derive(Default)]
+pub struct Faces(HashMap<ParticipantId, Entity<VideoView>>);
+
+impl Faces {
+    pub fn of(&self, id: &ParticipantId) -> Option<&Entity<VideoView>> {
+        self.0.get(id)
+    }
+
+    pub fn follow(
+        &mut self,
+        view: &CallView,
+        pictures: &Pictures,
+        core: &Core,
+        cx: &mut Context<RoomView>,
+    ) {
+        let faces = &mut self.0;
+        faces.retain(|id, _| view.members.iter().any(|member| member.id == *id));
+        for member in &view.members {
+            faces.entry(member.id.clone()).or_insert_with(|| {
+                let face = cx.new(|cx| VideoView::tile(&core.renderer, false, px(TILE_RADIUS), cx));
+                pictures.of(&member.id).show_in(face.read(cx).stream());
+                cx.subscribe(&face, |_, _, _: &ModeChanged, cx| cx.notify())
+                    .detach();
+                face
+            });
+        }
     }
 }
 
@@ -60,46 +74,40 @@ pub enum Phase {
     Leaving,
 }
 
-pub enum CameraState {
-    Off,
-    Starting,
-    /// Running before the call.
-    Ready(Camera),
-    /// Handed to the call.
-    InCall,
-}
-
 pub struct CallPart {
     pub phase: Phase,
-    pub camera: CameraState,
-    /// What the person asked for last. The camera follows as soon as it can.
-    pub camera_wanted: bool,
-    pub microphone_wanted: bool,
-    pub preview: Entity<VideoView>,
-    pub faces: HashMap<ParticipantId, Entity<VideoView>>,
-    relays: Arc<Relays>,
+    /// Why joining did not work, for the lobby.
+    pub problem: Option<SharedString>,
+    pub faces: Faces,
+    /// How well each of the others is heard and seen, and hears and sees this person.
+    readings: Vec<(ParticipantId, LinkStats)>,
+    measuring: Option<Task<()>>,
+    pub demand: Demand,
+    pub pictures: Arc<Pictures>,
     work: Option<Task<()>>,
-    camera_work: Option<Task<()>>,
 }
 
 impl CallPart {
-    pub fn new(core: &Core, cx: &mut App) -> Self {
-        let preview = cx.new(|cx| VideoView::tile(&core.renderer, true, px(TILE_RADIUS), cx));
+    pub fn new() -> Self {
         Self {
             phase: Phase::Out,
-            camera: CameraState::Off,
-            camera_wanted: false,
-            microphone_wanted: true,
-            preview,
-            faces: HashMap::new(),
-            relays: Arc::default(),
+            problem: None,
+            faces: Faces::default(),
+            readings: Vec::new(),
+            measuring: None,
+            demand: Demand::default(),
+            pictures: Arc::default(),
             work: None,
-            camera_work: None,
         }
     }
 
     pub fn is_in(&self) -> bool {
         matches!(self.phase, Phase::In(..))
+    }
+
+    /// On the way into the call, or in it.
+    pub fn is_joining(&self) -> bool {
+        matches!(self.phase, Phase::Joining | Phase::In(..))
     }
 
     pub fn view(&self) -> Option<&CallView> {
@@ -109,31 +117,41 @@ impl CallPart {
         }
     }
 
+    pub fn readings_of(&self, id: &ParticipantId) -> Option<&LinkStats> {
+        let found = self.readings.iter().find(|(whose, _)| whose == id);
+        found.map(|(_, stats)| stats)
+    }
+
     pub fn take(&mut self) -> Option<Arc<Call>> {
         self.work = None;
-        self.camera_work = None;
-        self.camera = CameraState::Off;
-        self.camera_wanted = false;
         match std::mem::replace(&mut self.phase, Phase::Leaving) {
             Phase::In(call, _) => Some(call),
             _ => None,
         }
     }
-
-    pub fn microphone_on(&self) -> bool {
-        match self.view() {
-            Some(view) => view.has_microphone && view.microphone_on,
-            None => self.microphone_wanted,
-        }
-    }
 }
 
 impl RoomView {
-    pub(super) fn is_call_supported(&self) -> bool {
-        self.room.call.transport == CallTransport::Mesh
+    pub(super) fn toggle_camera_enhancement(&mut self, cx: &mut Context<Self>) {
+        let on = !preferences(cx).enhance_cameras;
+        choose(cx, |now| now.enhance_cameras = on);
+        cx.notify();
     }
 
-    pub(super) fn open_lobby(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// What is done to somebody's camera in the room. `None`: there is no picture of them.
+    pub(super) fn enhanced_camera(&self, id: &ParticipantId, cx: &App) -> Option<Mode> {
+        let member = self.call.view()?.members.iter().find(|one| one.id == *id)?;
+        let face = self.call.faces.of(id)?;
+        (member.video && !member.paused).then(|| face.read(cx).mode())
+    }
+
+    /// Only something that a newer server came up with is not.
+    fn is_call_supported(&self) -> bool {
+        self.room.call.transport != CallTransport::Unknown
+    }
+
+    /// `seen`: with the camera on. Otherwise it is as it was the last time.
+    pub(super) fn open_lobby(&mut self, seen: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.call.phase, Phase::Out) || self.leaving {
             return;
         }
@@ -141,14 +159,12 @@ impl RoomView {
             self.inform(words::UNSUPPORTED_CALL, cx);
             return;
         }
-        self.open_sheet(Sheet::Lobby, window, cx);
-    }
-
-    /// Closed without joining: nothing keeps running.
-    pub(super) fn leave_lobby(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.call.phase, Phase::Out) && self.call.camera_wanted {
-            self.toggle_camera(cx);
+        if seen && !self.is_audio_only(cx) {
+            choose(cx, |now| now.call_camera = true);
         }
+        self.dismiss_notice(Subject::Call, cx);
+        self.open_sheet(Sheet::Lobby, window, cx);
+        self.prepare_gear(cx);
     }
 
     pub(super) fn join_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -156,57 +172,47 @@ impl RoomView {
             return;
         }
         self.call.phase = Phase::Joining;
+        self.call.problem = None;
         let core = self.core.clone();
-        let wanted = self.call.microphone_wanted;
-        let relays = self.call.relays.clone();
+        let pictures = self.call.pictures.clone();
+        // What is still being opened follows when it is there.
+        let (microphone, camera) = self.hand_over_gear();
+        let joining = Joining {
+            microphone,
+            microphone_on: self.gear.wanted.microphone,
+            camera,
+            mode: preferences(cx).call_mode,
+            photos: preferences(cx).call_allow_photos,
+        };
         self.call.work = Some(cx.spawn_in(window, async move |this, cx| {
-            // Asked for now, when it is clear what for, and only if it is wanted.
-            let access = if wanted {
-                core.devices.request_access(Device::Microphone).await
-            } else {
-                Access::NotAsked
-            };
-            let microphone =
-                (access == Access::Granted).then(|| core.devices.microphone(&core.engine));
-            // Taken at the last moment: it may have been turned on while the system asked.
-            let camera = this.update(cx, |this, _| match &this.call.camera {
-                CameraState::Ready(_) => {
-                    match std::mem::replace(&mut this.call.camera, CameraState::InCall) {
-                        CameraState::Ready(camera) => Some(camera),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            });
-            let Ok(camera) = camera else { return };
             let (engine, client) = (core.engine.clone(), core.client.clone());
-            let joining = core.runtime.run(async move {
-                Call::join(&engine, &client, microphone, wanted, camera, relays).await
-            });
+            let joining = core
+                .runtime
+                .run(async move { Call::join(&engine, &client, joining, pictures).await });
             let call = match joining.await.unwrap_or(Err(MediaError::Ended)) {
                 Ok(call) => Arc::new(call),
                 Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.call_over(cx);
-                        this.complain(words::media_error(&error), cx);
-                    });
+                    let _ = this.update(cx, |this, cx| this.not_joined(&error, cx));
                     return;
                 }
             };
             let mut views = call.view();
             let view = views.borrow_and_update().clone();
-            let missing = access == Access::Granted && !view.has_microphone;
             let shown = this.update_in(cx, |this, window, cx| {
+                let readings = Self::mirror(call.readings(), cx, |this, readings, _| {
+                    this.call.readings = readings;
+                });
+                this.call.measuring = Some(readings);
+                // Both can be changed until the very end.
+                call.set_mode(preferences(cx).call_mode);
+                call.allow_photos(preferences(cx).call_allow_photos);
                 this.call.phase = Phase::In(call, CallView::default());
+                this.follow_sight(cx);
                 this.show_call(view, cx);
+                this.settle_microphone(cx);
                 this.settle_camera(cx);
                 if this.sheet == Some(Sheet::Lobby) {
                     this.finish_sheet(window, cx);
-                }
-                if wanted && access != Access::Granted {
-                    this.explain_denied(Device::Microphone, cx);
-                } else if missing {
-                    this.complain(words::NO_MICROPHONE, cx);
                 }
                 this.update_awake();
             });
@@ -224,6 +230,17 @@ impl RoomView {
         cx.notify();
     }
 
+    fn not_joined(&mut self, error: &MediaError, cx: &mut Context<Self>) {
+        self.call_over(cx);
+        let text = words::media_error(error);
+        if self.sheet == Some(Sheet::Lobby) {
+            self.call.problem = Some(text.into());
+            self.prepare_gear(cx);
+        } else {
+            self.complain(text, cx);
+        }
+    }
+
     /// Returns whether the call is over.
     fn show_call(&mut self, view: CallView, cx: &mut Context<Self>) -> bool {
         cx.notify();
@@ -236,36 +253,44 @@ impl RoomView {
             }
             return true;
         }
+        let core = self.core.clone();
         self.call
             .faces
-            .retain(|id, _| view.members.iter().any(|member| member.id == *id));
-        for member in &view.members {
-            if !self.call.faces.contains_key(&member.id) {
-                let renderer = self.core.renderer.clone();
-                let face = cx.new(|cx| VideoView::tile(&renderer, false, px(TILE_RADIUS), cx));
-                let relay = self.call.relays.of(&member.id);
-                *relay.0.lock() = Some(face.read(cx).stream().clone());
-                self.call.faces.insert(member.id.clone(), face);
+            .follow(&view, &self.call.pictures, &core, cx);
+        if let Some(popped) = &mut self.popouts.call {
+            popped
+                .picture
+                .faces
+                .follow(&view, &self.call.pictures, &core, cx);
+        }
+        if let Phase::In(_, shown) = &mut self.call.phase {
+            let now = view.microphone.clone();
+            let before = std::mem::replace(shown, view);
+            let strained = before.strain < shown.strain || !before.unreachable && shown.unreachable;
+            let photo = shown.photographed.clone();
+            if let Some((by, _)) = photo.filter(|now| before.photographed.as_ref() != Some(now)) {
+                self.was_photographed(&by, cx);
+            }
+            self.follow_microphone(before.microphone, now, cx);
+            if strained {
+                // The controls may be hidden, and what it means for the call with them.
+                self.touch(cx);
             }
         }
-        let mut lost = false;
-        if let Phase::In(_, shown) = &mut self.call.phase {
-            lost = shown.has_microphone && !view.has_microphone;
-            *shown = view;
-        }
-        if lost {
-            self.complain(words::MICROPHONE_GONE, cx);
-        }
+        self.follow_speaker(cx);
         false
     }
 
     fn call_over(&mut self, cx: &mut Context<Self>) {
         self.call.phase = Phase::Out;
-        self.call.camera = CameraState::Off;
-        self.call.camera_wanted = false;
-        self.call.camera_work = None;
-        self.call.faces.clear();
-        self.call.relays.0.lock().clear();
+        self.release_gear();
+        self.forget_seating();
+        self.call.measuring = None;
+        self.call.demand = Demand::default();
+        self.call.readings.clear();
+        self.call.faces.0.clear();
+        self.call.pictures.0.lock().clear();
+        self.close_popout(Popout::Call, cx);
         self.update_awake();
         self.touch(cx);
         cx.notify();
@@ -275,140 +300,13 @@ impl RoomView {
         let Some(call) = self.call.take() else {
             return;
         };
+        self.release_gear();
+        self.close_popout(Popout::Call, cx);
         let leaving = self.core.runtime.run(async move { call.leave().await });
         self.call.work = Some(cx.spawn(async move |this, cx| {
             leaving.await;
             let _ = this.update(cx, |this, cx| this.call_over(cx));
         }));
         cx.notify();
-    }
-
-    pub(super) fn toggle_microphone(&mut self, cx: &mut Context<Self>) {
-        let Phase::In(call, view) = &self.call.phase else {
-            self.call.microphone_wanted = !self.call.microphone_wanted;
-            cx.notify();
-            return;
-        };
-        if view.has_microphone {
-            call.set_microphone_on(!view.microphone_on);
-            return;
-        }
-        if !self.core.engine.has_microphone() {
-            self.complain(words::NO_MICROPHONE, cx);
-            return;
-        }
-        // Joined without one, because it was off or not allowed then.
-        let call = call.clone();
-        let core = self.core.clone();
-        cx.spawn(async move |this, cx| {
-            if core.devices.request_access(Device::Microphone).await == Access::Granted {
-                let microphone = core.devices.microphone(&core.engine);
-                call.set_microphone(Some(microphone));
-                call.set_microphone_on(true);
-            } else {
-                let _ = this.update(cx, |this, cx| this.explain_denied(Device::Microphone, cx));
-            }
-        })
-        .detach();
-    }
-
-    pub(super) fn toggle_camera(&mut self, cx: &mut Context<Self>) {
-        self.call.camera_wanted = !self.call.camera_wanted;
-        self.settle_camera(cx);
-        cx.notify();
-    }
-
-    /// Brings the camera to where the person wants it. Called again whenever something about
-    /// it has finished.
-    fn settle_camera(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.call.camera_wanted;
-        let state = std::mem::replace(&mut self.call.camera, CameraState::Off);
-        self.call.camera = match (state, &self.call.phase) {
-            (CameraState::Off, Phase::Leaving) => CameraState::Off,
-            (CameraState::Off, _) if wanted => {
-                self.start_camera(cx);
-                CameraState::Starting
-            }
-            (CameraState::Off, _) => CameraState::Off,
-            (CameraState::Starting, _) => CameraState::Starting,
-            (CameraState::Ready(camera), Phase::In(call, _)) if wanted => {
-                call.set_camera(Some(camera));
-                CameraState::InCall
-            }
-            (CameraState::Ready(camera), _) if wanted => CameraState::Ready(camera),
-            (CameraState::Ready(camera), _) => {
-                self.call.camera_work = None;
-                // Closing a camera takes a moment.
-                self.core.runtime.discard(camera);
-                CameraState::Off
-            }
-            (CameraState::InCall, Phase::In(call, _)) if !wanted => {
-                self.call.camera_work = None;
-                call.set_camera(None);
-                CameraState::Off
-            }
-            (CameraState::InCall, _) => CameraState::InCall,
-        };
-    }
-
-    fn start_camera(&mut self, cx: &mut Context<Self>) {
-        let core = self.core.clone();
-        let preview = self.call.preview.read(cx).stream().clone();
-        preview.clear();
-        let (report, mut ends) = mpsc::unbounded();
-        let ended = Arc::new(move |reason: CaptureEnd| {
-            let _ = report.unbounded_send(reason);
-        });
-        self.call.camera_work = Some(cx.spawn(async move |this, cx| {
-            if core.devices.request_access(Device::Camera).await != Access::Granted {
-                let _ = this.update(cx, |this, cx| {
-                    this.camera_off(cx);
-                    this.explain_denied(Device::Camera, cx);
-                });
-                return;
-            }
-            let engine = core.engine.clone();
-            let devices = core.devices;
-            let starting = core
-                .runtime
-                .block(move || devices.camera(&engine, preview, ended));
-            let started = starting.await;
-            let running = this.update(cx, |this, cx| match started {
-                Some(Ok(camera)) => {
-                    this.call.camera = CameraState::Ready(camera);
-                    // `settle_camera` may end this very task: it has nothing left to do then.
-                    this.settle_camera(cx);
-                    cx.notify();
-                }
-                failed => {
-                    this.camera_off(cx);
-                    if let Some(Err(error)) = failed {
-                        tracing::warn!(%error, "the camera did not start");
-                        if let Some(text) = words::capture_error(&error, "Your camera") {
-                            this.complain(text, cx);
-                        }
-                    }
-                }
-            });
-            if running.is_ok() && ends.next().await.is_some() {
-                let _ = this.update(cx, |this, cx| {
-                    if this.call.camera_wanted {
-                        this.toggle_camera(cx);
-                        this.complain("Your camera was disconnected.", cx);
-                    }
-                });
-            }
-        }));
-    }
-
-    fn camera_off(&mut self, cx: &mut Context<Self>) {
-        self.call.camera = CameraState::Off;
-        self.call.camera_wanted = false;
-        cx.notify();
-    }
-
-    fn explain_denied(&mut self, device: Device, cx: &mut Context<Self>) {
-        let page = words::settings_page(device);
-        self.show_notice(words::denied(device).into(), true, Some(page), cx);
     }
 }

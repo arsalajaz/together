@@ -103,6 +103,42 @@ struct Incoming {
     candidate: Option<Candidate>,
 }
 
+/// How large a camera's picture a member of a call sends and wants, from 0, as large as it gets,
+/// to 5, none at all. Not kept by the server, which only passes it on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallQuality {
+    pub send: u8,
+    pub receive: u8,
+    /// How badly the other side's voice and picture arrive.
+    pub congestion: u8,
+    /// The same in more detail, 5 to 7, when the network is the reason. Older apps leave them out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_network: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receive_network: Option<u8>,
+}
+
+/// `call:quality`, as it is sent.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallQualityRequest<'a> {
+    pub session_id: &'a SessionId,
+    pub to: PeerAddress,
+    #[serde(flatten)]
+    pub quality: CallQuality,
+}
+
+/// `call:quality`, as it arrives.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallQualityMessage {
+    pub session_id: SessionId,
+    pub from: PeerAddress,
+    #[serde(flatten)]
+    pub quality: CallQuality,
+}
+
 pub const SIGNAL_EVENTS: [&str; 5] = [
     "webrtc:offer",
     "webrtc:answer",
@@ -193,10 +229,41 @@ pub struct IceServers {
     pub expires_at: Option<u64>,
 }
 
+/// What a member needs to reach the call server (`call:livekit:token`). Good for two minutes.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallServerAccess {
+    pub url: String,
+    pub token: String,
+    /// Everything has to be encrypted with this. The call server never sees it.
+    #[serde(default)]
+    pub e2ee_key: Option<String>,
+}
+
+impl fmt::Debug for CallServerAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let encrypted = self.e2ee_key.is_some();
+        write!(f, "CallServerAccess(encrypted: {encrypted})")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn access_to_the_call_server_shows_nothing_secret() {
+        let access: CallServerAccess = serde_json::from_value(json!({
+            "url": "wss://calls.example", "token": "a.secret.token", "e2eeKey": "a-secret-key",
+        }))
+        .expect("as the server sends it");
+        assert_eq!(access.e2ee_key.as_deref(), Some("a-secret-key"));
+        assert_eq!(format!("{access:?}"), "CallServerAccess(encrypted: true)");
+        let open = json!({ "url": "wss://calls.example", "token": "t", "e2eeKey": null });
+        let open: CallServerAccess = serde_json::from_value(open).expect("without encryption");
+        assert_eq!(open.e2ee_key, None);
+    }
 
     fn signal(body: SignalBody) -> Signal {
         Signal {

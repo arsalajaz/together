@@ -9,6 +9,7 @@
 use crate::MediaError;
 use crate::engine::Timing;
 use crate::sdp;
+use libwebrtc::data_channel::DataChannel;
 use libwebrtc::ice_candidate::IceCandidate;
 use libwebrtc::peer_connection::{
     AnswerOptions, BitrateSettings, IceGatheringState, OfferOptions, PeerConnection,
@@ -38,6 +39,8 @@ pub(crate) enum PeerEvent {
     Signal(SignalBody),
     State(PeerConnectionState),
     Track(TrackEvent),
+    /// The other side opened one.
+    Channel(DataChannel),
 }
 
 /// Attaches the tracks that an answer should send, after the offer was applied.
@@ -85,6 +88,7 @@ pub(crate) struct Peer {
     pub id: u64,
     pc: PeerConnection,
     commands: UnboundedSender<Command>,
+    requested: Arc<AtomicU64>,
 }
 
 impl Peer {
@@ -143,7 +147,14 @@ impl Peer {
                 let _ = events.send((id, PeerEvent::Track(event)));
             }
         })));
+        pc.on_data_channel(Some(Box::new({
+            let events = events.clone();
+            move |channel| {
+                let _ = events.send((id, PeerEvent::Channel(channel)));
+            }
+        })));
 
+        let requests = requested.clone();
         let negotiator = Negotiator {
             id,
             pc: pc.clone(),
@@ -162,11 +173,22 @@ impl Peer {
             disconnected_at: None,
         };
         tokio::spawn(negotiator.run(queue));
-        Ok(Self { id, pc, commands })
+        Ok(Self {
+            id,
+            pc,
+            commands,
+            requested: requests,
+        })
     }
 
     pub fn pc(&self) -> &PeerConnection {
         &self.pc
+    }
+
+    /// Offers again, for a change that the engine does not ask for by itself: another codec.
+    pub fn renegotiate(&self) {
+        let number = self.requested.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.commands.send(Command::Negotiate(number));
     }
 
     /// Handles a message from the other side.
@@ -189,6 +211,7 @@ impl Drop for Peer {
         self.pc.on_ice_gathering_state_change(None);
         self.pc.on_connection_state_change(None);
         self.pc.on_track(None);
+        self.pc.on_data_channel(None);
         self.pc.close();
     }
 }
@@ -227,6 +250,10 @@ impl Negotiator {
                 command = queue.recv() => {
                     let Some(command) = command else { return };
                     if let Err(error) = self.handle(command).await {
+                        // It was closed in the middle of something.
+                        if self.pc.signaling_state() == SignalingState::Closed {
+                            return;
+                        }
                         tracing::warn!(polite = self.polite, %error, "signaling failed");
                     }
                 }

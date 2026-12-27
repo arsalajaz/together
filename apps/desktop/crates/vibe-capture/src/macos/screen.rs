@@ -6,7 +6,10 @@
 
 use super::Portable;
 use crate::screen::fit;
-use crate::{CaptureEnd, CaptureError, ScreenHandlers, ScreenOptions, SourceKind, VideoFrame};
+use crate::{
+    CaptureEnd, CaptureError, Reshaping, Screen, ScreenHandlers, ScreenOptions, SourceKind,
+    VideoFrame,
+};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use futures_channel::oneshot;
@@ -40,6 +43,7 @@ use vibe_render::PixelBuffer;
 const BUFFERS: isize = 6;
 
 /// What the person picked. Nothing is captured yet.
+#[derive(Clone)]
 pub struct ScreenPick {
     filter: Portable<Retained<SCContentFilter>>,
     kind: SourceKind,
@@ -204,9 +208,17 @@ impl Drop for Picking {
 struct Shared {
     /// `None` after the capture was dropped: whatever the system still delivers goes nowhere.
     handlers: Mutex<Option<ScreenHandlers>>,
+    form: Mutex<Form>,
+}
+
+/// What frames look like now.
+#[derive(Clone, Copy, PartialEq)]
+struct Form {
     options: ScreenOptions,
-    /// The size that frames have now, to notice when a window was resized.
-    size: Mutex<(u32, u32)>,
+    /// How large the window or display is, in pixels.
+    source: (f64, f64),
+    /// How large its frames are.
+    size: (u32, u32),
 }
 
 define_class!(
@@ -305,23 +317,21 @@ impl Receiver {
 
     /// A window that changes its shape gets frames of that shape, instead of black bars.
     fn follow_size(&self, stream: &SCStream, source: (f64, f64)) {
-        let shared = self.ivars();
         if source.0 < 2.0 || source.1 < 2.0 {
             return;
         }
-        let wanted = fit(source, shared.options.max_size);
-        let mut size = shared.size.lock();
+        let mut form = self.ivars().form.lock();
+        form.source = source;
+        let (size, wanted) = (form.size, fit(source, form.options.max_size));
         // Rounding moves it by a pixel or two all the time.
         if wanted.0.abs_diff(size.0) <= 4 && wanted.1.abs_diff(size.1) <= 4 {
             return;
         }
-        *size = wanted;
+        form.size = wanted;
         // SAFETY: the stream runs; it takes over the new configuration when it can.
         unsafe {
-            stream.updateConfiguration_completionHandler(
-                &configuration(shared.options, wanted),
-                None,
-            );
+            stream
+                .updateConfiguration_completionHandler(&configuration(form.options, wanted), None);
         }
     }
 
@@ -426,23 +436,23 @@ impl ScreenCapture {
         handlers: ScreenHandlers,
     ) -> Result<Self, CaptureError> {
         let (capture, started) = Self::begin(&pick, options, handlers)?;
-        match started.await {
-            Ok(None) => Ok(capture),
-            Ok(Some(error)) => Err(error),
-            Err(_) => Err(CaptureError::System("no answer".into())),
-        }
+        accepted(started.await).map(|()| capture)
     }
 
     fn begin(
         pick: &ScreenPick,
         options: ScreenOptions,
         handlers: ScreenHandlers,
-    ) -> Result<(Self, oneshot::Receiver<Option<CaptureError>>), CaptureError> {
-        let size = fit(pick.size(), options.max_size);
+    ) -> Result<(Self, Answered), CaptureError> {
+        let source = pick.size();
+        let size = fit(source, options.max_size);
         let receiver = Receiver::alloc().set_ivars(Arc::new(Shared {
             handlers: Mutex::new(Some(handlers)),
-            options,
-            size: Mutex::new(size),
+            form: Mutex::new(Form {
+                options,
+                source,
+                size,
+            }),
         }));
         // SAFETY: `init` of NSObject.
         let receiver: Retained<Receiver> = unsafe { msg_send![super(receiver), init] };
@@ -466,22 +476,73 @@ impl ScreenCapture {
             }
             stream
         };
-        let (tx, started) = oneshot::channel();
-        let tx = Mutex::new(Some(tx));
-        let done = RcBlock::new(move |error: *mut NSError| {
-            // SAFETY: null, or an error that lives during this call.
-            let error = unsafe { error.as_ref() }.map(explain);
-            if let Some(tx) = tx.lock().take() {
-                let _ = tx.send(error);
-            }
-        });
-        // SAFETY: the block may be called from any thread: it holds a mutex and a channel.
+        let (done, started) = answer();
+        // SAFETY: about the block see `answer`.
         unsafe { stream.startCaptureWithCompletionHandler(Some(&done)) };
         let capture = Self {
             stream: Portable(stream),
             receiver: Portable(receiver),
         };
         Ok((capture, started))
+    }
+}
+
+/// Gets what the system says when it has done something: nothing, or why it could not.
+type Answered = oneshot::Receiver<Option<CaptureError>>;
+
+fn accepted(answer: Result<Option<CaptureError>, oneshot::Canceled>) -> Result<(), CaptureError> {
+    match answer {
+        Ok(None) => Ok(()),
+        Ok(Some(error)) => Err(error),
+        Err(_) => Err(CaptureError::System("no answer".into())),
+    }
+}
+
+/// A block that the system calls with an error or null, from any thread: it holds a mutex and a
+/// channel.
+fn answer() -> (RcBlock<dyn Fn(*mut NSError)>, Answered) {
+    let (tx, answered) = oneshot::channel();
+    let tx = Mutex::new(Some(tx));
+    let done = RcBlock::new(move |error: *mut NSError| {
+        // SAFETY: null, or an error that lives during this call.
+        let error = unsafe { error.as_ref() }.map(explain);
+        if let Some(tx) = tx.lock().take() {
+            let _ = tx.send(error);
+        }
+    });
+    (done, answered)
+}
+
+impl Screen for ScreenCapture {
+    fn reshape(&mut self, max_size: (u32, u32), fps: u32) -> Reshaping {
+        let shared = self.receiver.0.ivars().clone();
+        let (before, wanted) = {
+            let mut form = shared.form.lock();
+            let before = *form;
+            form.options.max_size = max_size;
+            form.options.fps = fps;
+            form.size = fit(form.source, max_size);
+            (before, *form)
+        };
+        let (done, answered) = answer();
+        let configuration = configuration(wanted.options, wanted.size);
+        // SAFETY: the stream runs, or says that it does not. About the block see `answer`.
+        unsafe {
+            self.stream
+                .0
+                .updateConfiguration_completionHandler(&configuration, Some(&done));
+        }
+        Box::pin(async move {
+            let result = accepted(answered.await);
+            if result.is_err() {
+                let mut form = shared.form.lock();
+                // Unless something else has changed it since.
+                if *form == wanted {
+                    *form = before;
+                }
+            }
+            result
+        })
     }
 }
 

@@ -229,6 +229,7 @@ export class PresenterSession {
           sessionId: this.sessionIdValue,
           quality: this.quality,
           audio: this.audioEnabled && this.hasAudio,
+          source,
         })
         .catch(() => undefined);
     }

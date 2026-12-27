@@ -2,6 +2,7 @@ import {
   AppError,
   DEFAULT_QUALITY_SETTINGS,
   LIMITS,
+  PAIRING_CODE_TTL_MS,
   createCommandId,
   type ErrorCode,
 } from "@vibe/shared";
@@ -272,6 +273,174 @@ describe("leaving, ownership and session restoration", () => {
   });
 });
 
+describe("pairing an extension with the Vibe app", () => {
+  /** Two people, so that a room for two is full, and Alice's extension. */
+  function paired() {
+    const t = createTestService();
+    const alice = t.create();
+    const bob = t.join(alice.grant.roomId);
+    const extension = t.redeem(t.service.createPairing(alice.ctx).code);
+    return { t, alice, bob, extension, room: () => t.repository.get(alice.grant.roomId)! };
+  }
+
+  it("connects the extension as the same person, in a room that is full", () => {
+    const { t, alice, extension, room } = paired();
+    expect(extension.grant.participantId).toBe(alice.grant.participantId);
+    expect(room().participants.size).toBe(2);
+    expect(extension.grant.state.participants[0]!.clients).toEqual(["web", "extension"]);
+    expect(t.sink.named("participant:joined")).toHaveLength(1); // Bob
+    t.service.changeMode(extension.ctx, "netflix");
+    expect(room().mode).toBe("netflix");
+  });
+
+  it("makes codes that are easy to type, and work once", () => {
+    const t = createTestService();
+    const { ctx } = t.create();
+    const { code, expiresAt } = t.service.createPairing(ctx);
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/);
+    expect(expiresAt).toBe(t.clock.now() + PAIRING_CODE_TTL_MS);
+    t.redeem(code);
+    expectCode(() => t.redeem(code), "PAIRING_INVALID");
+  });
+
+  it("refuses codes that ran out, were replaced, withdrawn or never existed", () => {
+    const t = createTestService();
+    const { ctx } = t.create();
+    expectCode(() => t.redeem("00000000"), "PAIRING_INVALID");
+
+    const old = t.service.createPairing(ctx);
+    t.clock.advance(PAIRING_CODE_TTL_MS);
+    expectCode(() => t.redeem(old.code), "PAIRING_INVALID");
+
+    const first = t.service.createPairing(ctx);
+    const second = t.service.createPairing(ctx);
+    expectCode(() => t.redeem(first.code), "PAIRING_INVALID");
+    t.service.endPairing(ctx);
+    expectCode(() => t.redeem(second.code), "PAIRING_INVALID");
+  });
+
+  it("does not let a code outlive its owner or its room", () => {
+    const { t, alice, bob, room } = paired();
+    const forBob = t.service.createPairing(bob.ctx);
+    t.service.leave(bob.ctx);
+    expectCode(() => t.redeem(forBob.code), "PAIRING_INVALID");
+    const forAlice = t.service.createPairing(alice.ctx);
+    t.service.shutdown();
+    expect(room()).toBeUndefined();
+    expectCode(() => t.redeem(forAlice.code), "PAIRING_INVALID");
+  });
+
+  it("keeps the extension's token to extensions, also after a refresh", () => {
+    const { t, alice, extension } = paired();
+    const { roomId } = alice.grant;
+    const refreshed = t.service.refreshSession(extension.ctx).sessionToken;
+    for (const token of [extension.grant.sessionToken, refreshed]) {
+      expectCode(() => t.resume(roomId, token, "web"), "SESSION_INVALID");
+    }
+    expect(t.sink.evictions).toEqual([]); // Nobody lost their connection to the attempt.
+    // It comes back after a break, still for extensions only.
+    t.service.detachSocket(extension.ctx.socketId);
+    const back = t.resume(roomId, refreshed, "extension");
+    expect(back.grant.participantId).toBe(alice.grant.participantId);
+    expectCode(() => t.resume(roomId, back.grant.sessionToken, "web"), "SESSION_INVALID");
+  });
+
+  it("only gives codes to somebody's own client", () => {
+    const { t, extension } = paired();
+    expectCode(() => t.service.createPairing(extension.ctx), "FORBIDDEN");
+  });
+
+  it("disconnects the extension from the app, and its token with it", () => {
+    const { t, alice, extension, room } = paired();
+    t.service.startScreen(extension.ctx, {
+      source: "tab",
+      audio: true,
+      quality: DEFAULT_QUALITY_SETTINGS,
+    });
+    t.service.endPairing(alice.ctx);
+    expect(t.sink.evictions.map((e) => e.socketId)).toEqual([extension.ctx.socketId]);
+    expect(room().screen.status).toBe("idle");
+    expect(t.service.getPublicState(alice.grant.roomId)!.participants).toMatchObject([
+      { displayName: "Alice", status: "connected", clients: ["web"] },
+      { displayName: "Bob" },
+    ]);
+    expectCode(
+      () => t.resume(alice.grant.roomId, extension.grant.sessionToken, "extension"),
+      "SESSION_INVALID",
+    );
+    t.service.endPairing(alice.ctx); // Twice is harmless.
+    // A new code connects it again.
+    const again = t.redeem(t.service.createPairing(alice.ctx).code);
+    expect(again.grant.participantId).toBe(alice.grant.participantId);
+  });
+
+  it("lets the extension take itself out, never its person", () => {
+    for (const how of ["endPairing", "leave"] as const) {
+      const { t, alice, extension, room } = paired();
+      t.service[how](extension.ctx);
+      expect(room().participants.size).toBe(2);
+      expect(t.service.contextFor(extension.ctx.socketId)).toBeNull();
+      expect(t.sink.evictions).toEqual([]);
+      expectCode(
+        () => t.resume(alice.grant.roomId, extension.grant.sessionToken, "extension"),
+        "SESSION_INVALID",
+      );
+    }
+  });
+
+  it("replaces the extension that was paired before", () => {
+    const { t, alice, extension } = paired();
+    const other = t.redeem(t.service.createPairing(alice.ctx).code);
+    expect(t.sink.evictions).toMatchObject([
+      { socketId: extension.ctx.socketId, error: { code: "SESSION_ACTIVE" } },
+    ]);
+    expectCode(
+      () => t.resume(alice.grant.roomId, extension.grant.sessionToken, "extension"),
+      "SESSION_INVALID",
+    );
+    expect(t.service.contextFor(other.ctx.socketId)).not.toBeNull();
+  });
+
+  it("leaves with its person, and does not keep the place of an app that is gone", () => {
+    const left = paired();
+    left.t.service.leave(left.alice.ctx);
+    expect(left.t.sink.evictions).toMatchObject([
+      { socketId: left.extension.ctx.socketId, error: { code: "SESSION_INVALID" } },
+    ]);
+
+    const { t, alice, extension, room } = paired();
+    t.service.detachSocket(alice.ctx.socketId);
+    t.clock.advance(t.config.rooms.participantGraceMs - 1);
+    t.service.sweep();
+    expect(room().participants.size).toBe(2);
+    // Back in time: the clock starts again the next time.
+    const back = t.resume(alice.grant.roomId, alice.grant.sessionToken);
+    t.clock.advance(t.config.rooms.participantGraceMs);
+    t.service.sweep();
+    expect(room().participants.size).toBe(2);
+    t.service.detachSocket(back.ctx.socketId);
+    t.clock.advance(t.config.rooms.participantGraceMs);
+    t.service.sweep();
+    expect(room().participants.size).toBe(1);
+    expect(t.sink.evictions.at(-1)).toMatchObject({ socketId: extension.ctx.socketId });
+  });
+
+  it("still lets a website's extension keep the place while its page is closed", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    t.join(grant.roomId);
+    t.resume(grant.roomId, grant.sessionToken, "extension");
+    t.service.detachSocket(ctx.socketId);
+    t.clock.advance(t.config.rooms.participantGraceMs * 2);
+    t.service.sweep();
+    expect(t.repository.get(grant.roomId)!.participants.size).toBe(2);
+    expectCode(
+      () => t.service.endPairing(t.resume(grant.roomId, grant.sessionToken, "extension").ctx),
+      "FORBIDDEN",
+    );
+  });
+});
+
 describe("room expiration", () => {
   it("keeps an empty room (and identities) until it expires", () => {
     const t = createTestService({
@@ -346,6 +515,27 @@ describe("viewing modes and screen sharing", () => {
           quality: DEFAULT_QUALITY_SETTINGS,
         }) && t.service.stopScreen(ctx, "AAAAAAAAAAAAAAAA"),
       "NO_ACTIVE_SESSION",
+    );
+  });
+
+  it("tells what is shared after the source changed, and lets older clients leave it out", () => {
+    const t = createTestService();
+    const { grant, ctx } = t.create();
+    const bob = t.join(grant.roomId);
+    const { sessionId } = t.service.startScreen(ctx, {
+      source: "window",
+      audio: true,
+      quality: DEFAULT_QUALITY_SETTINGS,
+    });
+    const update = { sessionId: sessionId!, quality: DEFAULT_QUALITY_SETTINGS };
+    const changed = t.service.updateScreenQuality(ctx, { ...update, source: "screen" });
+    expect(changed).toMatchObject({ source: "screen", audio: true, sessionId });
+    const later = t.service.updateScreenQuality(ctx, { ...update, audio: false });
+    expect(later).toMatchObject({ source: "screen", audio: false, sessionId });
+    expect(t.service.getPublicState(grant.roomId)!.screen).toEqual(later);
+    expectCode(
+      () => t.service.updateScreenQuality(bob.ctx, { ...update, source: "tab" }),
+      "FORBIDDEN",
     );
   });
 

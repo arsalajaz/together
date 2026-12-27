@@ -7,6 +7,7 @@ pub mod chat;
 pub mod error;
 pub mod ids;
 pub mod invite;
+pub mod playback;
 pub mod quality;
 pub mod room;
 pub mod signaling;

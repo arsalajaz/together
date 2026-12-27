@@ -13,6 +13,7 @@ pub enum ErrorCode {
     SessionInvalid,
     SessionExpired,
     SessionActive,
+    PairingInvalid,
     AlreadyInRoom,
     NotInRoom,
     ParticipantNotFound,
@@ -72,6 +73,7 @@ impl ErrorCode {
                 "Your place in the room has expired. Join again with the link."
             }
             Self::SessionActive => "This session was opened somewhere else.",
+            Self::PairingInvalid => "That code isn’t right, or it has run out. Get a new one.",
             Self::AlreadyInRoom => "You’re already in a room.",
             Self::NotInRoom => "Join a room first.",
             Self::ParticipantNotFound => "That person is no longer in the room.",

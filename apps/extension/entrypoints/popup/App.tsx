@@ -1,4 +1,4 @@
-import type { Participant, RoomState } from "@vibe/shared";
+import { pairingCodeSchema, type Participant, type RoomState } from "@vibe/shared";
 import { Badge } from "@vibe/ui/components/badge";
 import { Button } from "@vibe/ui/components/button";
 import { Input } from "@vibe/ui/components/input";
@@ -16,6 +16,7 @@ import {
   PuzzleIcon,
   RefreshCwIcon,
   TvIcon,
+  UnplugIcon,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { WEB_URL, roomUrl } from "@/lib/config";
@@ -97,6 +98,8 @@ function StartView({
 }) {
   const [name, setName] = useState("");
   const [link, setLink] = useState("");
+  const [code, setCode] = useState("");
+  const complete = pairingCodeSchema.safeParse(code).success;
   const onNetflix = isNetflixUrl(tab?.url);
 
   useEffect(() => {
@@ -119,6 +122,11 @@ function StartView({
     if (!roomId) return;
     await saveDisplayName(name.trim());
     await run("join", { type: "popup:join-room", roomId, displayName: name.trim() });
+  }
+
+  async function pair(event: FormEvent) {
+    event.preventDefault();
+    if (complete) await run("pair", { type: "popup:pair", code });
   }
 
   if (reconnecting) {
@@ -165,6 +173,29 @@ function StartView({
             Join
           </Button>
         </div>
+      </form>
+      <form onSubmit={(e) => void pair(e)} className="flex flex-col gap-1.5 border-t pt-4">
+        <Label htmlFor="popup-code">In a room with the Vibe app?</Label>
+        <div className="flex gap-2">
+          <Input
+            id="popup-code"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="XXXX-XXXX"
+            className="font-mono uppercase placeholder:normal-case"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={24}
+            aria-describedby="popup-code-help"
+          />
+          <Button type="submit" variant="secondary" disabled={!complete || busy !== null}>
+            {busy === "pair" && <LoaderCircleIcon className="animate-spin" />}
+            Connect
+          </Button>
+        </div>
+        <p id="popup-code-help" className="text-xs text-muted-foreground">
+          Type the code the app shows you. You stay one person in the room.
+        </p>
       </form>
       <Button variant="ghost" size="sm" asChild>
         <a href={WEB_URL} target="_blank" rel="noreferrer">
@@ -245,22 +276,29 @@ function RoomView({
         <ShareSection state={state} room={room} tab={tab} busy={busy} run={run} />
       )}
 
-      <footer className="flex gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          className="flex-1"
-          onClick={() => void run("open", { type: "popup:open-web" })}
-        >
-          <ExternalLinkIcon /> Open web app
-        </Button>
+      <footer className="flex items-center gap-2">
+        {session.paired ? (
+          <p className="flex-1 text-xs text-muted-foreground" data-testid="popup-paired">
+            Connected to the Vibe app
+          </p>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="flex-1"
+            onClick={() => void run("open", { type: "popup:open-web" })}
+          >
+            <ExternalLinkIcon /> Open web app
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"
           onClick={() => void run("leave", { type: "popup:leave" })}
           disabled={busy !== null}
         >
-          <LogOutIcon /> Leave
+          {session.paired ? <UnplugIcon /> : <LogOutIcon />}{" "}
+          {session.paired ? "Disconnect" : "Leave"}
         </Button>
       </footer>
     </div>
@@ -424,7 +462,7 @@ function ShareSection({
       {otherPresenter ? (
         <p className="text-xs text-muted-foreground">
           {room.screen.presenterId === me
-            ? "You’re sharing from the web app."
+            ? `You’re sharing from the ${state.session.paired ? "Vibe" : "web"} app.`
             : `${presenterName} is presenting.`}
         </p>
       ) : (

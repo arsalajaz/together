@@ -103,16 +103,21 @@ pub fn cameras() -> Vec<CameraInfo> {
         )
         .devices()
     };
-    devices
-        .iter()
-        // SAFETY: only reads two names.
-        .map(|device| unsafe {
-            CameraInfo {
-                id: device.uniqueID().to_string(),
-                name: device.localizedName().to_string(),
-            }
-        })
-        .collect()
+    // SAFETY: only reads two names.
+    let info = |device: &AVCaptureDevice| unsafe {
+        CameraInfo {
+            id: device.uniqueID().to_string(),
+            name: device.localizedName().to_string(),
+        }
+    };
+    // SAFETY: only asks for an object.
+    let default =
+        unsafe { AVCaptureDevice::defaultDeviceWithMediaType(Device::Camera.media_type()) };
+    let default = default.as_deref().map(info);
+    let mut found: Vec<_> = devices.iter().map(|device| info(&device)).collect();
+    // Stable: the others stay as the system sorts them.
+    found.sort_by_key(|camera| Some(camera) != default.as_ref());
+    found
 }
 
 type Handlers = Arc<Mutex<Option<CameraHandlers>>>;

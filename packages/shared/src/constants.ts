@@ -19,6 +19,8 @@ export const LIMITS = {
    * microphone to everyone else, so upload and encoder work grow with each member.
    */
   callMembersMax: 8,
+  /** Characters of the code that connects the extension to the Vibe app (40 random bits). */
+  pairingCodeLength: 8,
   /** Longest chat message, in characters. */
   chatMessageMaxLength: 500,
   /** Chat messages a room remembers (the oldest are dropped). Kept in server memory only. */
@@ -40,6 +42,12 @@ export const DEFAULTS = {
   sessionTtlMinutes: 240,
   bufferingHoldTimeoutSeconds: 30,
 } as const;
+
+/** Without I, L, O and U: nothing in a code can be mistaken for something else. */
+export const PAIRING_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/** How long a code can be used. It works once. */
+export const PAIRING_CODE_TTL_MS = 5 * 60_000;
 
 /** Display name used when a participant does not supply one. */
 export const DEFAULT_DISPLAY_NAME = "Guest";

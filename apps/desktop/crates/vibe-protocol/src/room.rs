@@ -1,4 +1,5 @@
 use crate::ids::{ParticipantId, RoomId, SessionId, SessionToken};
+use crate::playback::PlaybackState;
 use crate::quality::QualitySettings;
 use serde::{Deserialize, Serialize};
 
@@ -36,9 +37,30 @@ pub struct Participant {
     pub status: ParticipantStatus,
     pub clients: Vec<ClientKind>,
     pub joined_at: u64,
+    /// How their Netflix player is doing. All off while the room shares screens.
+    #[serde(default)]
+    pub playback: PlaybackStatus,
+}
+
+/// What somebody's browser extension reports about their player.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlaybackStatus {
+    /// A page with a player is open.
+    pub available: bool,
+    /// It has loaded what the room watches, and can play.
+    pub ready: bool,
+    pub buffering: bool,
+    pub title: Option<String>,
+    /// How far it is from where the room is, in milliseconds. Positive: ahead.
+    pub drift_ms: Option<f64>,
 }
 
 impl Participant {
+    pub fn has_extension(&self) -> bool {
+        self.clients.contains(&ClientKind::Extension)
+    }
+
     /// Can receive media: connected through a client that watches and calls.
     pub fn is_reachable(&self) -> bool {
         self.status == ParticipantStatus::Connected && self.clients.contains(&ClientKind::Web)
@@ -50,7 +72,18 @@ impl Participant {
 pub struct RoomSettings {
     pub max_participants: u32,
     pub locked: bool,
+    /// Only the owner decides what is watched, and plays, pauses or seeks.
     pub host_only_controls: bool,
+    /// Pause everyone while somebody's video loads.
+    #[serde(default = "yes")]
+    pub sync_buffering: bool,
+    /// Correct players that drift apart.
+    #[serde(default = "yes")]
+    pub auto_sync: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +166,13 @@ impl CallState {
     }
 }
 
+fn smallest_room() -> u32 {
+    SMALLEST_ROOM
+}
+
+/// A room for one makes no sense.
+pub const SMALLEST_ROOM: u32 = 2;
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomState {
@@ -142,7 +182,13 @@ pub struct RoomState {
     pub participants: Vec<Participant>,
     pub screen: ScreenState,
     pub call: CallState,
+    /// What everybody watches while the room is on Netflix.
+    #[serde(default)]
+    pub playback: PlaybackState,
     pub settings: RoomSettings,
+    /// The largest `max_participants` this server accepts.
+    #[serde(default = "smallest_room")]
+    pub participant_limit: u32,
     /// Grows with every change. An older snapshot never replaces a newer one.
     pub revision: u64,
     /// Server clock when this snapshot was made, in milliseconds.
@@ -241,6 +287,45 @@ mod tests {
                 .is_reachable()
         );
         assert_eq!(room.call.transport, CallTransport::Mesh);
+        assert!(!room.participants[0].playback.available);
+        assert!(!room.participants[0].has_extension());
+        assert_eq!(room.participant_limit, 8);
+    }
+
+    #[test]
+    fn reads_every_setting_and_does_without_the_newer_ones() {
+        let mut value = sample();
+        value["settings"]["syncBuffering"] = json!(false);
+        value["settings"]["autoSync"] = json!(false);
+        let room: RoomState = serde_json::from_value(value.clone()).expect("parses");
+        assert!(!room.settings.sync_buffering && !room.settings.auto_sync);
+        for field in ["syncBuffering", "autoSync"] {
+            value["settings"]
+                .as_object_mut()
+                .expect("an object")
+                .remove(field);
+        }
+        value
+            .as_object_mut()
+            .expect("an object")
+            .remove("participantLimit");
+        let room: RoomState = serde_json::from_value(value).expect("parses");
+        assert!(room.settings.sync_buffering && room.settings.auto_sync);
+        assert_eq!(room.participant_limit, SMALLEST_ROOM);
+    }
+
+    #[test]
+    fn reads_how_a_player_is_doing() {
+        let mut value = sample();
+        value["participants"][0]["clients"] = json!(["web", "extension"]);
+        value["participants"][0]["playback"] = json!({
+            "available": true, "ready": true, "buffering": false, "mediaId": "81234567",
+            "title": "A film", "driftMs": -240.5, "updatedAt": 4
+        });
+        let room: RoomState = serde_json::from_value(value).expect("parses");
+        let person = &room.participants[0];
+        assert!(person.has_extension() && person.playback.ready);
+        assert_eq!(person.playback.drift_ms, Some(-240.5));
     }
 
     #[test]

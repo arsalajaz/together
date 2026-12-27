@@ -1,6 +1,7 @@
 //! The participant's session: joining, resuming after a reconnect, and leaving.
 
 use crate::chat::ChatLog;
+use crate::clock::Clock;
 use crate::config::ServerConfig;
 use crate::socket::{Socket, SocketConfig, SocketEvent};
 use parking_lot::Mutex;
@@ -9,9 +10,11 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::AbortHandle;
 use vibe_protocol::chat::{ChatBroadcast, ChatHistory, ChatMessage};
+use vibe_protocol::playback::PlaybackState;
 use vibe_protocol::room::{
-    CallState, RoomPreview, RoomState, ScreenState, SessionGrant, SessionRefresh,
+    CallState, PlaybackStatus, RoomPreview, RoomState, ScreenState, SessionGrant, SessionRefresh,
 };
 use vibe_protocol::signaling::Signal;
 use vibe_protocol::{AppError, ErrorCode, ParticipantId, RoomId, SessionToken, validate_chat_text};
@@ -20,6 +23,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ENTER_TIMEOUT: Duration = Duration::from_secs(8);
 const LEAVE_TIMEOUT: Duration = Duration::from_secs(2);
 const RESUME_RETRY: Duration = Duration::from_secs(2);
+const CLOCK_TIMEOUT: Duration = Duration::from_secs(5);
+const CLOCK_BURST: Duration = Duration::from_millis(250);
+const CLOCK_PAUSE: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionStatus {
@@ -41,6 +47,8 @@ pub enum ClientEvent {
     Signal(Signal),
     /// A call member's wishes for the camera we send them (`call:quality`).
     CallQuality(Value),
+    /// The way to the server was measured: see [`RoomClient::round_trip_ms`].
+    Clock,
     /// Back in the same room, as the same participant, after a reconnect.
     Resumed,
     /// No longer in the room: left (`None`), or why the session ended.
@@ -67,8 +75,9 @@ struct State {
     epoch: u64,
     room: Option<Arc<RoomState>>,
     chat: ChatLog,
-    /// Server clock minus ours, in milliseconds.
-    clock_offset: i64,
+    clock: Clock,
+    /// Asks the server for the time now and then.
+    timing: Option<AbortHandle>,
     subscribers: Vec<mpsc::UnboundedSender<ClientEvent>>,
 }
 
@@ -144,7 +153,8 @@ impl RoomClient {
             epoch: 0,
             room: None,
             chat: ChatLog::default(),
-            clock_offset: 0,
+            clock: Clock::default(),
+            timing: None,
             subscribers: Vec::new(),
         };
         Self {
@@ -191,8 +201,18 @@ impl RoomClient {
 
     /// The server's clock now, in milliseconds. Its expiry times are measured on it.
     pub fn server_now(&self) -> u64 {
-        let offset = self.inner.state.lock().clock_offset;
-        now_ms().saturating_add_signed(offset)
+        let offset = self.inner.state.lock().clock.offset();
+        (now_ms() + offset).max(0.0) as u64
+    }
+
+    /// How long a message to the server and its answer take, in milliseconds.
+    pub fn round_trip_ms(&self) -> Option<f64> {
+        self.inner.state.lock().clock.round_trip()
+    }
+
+    /// The server's clock minus ours, in milliseconds.
+    pub fn clock_offset_ms(&self) -> f64 {
+        self.inner.state.lock().clock.offset()
     }
 
     // --- Entering and leaving -------------------------------------------------------------
@@ -419,6 +439,26 @@ impl RoomClient {
                     state.update_room(|room| room.call = call);
                 }
             }
+            "netflix:state" | "netflix:sync:response" => {
+                if let Some(playback) = field::<PlaybackState>(&data, "state")
+                    && let Some(room) = &state.room
+                    && playback.revision >= room.playback.revision
+                {
+                    state.update_room(|room| room.playback = playback);
+                }
+            }
+            // Sent by itself, because it changes far more often than the rest of the room.
+            "participant:ready" => {
+                let id = field::<ParticipantId>(&data, "participantId");
+                let playback = field::<PlaybackStatus>(&data, "playback");
+                if let (Some(id), Some(playback)) = (id, playback) {
+                    state.update_room(|room| {
+                        if let Some(person) = room.participants.iter_mut().find(|p| p.id == id) {
+                            person.playback = playback;
+                        }
+                    });
+                }
+            }
             "chat:message" => {
                 if let Ok(ChatBroadcast { message }) = read(data)
                     && state.chat.merge([message])
@@ -497,7 +537,11 @@ impl RoomClient {
             if state.epoch != epoch {
                 return false;
             }
-            state.clock_offset = grant.state.server_time as i64 - now_ms() as i64;
+            state.clock.begin(grant.state.server_time as f64, now_ms());
+            let asking = tokio::spawn(keep_time(Arc::downgrade(&self.inner), epoch));
+            if let Some(before) = state.timing.replace(asking.abort_handle()) {
+                before.abort();
+            }
             state.session = Some(Session {
                 room_id: grant.room_id,
                 participant_id: grant.participant_id,
@@ -576,15 +620,38 @@ async fn keep_fresh(inner: Weak<Inner>, epoch: u64) {
     }
 }
 
+/// Asks for the server's time: a few times right away, then now and then.
+async fn keep_time(inner: Weak<Inner>, epoch: u64) {
+    for asked in 0u32.. {
+        let Some(inner) = inner.upgrade() else { return };
+        let client = RoomClient { inner };
+        if client.inner.state.lock().epoch != epoch {
+            return;
+        }
+        let sent = now_ms();
+        let answer = client.request::<Value>("clock:ping", json!({ "t0": sent }));
+        if let Ok(Ok(answer)) = tokio::time::timeout(CLOCK_TIMEOUT, answer).await
+            && let Some(server) = answer["serverTime"].as_f64()
+        {
+            let now = now_ms();
+            let mut state = client.inner.state.lock();
+            state.clock.sample(sent, server, now);
+            state.emit(ClientEvent::Clock);
+        }
+        drop(client);
+        tokio::time::sleep(if asked < 5 { CLOCK_BURST } else { CLOCK_PAUSE }).await;
+    }
+}
+
 /// A third of what is left, between 30 s and 30 min.
 fn refresh_delay(remaining_ms: u64) -> Duration {
     Duration::from_millis((remaining_ms / 3).clamp(30_000, 30 * 60_000))
 }
 
-fn now_ms() -> u64 {
+fn now_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+        .map_or(0.0, |d| d.as_secs_f64() * 1_000.0)
 }
 
 fn read<T: DeserializeOwned>(data: Value) -> Result<T, AppError> {

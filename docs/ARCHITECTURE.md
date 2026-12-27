@@ -69,6 +69,7 @@ Every client-to-server event carries a payload validated by Zod and returns an a
 
 - `room:create/join/resume/leave/preview`, `room:mode:change`, `room:settings:update`, `room:owner:transfer`, `room:lock`, `session:refresh`, `clock:ping`
 - `participant:update/remove`
+- `pairing:create/redeem/end` (the desktop app and its browser extension)
 - `netflix:media:change/play/pause/seek/rate:change/buffering:start/buffering:end/ready/sync:request`
 - `screen:start/stop/presenter:change/quality:update`
 - `call:join/leave/media:update`, `call:livekit:token`
@@ -137,6 +138,7 @@ A plain text chat per room, kept **in the server's memory only**: no database, n
 - The **offscreen document** owns the long-lived state: the room socket, tab capture and peer connections. Closing the popup changes nothing, and service-worker suspension does not drop the room.
 - The **background worker** only routes validated messages, creates the offscreen document on demand, obtains tab-capture stream ids, and keeps the minimum metadata needed to recover (room id, session token, Netflix tab id, sharing tab id) in `chrome.storage.session`. That storage is memory-only and not readable by content scripts.
 - The **bridge content script** runs only on the configured web-app origin. It carries `window.postMessage` traffic between the page and the extension (`ping`, `session:handoff`, `session:get`, `session:clear`, `netflix:open`) and pushes extension status to the page.
+- With the **desktop app** there is no page to hand over a session. The app shows a one-time code from the server, and the popup exchanges it for a session of the same participant (`pairing:create`, `pairing:redeem`). From then on everything above works the same, except that web pages see a paired extension as not connected and cannot give it another room.
 - The **Netflix content script** runs the `SyncController` with the `NetflixAdapter`, but only while the room is in Netflix mode and the tab is the room's Netflix tab. A small **page-world script** performs seeks through Netflix's own player object, because setting `currentTime` directly breaks Netflix's player.
 
 Every message crossing a context boundary is validated with Zod (`apps/extension/lib/messages.ts`, `packages/shared/src/extension-protocol.ts`).

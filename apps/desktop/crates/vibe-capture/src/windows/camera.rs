@@ -120,7 +120,7 @@ fn info(device: &IMFActivate) -> Option<CameraInfo> {
     })
 }
 
-/// The cameras that are connected now.
+/// The cameras that are connected now. The first one is used when no other is chosen.
 pub fn cameras() -> Vec<CameraInfo> {
     let list = MediaFoundation::new()
         .and_then(|_running| Ok(devices()?.iter().filter_map(info).collect::<Vec<_>>()));

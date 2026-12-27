@@ -239,6 +239,9 @@ export class SfuLink {
       .on(RoomEvent.ParticipantConnected, refresh)
       .on(RoomEvent.TrackSubscribed, (_track, _publication, participant) => refresh(participant))
       .on(RoomEvent.TrackUnsubscribed, (_track, _publication, participant) => refresh(participant))
+      // While `TrackUnsubscribed` is reported, LiveKit still lists the track. When a member turns
+      // the camera off and on, the new one can be here before that, and this puts the old one out.
+      .on(RoomEvent.TrackUnpublished, (_publication, participant) => refresh(participant))
       .on(RoomEvent.ParticipantDisconnected, (participant) => {
         this.remotes.delete(participant.identity);
         this.limits.delete(participant.identity);

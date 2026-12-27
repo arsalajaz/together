@@ -4,11 +4,15 @@
 
 use gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::filter_fn;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 use vibe_client::ServerConfig;
 use vibe_desktop::app::{Root, Start, prepare};
 use vibe_desktop::assets::Assets;
 use vibe_desktop::core::Core;
 use vibe_desktop::devices::Devices;
+use vibe_desktop::preferences::Store;
 use vibe_desktop::runtime::Runtime;
 
 const USAGE: &str = "\
@@ -17,7 +21,7 @@ Usage: vibe-desktop [options]
   --version          Print the version
   --help             Print this
 
-  --profile <name>   Fill in this name and put it in the window title, to tell windows apart
+  --profile <name>   Keep choices apart from other profiles, and put the name in the window title
   --join <link>      Fill in this invitation. Joining still takes a click
   --place <0|1>      Put the window on the left or right half of the screen
   --synthetic        Use test pictures and tones instead of real devices (development builds)
@@ -50,8 +54,7 @@ fn options() -> Result<Options, String> {
         match argument.as_str() {
             "--profile" => {
                 let name = value()?;
-                options.start.label = Some(name.clone());
-                options.start.name = name;
+                options.start.label = Some(name);
             }
             "--join" => options.start.invite = value()?,
             "--version" => say(&format!("vibe-desktop {}", env!("CARGO_PKG_VERSION"))),
@@ -62,7 +65,13 @@ fn options() -> Result<Options, String> {
             }
             #[cfg(feature = "synthetic")]
             "--synthetic" => {
-                let name = options.start.name.bytes().map(u32::from).sum::<u32>();
+                let name = options
+                    .start
+                    .label
+                    .iter()
+                    .flat_map(|label| label.bytes())
+                    .map(u32::from)
+                    .sum::<u32>();
                 options.devices = Devices::Synthetic { seed: name % 7 + 1 };
             }
             #[cfg(not(feature = "synthetic"))]
@@ -74,17 +83,30 @@ fn options() -> Result<Options, String> {
     Ok(options)
 }
 
-/// The media engine reports addresses and session descriptions in its log. They never get out,
-/// whatever `RUST_LOG` says.
+/// Libraries that report addresses, session descriptions or credentials in their logs: the media
+/// engine, the call server's client, and what they talk to servers with.
+const TALKATIVE: [&str; 8] = [
+    "libwebrtc",
+    "webrtc",
+    "livekit",
+    "tungstenite",
+    "tokio_tungstenite",
+    "reqwest",
+    "hyper",
+    "h2",
+];
+
+fn may_be_logged(target: &str) -> bool {
+    !TALKATIVE.iter().any(|name| target.starts_with(name))
+}
+
+/// What the talkative libraries say never gets out, whatever `RUST_LOG` asks for.
 fn start_log() {
     let wanted = std::env::var("RUST_LOG").unwrap_or_else(|_| "warn,vibe=info".into());
-    let filter = ["libwebrtc=off", "webrtc=off", "webrtc_sys=off"]
-        .iter()
-        .filter_map(|rule| rule.parse().ok())
-        .fold(EnvFilter::new(wanted), EnvFilter::add_directive);
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .with(EnvFilter::new(wanted))
+        .with(filter_fn(|event| may_be_logged(event.target())))
         .init();
 }
 
@@ -112,7 +134,9 @@ fn main() {
         .with_assets(Assets)
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx| {
-            prepare(cx);
+            let profile = options.start.label.as_deref();
+            let choices = Store::of_profile(profile).named(profile.unwrap_or_default());
+            prepare(choices, cx);
             let mut bounds = Bounds::centered(None, size(px(1180.0), px(760.0)), cx);
             if let (Some(place), Some(display)) = (options.place, cx.primary_display()) {
                 let screen = display.bounds();
@@ -150,4 +174,24 @@ fn main() {
         });
     // The media engine's threads end with the process.
     drop(tokio);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_be_logged;
+
+    #[test]
+    fn only_quiet_libraries_are_logged() {
+        for target in [
+            "libwebrtc",
+            "webrtc_sys::peer_connection",
+            "livekit_signaling::signal_client",
+            "livekit::rtc_engine::rtc_session",
+            "tungstenite::handshake::client",
+        ] {
+            assert!(!may_be_logged(target), "{target}");
+        }
+        assert!(may_be_logged("vibe_media::call"));
+        assert!(may_be_logged("gpui"));
+    }
 }

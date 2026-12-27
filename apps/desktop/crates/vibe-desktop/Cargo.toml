@@ -11,7 +11,7 @@ workspace = true
 
 [features]
 # Test pictures and tones in place of devices. For development, never for a package.
-synthetic = ["vibe-capture/synthetic"]
+synthetic = ["vibe-capture/synthetic", "vibe-media/synthetic"]
 
 [dependencies]
 anyhow.workspace = true
@@ -30,14 +30,19 @@ unicode-segmentation.workspace = true
 vibe-capture.workspace = true
 vibe-client.workspace = true
 vibe-media.workspace = true
+vibe-photo.workspace = true
 vibe-protocol.workspace = true
 vibe-render.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
 objc2.workspace = true
+objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
+raw-window-handle.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
@@ -49,8 +54,8 @@ vibe-testkit.workspace = true
 
 [[example]]
 name = "walkthrough"
+path = "examples/walkthrough/main.rs"
 required-features = ["synthetic"]
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 libc.workspace = true
-objc2-app-kit.workspace = true

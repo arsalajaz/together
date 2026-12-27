@@ -71,6 +71,11 @@ The TURN username contains an expiry time and the room-scoped participant id; ne
 - **Revocation:** tokens are bound to a nonce held in server memory, so removing a participant or restarting the server invalidates their tokens.
 - **Lifetime:** tokens are short-lived (default 4 h), and clients refresh them while connected.
 - **Extension handoff:** the extension receives the web app's token only through the bridge content script, which runs only on the configured web origin. It is then kept in `chrome.storage.session` (memory only, not readable by content scripts).
+- **Extension of the desktop app:** no token leaves the app. It asks the server for a code (`pairing:create`), and the person types it into the extension, which exchanges it for a session of its own (`pairing:redeem`).
+  - A code has 40 random bits, works once, for one participant and for five minutes. A newer one replaces it. It is forgotten when the person leaves, and never logged.
+  - Only the origins in `ALLOWED_EXTENSION_ORIGINS` may exchange one, not a web page. Attempts count against the per-IP join limit.
+  - The extension's token is limited to the role of the extension (claim `c`) and to a nonce of its own. It cannot be used as the person's web client, and `pairing:end` from either side, leaving and removal make it worthless at once.
+  - While it is paired, the extension refuses sessions from web pages and does not tell them about the room.
 
 ### Authorization
 
@@ -83,6 +88,7 @@ Every socket event checks the caller's membership, and these roles:
 | Start a share                                                               | Any member, when nobody else is presenting                                                                                                                                             |
 | Join a call, mute, camera                                                   | Any member's web client (at most 8 in a call)                                                                                                                                          |
 | LiveKit access                                                              | The web client of a call member, while the call is on LiveKit                                                                                                                          |
+| Connect an extension with a code                                            | Any member's web client; the extension itself can only end it                                                                                                                          |
 | Send or read the chat                                                       | Any member of the room                                                                                                                                                                 |
 | Signaling                                                                   | Only between the current presenter client and other members of the same room, for the current session and connection id; or between the web clients of two members of the current call |
 

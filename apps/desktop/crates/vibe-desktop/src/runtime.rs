@@ -46,3 +46,26 @@ impl Runtime {
         self.0.enter()
     }
 }
+
+/// Something whose end takes a moment, wherever it is dropped.
+pub struct Discarded<T: Send + 'static> {
+    runtime: Runtime,
+    thing: Option<T>,
+}
+
+impl<T: Send + 'static> Discarded<T> {
+    pub fn new(runtime: Runtime, thing: T) -> Self {
+        Self {
+            runtime,
+            thing: Some(thing),
+        }
+    }
+}
+
+impl<T: Send + 'static> Drop for Discarded<T> {
+    fn drop(&mut self) {
+        if let Some(thing) = self.thing.take() {
+            self.runtime.discard(thing);
+        }
+    }
+}

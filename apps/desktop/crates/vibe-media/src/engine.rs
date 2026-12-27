@@ -1,21 +1,35 @@
 //! The WebRTC engine: one per app.
 
+use crate::codecs;
 use crate::feed::{AudioFeed, VideoFeed};
-use crate::following::{Following, SoundSystem};
+use crate::network::Balance;
+#[cfg(feature = "synthetic")]
+use crate::pretend::{PretendDesk, Pretended, Weather};
+use crate::sound::{
+    Connected, MicrophoneInfo, Nothing, RecordingGuard, Sound, SoundGuard, SoundSystem,
+};
+use crate::voice::{Filter, NoiseReduction, Voice};
+use libwebrtc::audio_track::RtcAudioTrack;
 use libwebrtc::peer_connection_factory::PeerConnectionFactory;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
-use parking_lot::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use livekit::rtc_engine::lk_runtime::LkRuntime;
+use std::sync::Arc;
 use std::time::Duration;
+use vibe_protocol::quality::Codec;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone)]
 pub enum AudioMode {
     /// The system's microphone and speakers.
     Devices,
     /// No devices: incoming sound only goes to listeners. For tests.
     Silent,
+    /// The same, with microphones that are not real. For tests.
+    #[cfg(feature = "synthetic")]
+    Pretend(PretendDesk),
 }
+
+/// How often to look whether a sound device came or went.
+const LOOKING: Duration = Duration::from_secs(2);
 
 /// How long to wait before recovering. The values of `packages/webrtc`; tests shorten some.
 #[derive(Debug, Clone, Copy)]
@@ -48,12 +62,18 @@ struct Inner {
     /// Sending a shared screen. The engine hands the microphone to every sound track that a
     /// factory sends, so a share must never use the factory that has the microphone.
     share: PeerConnectionFactory,
+    /// `main` again, as the call server's client wants to have it.
+    calls: Arc<LkRuntime>,
     audio: AudioMode,
     timing: Timing,
     relay_only: bool,
-    /// Shared by everything that has the sound devices open.
-    following: Mutex<Weak<Following>>,
-    has_microphone: AtomicBool,
+    sound: Arc<Sound>,
+    voice: Arc<Voice>,
+    /// What stands for the microphone when it is not a real one.
+    pretended: Option<AudioFeed>,
+    balance: Balance,
+    #[cfg(feature = "synthetic")]
+    weather: Weather,
 }
 
 /// Cheap to clone. Create sessions from within a Tokio runtime.
@@ -70,19 +90,43 @@ impl Engine {
     /// The same, but never connecting directly: what a strict network allows. For tests.
     #[must_use]
     pub fn relay_only(&self) -> Self {
-        Self::build(self.inner.audio, self.inner.timing, true)
+        Self::build(self.inner.audio.clone(), self.inner.timing, true)
     }
 
     fn build(audio: AudioMode, timing: Timing, relay_only: bool) -> Self {
+        let voice = Arc::<Voice>::default();
+        let filter = Box::new(Filter::new(voice.clone()));
+        let main = PeerConnectionFactory::with_voice_filter(filter);
+        let (sound, pretended) = match &audio {
+            AudioMode::Devices => {
+                let system = System {
+                    main: main.clone(),
+                    voice: voice.clone(),
+                };
+                (Sound::new(system, LOOKING), None)
+            }
+            AudioMode::Silent => (Sound::new(Nothing, LOOKING), None),
+            #[cfg(feature = "synthetic")]
+            AudioMode::Pretend(desk) => {
+                let feed = AudioFeed::new(&main, "microphone", 1);
+                let system = Pretended::new(desk.clone(), feed.clone(), voice.clone());
+                (Sound::new(system, LOOKING / 10), Some(feed))
+            }
+        };
         Self {
             inner: Arc::new(Inner {
-                main: PeerConnectionFactory::default(),
+                calls: LkRuntime::with_factory(main.clone()),
+                main,
                 share: PeerConnectionFactory::default(),
                 audio,
                 timing,
                 relay_only,
-                following: Mutex::default(),
-                has_microphone: AtomicBool::new(true),
+                sound,
+                voice,
+                pretended,
+                balance: Balance::default(),
+                #[cfg(feature = "synthetic")]
+                weather: Weather::default(),
             }),
         }
     }
@@ -93,6 +137,21 @@ impl Engine {
 
     pub(crate) fn share(&self) -> &PeerConnectionFactory {
         &self.inner.share
+    }
+
+    pub(crate) fn calls(&self) -> Arc<LkRuntime> {
+        self.inner.calls.clone()
+    }
+
+    /// Between this person's call and share.
+    pub(crate) fn balance(&self) -> &Balance {
+        &self.inner.balance
+    }
+
+    /// What the network seems to do to the voices of calls.
+    #[cfg(feature = "synthetic")]
+    pub fn weather(&self) -> &Weather {
+        &self.inner.weather
     }
 
     pub(crate) fn is_relay_only(&self) -> bool {
@@ -106,6 +165,11 @@ impl Engine {
     /// Where to put the camera's frames.
     pub fn camera_feed(&self) -> VideoFeed {
         VideoFeed::new(&self.inner.main, "camera", (1280, 720))
+    }
+
+    /// The video codecs that a share can be sent with here.
+    pub fn codecs(&self) -> Vec<Codec> {
+        codecs::supported(&self.inner.share)
     }
 
     /// Where to put a shared screen's frames.
@@ -123,136 +187,246 @@ impl Engine {
         AudioFeed::new(&self.inner.main, "microphone", 1)
     }
 
-    /// Opens the speakers (and lets a call open the microphone) while the guard lives.
-    pub(crate) fn open_audio(&self) -> AudioGuard {
-        let main = &self.inner.main;
-        let open = self.inner.audio == AudioMode::Devices && main.acquire_platform_adm();
-        if open {
-            main.set_adm_playout_enabled(true);
-        } else if self.inner.audio == AudioMode::Devices {
-            tracing::warn!("no sound device could be opened");
+    /// Opens the speakers while the guard lives.
+    pub(crate) fn open_audio(&self) -> SoundGuard {
+        self.inner.sound.open()
+    }
+
+    /// Looks for microphones, for as long as the result exists, without opening one.
+    pub fn look_for_microphones(&self) -> Looking {
+        Looking {
+            _open: self.open_audio(),
         }
-        AudioGuard {
-            following: open.then(|| self.follow_devices()),
+    }
+
+    /// The system's microphones. Known while the sound devices are open: in a call, while
+    /// something is watched, or while somebody [looks](Self::look_for_microphones).
+    pub fn microphones(&self) -> Vec<MicrophoneInfo> {
+        self.inner.sound.microphones()
+    }
+
+    /// The one that the system prefers.
+    pub fn default_microphone(&self) -> Option<MicrophoneInfo> {
+        self.inner.sound.default_microphone()
+    }
+
+    /// The one that somebody records from now.
+    pub fn microphone_in_use(&self) -> Option<MicrophoneInfo> {
+        self.inner.sound.in_use()
+    }
+
+    /// From now on this one is used, whenever it is there; `None` leaves it to the system.
+    /// Does not open anything by itself. In a call it takes a moment.
+    pub fn choose_microphone(&self, id: Option<String>) {
+        self.inner.sound.choose(id);
+    }
+
+    /// Opens the microphone. The person must have allowed it. Takes a moment.
+    pub fn record(&self) -> Recording {
+        Recording {
+            _guard: self.inner.sound.record(),
             engine: self.clone(),
         }
     }
 
-    fn follow_devices(&self) -> Arc<Following> {
-        let mut running = self.inner.following.lock();
-        running.upgrade().unwrap_or_else(|| {
-            let following = Arc::new(Following::start(Arc::downgrade(&self.inner)));
-            *running = Arc::downgrade(&following);
-            following
-        })
+    /// Whether the engine is recording from a microphone.
+    pub fn is_recording(&self) -> bool {
+        self.inner.sound.is_recording()
+    }
+
+    /// How loud the microphone was since the last call, from 0 to 1. Speech is around a tenth.
+    pub fn microphone_level(&self) -> f32 {
+        self.inner.voice.level()
+    }
+
+    /// Filters out what is not a voice. Calls follow within a moment.
+    pub fn reduce_noise(&self, on: bool) {
+        self.inner.voice.reduce_noise(on);
+    }
+
+    pub fn noise_reduction(&self) -> NoiseReduction {
+        self.inner.voice.noise_reduction()
+    }
+
+    /// The microphone, with echo cancellation and automatic volume. WebRTC's own noise filter
+    /// is only for when there is no better one.
+    pub(crate) fn microphone_track(
+        &self,
+        label: &str,
+        noise_reduction: NoiseReduction,
+    ) -> RtcAudioTrack {
+        match &self.inner.pretended {
+            Some(feed) => feed.another_track(&self.inner.main, label),
+            None => {
+                let own = noise_reduction != NoiseReduction::On;
+                self.inner.main.create_device_audio_track(label, own)
+            }
+        }
+    }
+
+    /// The names of the speakers.
+    pub fn speakers(&self) -> Vec<String> {
+        self.inner.sound.speakers()
     }
 
     /// Opens the system's default speakers again, as after a change.
     pub fn reopen_speakers(&self) {
-        Arc::downgrade(&self.inner).reopen_speakers();
+        self.inner.sound.reopen_speakers();
     }
 
-    /// Whether a microphone is connected. Known while the sound devices are open.
-    pub fn has_microphone(&self) -> bool {
-        self.inner.has_microphone.load(Ordering::Relaxed)
-    }
-
-    /// Whether the engine is recording from the microphone.
-    pub fn is_recording(&self) -> bool {
-        let main = &self.inner.main;
-        main.is_platform_adm_active() && main.recording_is_initialized()
-    }
-
-    /// The system's microphones and speakers, by name. Empty while no sound device is open.
-    pub fn audio_devices(&self) -> (Vec<String>, Vec<String>) {
-        let main = &self.inner.main;
-        let _open = self.open_audio();
-        (microphones(main), speakers(main))
+    /// Ten milliseconds from a microphone that does not exist, one channel. They take the way
+    /// that those of a real one take. For tests.
+    pub fn pretend_to_record(&self, samples: &[i16]) {
+        self.inner.main.deliver_recording(samples);
     }
 }
 
-fn microphones(main: &PeerConnectionFactory) -> Vec<String> {
-    (0..u16::try_from(main.recording_devices()).unwrap_or(0))
-        .map(|index| main.recording_device_name(index))
-        .collect()
+/// Keeps the list of microphones up to date. See [`Engine::look_for_microphones`].
+pub struct Looking {
+    _open: SoundGuard,
 }
 
-fn speakers(main: &PeerConnectionFactory) -> Vec<String> {
-    (0..u16::try_from(main.playout_devices()).unwrap_or(0))
-        .map(|index| main.playout_device_name(index))
-        .collect()
+/// The microphone, open for as long as this exists.
+pub struct Recording {
+    _guard: RecordingGuard,
+    engine: Engine,
 }
 
-/// Asks Windows for its default device. On macOS the first name in the list is the default's.
+impl Recording {
+    /// The one that is used at the moment. `None`: there is none, or it could not be opened.
+    pub fn microphone(&self) -> Option<MicrophoneInfo> {
+        self.engine.microphone_in_use()
+    }
+}
+
+/// The system's sound devices, through WebRTC.
+struct System {
+    main: PeerConnectionFactory,
+    voice: Arc<Voice>,
+}
+
+/// Asks Windows for its default device.
 const DEFAULT: u16 = u16::MAX;
 
-impl SoundSystem for Weak<Inner> {
-    fn connected(&self) -> Vec<String> {
-        let Some(inner) = self.upgrade() else {
-            return Vec::new();
-        };
-        let (main, mut names) = (&inner.main, microphones(&inner.main));
-        inner
-            .has_microphone
-            .store(!names.is_empty(), Ordering::Relaxed);
-        // Between the two lists, so that something that moves from one to the other is noticed.
-        names.push(String::new());
-        names.extend(speakers(main));
+impl System {
+    /// Every microphone with its place in WebRTC's list, and the `id` of the default one.
+    fn microphones(&self) -> (Vec<(u16, MicrophoneInfo)>, Option<String>) {
+        let count = u16::try_from(self.main.recording_devices()).unwrap_or(0);
+        let name = |index| self.main.recording_device_name(index);
         if cfg!(target_os = "windows") {
-            names.push(main.recording_device_name(DEFAULT));
-            names.push(main.playout_device_name(DEFAULT));
+            let found = (0..count).map(|index| {
+                let id = self.main.recording_device_guid(index);
+                let name = name(index);
+                (index, MicrophoneInfo { id, name })
+            });
+            let default = self.main.recording_device_guid(DEFAULT);
+            return (found.collect(), Some(default).filter(|id| !id.is_empty()));
+        }
+        // On macOS the first entry stands for the default device, which comes again by itself.
+        // The numbers of the devices change whenever they are plugged in, but not the names.
+        let mut found: Vec<(u16, MicrophoneInfo)> = Vec::new();
+        for index in 1..count {
+            let name = name(index);
+            let same = found.iter().filter(|(_, m)| m.name == name).count();
+            let id = match same {
+                0 => name.clone(),
+                same => format!("{name} ({})", same + 1),
+            };
+            found.push((index, MicrophoneInfo { id, name }));
+        }
+        let default = (count > 0).then(|| default_name(&name(0)).to_owned());
+        (found, default)
+    }
+
+    /// WebRTC makes 48 kHz of everything on macOS. Elsewhere it shows the rate by itself.
+    fn rate(&self, _index: u16) -> u32 {
+        #[cfg(target_os = "macos")]
+        if let Ok(device) = self.main.recording_device_guid(_index).parse()
+            && let Some(rate) = vibe_capture::recording_rate(device)
+        {
+            return rate;
+        }
+        48_000
+    }
+
+    fn speakers(&self) -> Vec<String> {
+        let count = u16::try_from(self.main.playout_devices()).unwrap_or(0);
+        let mut names: Vec<_> = (0..count)
+            .map(|i| self.main.playout_device_name(i))
+            .collect();
+        if cfg!(target_os = "windows") {
+            names.push(self.main.playout_device_name(DEFAULT));
         }
         names
     }
+}
 
-    fn is_recording(&self) -> bool {
-        self.upgrade()
-            .is_some_and(|inner| inner.main.recording_is_initialized())
+/// "default (Some device)" is how WebRTC names it on macOS.
+fn default_name(entry: &str) -> &str {
+    let inner = entry.strip_prefix("default (");
+    let inner = inner.and_then(|name| name.strip_suffix(')'));
+    inner.unwrap_or(entry)
+}
+
+impl SoundSystem for System {
+    fn open(&self) -> bool {
+        let open = self.main.acquire_platform_adm();
+        if open {
+            // Otherwise it would open the microphone by itself, and the system would ask for
+            // permission, as soon as a call starts.
+            self.main.set_adm_recording_enabled(false);
+            self.main.set_adm_playout_enabled(true);
+        } else {
+            tracing::warn!("no sound device could be opened");
+        }
+        open
     }
 
-    fn may_record(&self) -> bool {
-        self.upgrade()
-            .is_some_and(|inner| inner.main.adm_recording_enabled())
+    fn close(&self) {
+        self.main.release_platform_adm();
+    }
+
+    fn connected(&self) -> Connected {
+        let (microphones, default) = self.microphones();
+        Connected {
+            microphones: microphones.into_iter().map(|(_, m)| m).collect(),
+            default,
+            speakers: self.speakers(),
+        }
+    }
+
+    fn record(&self, microphone: Option<&MicrophoneInfo>) {
+        let main = &self.main;
+        main.stop_recording();
+        let (known, _) = self.microphones();
+        let place = known.iter().find(|(_, known)| Some(known) == microphone);
+        main.set_adm_recording_enabled(place.is_some());
+        if let Some((index, _)) = place {
+            self.voice.records_at(self.rate(*index));
+            main.set_recording_device(*index);
+            main.init_recording();
+            main.start_recording();
+        }
+    }
+
+    fn is_recording(&self) -> bool {
+        self.main.adm_recording_enabled() && self.main.recording_is_initialized()
     }
 
     fn reopen_speakers(&self) {
-        if let Some(inner) = self.upgrade() {
-            // Off and on: the engine looks for the default device when it opens one.
-            inner.main.set_adm_playout_enabled(false);
-            inner.main.set_adm_playout_enabled(true);
-        }
-    }
-
-    fn reopen_microphone(&self) {
-        if let Some(inner) = self.upgrade() {
-            inner.main.stop_recording();
-            inner.main.init_recording();
-            inner.main.start_recording();
-        }
+        // Off and on: the engine looks for the default device when it opens one.
+        self.main.set_adm_playout_enabled(false);
+        self.main.set_adm_playout_enabled(true);
     }
 }
 
-/// Keeps the system's sound devices available. They are released with the last one.
-pub(crate) struct AudioGuard {
-    engine: Engine,
-    /// There while the devices are open.
-    following: Option<Arc<Following>>,
-}
+#[cfg(test)]
+mod tests {
+    use super::default_name;
 
-impl AudioGuard {
-    /// Without this the engine would open the microphone by itself, and the system would ask
-    /// for permission, as soon as a call starts.
-    pub fn allow_recording(&self, allow: bool) {
-        if self.following.is_some() {
-            self.engine.main().set_adm_recording_enabled(allow);
-        }
-    }
-}
-
-impl Drop for AudioGuard {
-    fn drop(&mut self) {
-        if self.following.take().is_some() {
-            self.engine.main().release_platform_adm();
-        }
+    #[test]
+    fn the_default_microphone_is_recognised_by_its_name() {
+        assert_eq!(default_name("default (Headset (2nd))"), "Headset (2nd)");
+        assert_eq!(default_name("Headset"), "Headset");
     }
 }

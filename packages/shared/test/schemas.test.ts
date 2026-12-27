@@ -20,6 +20,7 @@ import {
   roomIdSchema,
   roomSettingsPatchSchema,
   seekRequestSchema,
+  pairingRedeemRequestSchema,
 } from "../src";
 import { pageEnvelopeSchema } from "../src/extension-protocol";
 
@@ -131,6 +132,25 @@ describe("validation", () => {
         request: { type: "eval", code: "" },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("pairing codes", () => {
+  it("are read however they were typed", () => {
+    for (const typed of [
+      "7Q4M01KX",
+      "7q4m-01kx",
+      " 7Q4M 01KX ",
+      "7Q4M–O1KX",
+      "7q4m-oikx",
+      "7Q4MOLKX",
+    ])
+      expect(pairingRedeemRequestSchema.parse({ code: typed }).code).toBe("7Q4M01KX");
+  });
+
+  it("have to be complete, and made of what codes are made of", () => {
+    for (const typed of ["", "7Q4M", "7Q4M-01KX-9", "7Q4M01K!", "7Q4M01KU", "7".repeat(1000)])
+      expect(pairingRedeemRequestSchema.safeParse({ code: typed }).success).toBe(false);
   });
 });
 

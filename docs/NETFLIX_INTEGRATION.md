@@ -33,6 +33,8 @@ It does **not**:
 
 Both content scripts match only `https://www.netflix.com/*`, the extension's only host permission.
 
+With the [desktop app](DESKTOP.md#watching-netflix), the extension joins with a code instead of a session from the web app. Everything from the background worker on is the same.
+
 ## Data flow
 
 ```text

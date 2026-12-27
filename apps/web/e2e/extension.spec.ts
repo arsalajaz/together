@@ -1,55 +1,11 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { chromium, expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { launchWithExtension, openPopup, playerPaused, playerTime, WEB_URL } from "./extension";
 
-/**
- * Loads the real built extension into Chromium and runs it against the real server and web app.
- * Netflix itself is replaced by a local simulated watch page (e2e/fixtures/fake-netflix.html):
- * these tests verify the extension's plumbing (bridge, background, offscreen session, content
- * scripts, page-world seeking, SyncController), NOT compatibility with Netflix's real player.
- */
+// The real built extension with the web app. See extension.ts for what is real and what is not.
 
-const here = dirname(fileURLToPath(import.meta.url));
-const extensionDir = join(here, "../../extension");
-const outDir = join(extensionDir, ".output/e2e");
-const builtExtension = join(outDir, "chrome-mv3");
-const fakeNetflix = readFileSync(join(here, "fixtures/fake-netflix.html"), "utf8");
-const WEB_URL = `http://localhost:${process.env.E2E_WEB_PORT ?? 3100}`;
-const SOCKET_URL = `http://localhost:${process.env.E2E_SERVER_PORT ?? 4100}`;
 const SETTLE_MS = 2_500;
 
 test.describe.configure({ mode: "serial" });
-
-test.beforeAll(() => {
-  execFileSync("pnpm", ["exec", "wxt", "build"], {
-    cwd: extensionDir,
-    stdio: "pipe",
-    env: {
-      ...process.env,
-      WXT_OUT_DIR: outDir,
-      WXT_PUBLIC_WEB_URL: WEB_URL,
-      WXT_PUBLIC_SOCKET_URL: SOCKET_URL,
-    },
-  });
-});
-
-async function launchWithExtension(): Promise<BrowserContext> {
-  const context = await chromium.launchPersistentContext("", {
-    channel: "chromium",
-    args: [
-      `--disable-extensions-except=${builtExtension}`,
-      `--load-extension=${builtExtension}`,
-      "--autoplay-policy=no-user-gesture-required",
-    ],
-  });
-  await context.route("https://www.netflix.com/**", (route) =>
-    route.fulfill({ status: 200, contentType: "text/html", body: fakeNetflix }),
-  );
-  if (context.serviceWorkers().length === 0) await context.waitForEvent("serviceworker");
-  return context;
-}
 
 async function createRoom(page: Page, name: string): Promise<string> {
   await page.goto(`${WEB_URL}/`);
@@ -65,11 +21,6 @@ async function joinRoom(page: Page, roomId: string, name: string) {
   await page.getByTestId("join-submit").click();
   await expect(page.getByTestId("room")).toBeVisible();
 }
-
-const playerTime = (page: Page) =>
-  page.locator("#player").evaluate((v: HTMLVideoElement) => v.currentTime);
-const playerPaused = (page: Page) =>
-  page.locator("#player").evaluate((v: HTMLVideoElement) => v.paused);
 
 test("the web app detects the extension, which joins as the same participant", async () => {
   const context = await launchWithExtension();
@@ -173,9 +124,7 @@ test("the popup shows the active room", async () => {
       page.locator('[data-participant-name="Alice"]').first().getByLabel("Extension connected"),
     ).toBeVisible({ timeout: 15_000 });
 
-    const extensionId = new URL(context.serviceWorkers()[0]!.url()).host;
-    const popup = await context.newPage();
-    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    const popup = await openPopup(context);
     await expect(popup.getByText("Connected")).toBeVisible();
     await expect(popup.getByText("Alice’s room")).toBeVisible();
     await expect(popup.getByText("Screen sharing")).toBeVisible();
@@ -198,9 +147,7 @@ test("a room handed over while the extension is already connected syncs (no stuc
       page.locator('[data-participant-name="Alice"]').first().getByLabel("Extension connected"),
     ).toBeVisible({ timeout: 15_000 });
 
-    const extensionId = new URL(context.serviceWorkers()[0]!.url()).host;
-    const popup = await context.newPage();
-    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    const popup = await openPopup(context);
     await expect(popup.getByText("Connected", { exact: true })).toBeVisible();
 
     // Leaving ends the session but keeps the offscreen socket connected, as does a session lost

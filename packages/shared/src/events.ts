@@ -12,6 +12,7 @@ import type {
   mediaChangeRequestSchema,
   modeChangeRequestSchema,
   ownerTransferRequestSchema,
+  pairingRedeemRequestSchema,
   participantRemoveRequestSchema,
   participantUpdateRequestSchema,
   pauseRequestSchema,
@@ -74,6 +75,12 @@ export interface SessionRefreshResponse {
   sessionExpiresAt: number;
 }
 
+/** Shown in the Vibe app and typed into the extension. Works once, until `expiresAt`. */
+export interface PairingCode {
+  code: string;
+  expiresAt: number;
+}
+
 /** Events emitted by clients and handled by the server. */
 export interface ClientToServerEvents {
   "room:preview": (payload: In<typeof roomPreviewRequestSchema>, ack: Ack<RoomPreview>) => void;
@@ -89,6 +96,15 @@ export interface ClientToServerEvents {
     payload: In<typeof emptyRequestSchema>,
     ack: Ack<SessionRefreshResponse>,
   ) => void;
+  /** From somebody's own client: a code that lets their browser extension act for them. */
+  "pairing:create": (payload: In<typeof emptyRequestSchema>, ack: Ack<PairingCode>) => void;
+  /** From the extension: takes part as whoever made the code. */
+  "pairing:redeem": (
+    payload: In<typeof pairingRedeemRequestSchema>,
+    ack: Ack<SessionGrant>,
+  ) => void;
+  /** From either side: disconnects the extension. The person stays in the room. */
+  "pairing:end": (payload: In<typeof emptyRequestSchema>, ack: Ack<null>) => void;
   "clock:ping": (payload: In<typeof clockPingRequestSchema>, ack: Ack<ClockPingResponse>) => void;
 
   "participant:update": (

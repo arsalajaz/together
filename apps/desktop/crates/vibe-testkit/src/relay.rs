@@ -3,7 +3,7 @@
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use turn::Error;
@@ -23,13 +23,8 @@ impl Relay {
     pub const SECRET: &str = "only-for-tests";
 
     pub async fn start() -> Self {
-        // The engine ignores the loopback interface, so the relay is on this computer's address
-        // in its network. Choosing a route sends nothing.
-        let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("a socket");
-        probe
-            .connect((Ipv4Addr::new(192, 0, 2, 1), 9))
-            .expect("this computer is in a network");
-        let address = probe.local_addr().expect("an address").ip();
+        // The engine ignores the loopback interface.
+        let address = crate::lan_address();
         let socket = tokio::net::UdpSocket::bind((address, 0))
             .await
             .expect("a free port");

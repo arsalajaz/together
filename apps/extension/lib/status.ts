@@ -1,13 +1,23 @@
 import type { ExtensionStatus } from "@vibe/shared/extension-protocol";
-import type { NetflixContext, NetflixTabStatus, OffscreenState } from "./messages";
+import {
+  EMPTY_OFFSCREEN_STATE,
+  type NetflixContext,
+  type NetflixTabStatus,
+  type OffscreenState,
+} from "./messages";
 
-/** Status shown to the web app (through the bridge). Contains no secrets. */
+/**
+ * Status shown to the web app (through the bridge). Contains no secrets. While the extension
+ * belongs to somebody in the Vibe app, web pages see it as not connected: it is not theirs.
+ */
 export function toExtensionStatus(
   version: string,
   session: OffscreenState,
   netflix: NetflixTabStatus | null,
   netflixTabOpen: boolean,
 ): ExtensionStatus {
+  if (session.paired)
+    return toExtensionStatus(version, { ...EMPTY_OFFSCREEN_STATE }, null, netflixTabOpen);
   return {
     version,
     connection: session.connection,

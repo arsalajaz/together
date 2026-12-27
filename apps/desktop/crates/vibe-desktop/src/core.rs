@@ -23,7 +23,9 @@ impl Core {
         let audio = match devices {
             Devices::Real => AudioMode::Devices,
             #[cfg(feature = "synthetic")]
-            Devices::Synthetic { .. } => AudioMode::Silent,
+            Devices::Synthetic { .. } => {
+                AudioMode::Pretend(crate::devices::synthetic::desk().clone())
+            }
         };
         let renderer = Renderer::new()
             .context("Vibe can’t show video, because it found no graphics card it can use.")?;

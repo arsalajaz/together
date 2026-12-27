@@ -12,8 +12,10 @@ docs/SPEC.md
 docs/DESKTOP-MVP.md
 # Upstream model weights, kept byte-for-byte for verification.
 apps/web/public/websr/*.json
+apps/desktop/crates/vibe-render/models/*.json
 # Built by Cargo, and other people's files.
 apps/desktop/target
 apps/desktop/dist
 apps/desktop/spikes/*/target
 apps/desktop/crates/vibe-desktop/assets
+apps/desktop/vendor/*/

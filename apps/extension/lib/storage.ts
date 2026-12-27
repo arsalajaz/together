@@ -9,7 +9,12 @@ import { roomIdSchema, sessionTokenSchema } from "@vibe/shared";
  */
 const persistedSchema = z.object({
   session: z
-    .object({ roomId: roomIdSchema, sessionToken: sessionTokenSchema })
+    .object({
+      roomId: roomIdSchema,
+      sessionToken: sessionTokenSchema,
+      /** Connected with a code from the Vibe app, whose person this extension acts for. */
+      paired: z.boolean().default(false),
+    })
     .nullable()
     .default(null),
   netflixTabId: z.number().int().nullable().default(null),

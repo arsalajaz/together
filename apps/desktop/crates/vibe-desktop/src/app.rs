@@ -2,6 +2,8 @@
 
 use crate::core::Core;
 use crate::home::{Home, HomeEvent};
+use crate::native_window::hide_from_captures;
+use crate::preferences::{self, Store, preferences};
 use crate::room::{self, RoomEvent, RoomView};
 use crate::theme::{Theme, theme};
 use crate::ui::text_input;
@@ -16,12 +18,8 @@ actions!(vibe, [Quit, CloseWindow, Next, Previous]);
 /// What the app was started with.
 #[derive(Debug, Clone, Default)]
 pub struct Start {
-    /// Prefills the name.
-    pub name: String,
     /// Prefills the invitation. Never joins by itself.
     pub invite: String,
-    /// Instead of the system's choice between light and dark.
-    pub theme: Option<Theme>,
     /// Tells windows of several test profiles apart.
     pub label: Option<String>,
 }
@@ -40,8 +38,12 @@ pub struct Root {
 }
 
 /// Must run once, before the window opens.
-pub fn prepare(cx: &mut App) {
-    cx.set_global(Theme::of(cx.window_appearance()));
+pub fn prepare(choices: Store, cx: &mut App) {
+    preferences::start(cx, choices);
+    cx.set_global(Theme::chosen(
+        preferences(cx).appearance,
+        cx.window_appearance(),
+    ));
     text_input::bind_keys(cx);
     room::bind_keys(cx);
     let quit = if cfg!(target_os = "macos") {
@@ -88,6 +90,10 @@ impl Root {
             this.follow_theme(window, cx);
         })
         .detach();
+        cx.observe_global_in::<Store>(window, |this, window, cx| {
+            this.follow_theme(window, cx);
+        })
+        .detach();
         let root = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let handled = root.update(cx, |root, cx| root.quit(window, cx));
@@ -111,9 +117,9 @@ impl Root {
     }
 
     fn follow_theme(&self, window: &Window, cx: &mut Context<Self>) {
-        let theme = self.start.theme;
-        cx.set_global(theme.unwrap_or_else(|| Theme::of(window.appearance())));
-        cx.notify();
+        let theme = Theme::chosen(preferences(cx).appearance, window.appearance());
+        cx.set_global(theme);
+        cx.refresh_windows();
     }
 
     fn home(
@@ -123,12 +129,12 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Screen {
-        let home =
-            cx.new(|cx| Home::new(core.clone(), &start.name, &start.invite, notice, window, cx));
+        let home = cx.new(|cx| Home::new(core.clone(), &start.invite, notice, window, cx));
         cx.subscribe_in(&home, window, |this, home, event, window, cx| {
             let HomeEvent::Entered = event;
-            // Typed once, kept until the app quits.
-            this.start.name = home.read(cx).name(cx);
+            // Typed once, kept for the next time.
+            let name = home.read(cx).name(cx);
+            preferences::choose(cx, |now| now.display_name = name);
             this.start.invite.clear();
             this.enter(window, cx);
         })
@@ -158,6 +164,8 @@ impl Root {
     }
 
     fn show_home(&mut self, notice: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        // A share that ended with the room may have left it out.
+        hide_from_captures(window, false);
         if let Some(core) = self.core.clone() {
             self.screen = Self::home(&core, &self.start, notice, window, cx);
             self.set_title(window, cx);

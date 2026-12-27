@@ -48,11 +48,13 @@ export default defineConfig({
         },
       },
     },
+    { name: "extension-build", testMatch: /extension\.setup\.ts/, timeout: 120_000 },
     {
       // Loads the built extension into Playwright's bundled Chromium (branded Chrome no longer
       // allows side-loading). Launches its own persistent contexts.
       name: "extension",
       testMatch: /extension\.spec\.ts/,
+      dependencies: ["extension-build"],
       timeout: 120_000,
     },
   ],

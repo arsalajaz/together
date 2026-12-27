@@ -15,6 +15,8 @@ import {
 export interface ConnectionRecord {
   socketId: string;
   connectedAt: number;
+  /** An extension that was paired with a code. */
+  paired: boolean;
 }
 
 /** Server-side participant record. `nonce` and socket ids never leave the server. */
@@ -24,8 +26,12 @@ export interface ParticipantRecord {
   joinedAt: number;
   /** Bound into session tokens; a new record (after removal) gets a new nonce. */
   nonce: string;
+  /** Bound into the tokens of a paired extension instead. Null while there is no pairing. */
+  pairingNonce: string | null;
   connections: Partial<Record<ClientKind, ConnectionRecord>>;
   disconnectedAt: number | null;
+  /** When their own client went away, even if an extension is still there. */
+  webDisconnectedAt: number | null;
   playback: ParticipantPlaybackStatus;
   lastReadyBroadcast: { at: number; driftMs: number | null; key: string };
 }

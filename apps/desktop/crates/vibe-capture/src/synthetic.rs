@@ -2,6 +2,7 @@
 //! devices in development and tests, and let a receiver prove that it really got new frames.
 
 use crate::frame::{I420, VideoFrame};
+use crate::{CaptureError, Reshaping, Screen};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -197,6 +198,44 @@ impl Drop for SyntheticVideo {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+/// A test picture that can be reshaped while it runs, like a real screen.
+pub struct SyntheticScreen {
+    hue: u32,
+    on_frame: Arc<dyn Fn(VideoFrame) + Send + Sync>,
+    running: Option<SyntheticVideo>,
+}
+
+impl SyntheticScreen {
+    pub fn start(
+        format: (u32, u32, u32),
+        hue: u32,
+        on_frame: impl Fn(VideoFrame) + Send + Sync + 'static,
+    ) -> Result<Self, CaptureError> {
+        let mut screen = Self {
+            hue,
+            on_frame: Arc::new(on_frame),
+            running: None,
+        };
+        screen.run(format)?;
+        Ok(screen)
+    }
+
+    fn run(&mut self, format: (u32, u32, u32)) -> Result<(), CaptureError> {
+        let on_frame = self.on_frame.clone();
+        let next = SyntheticVideo::start(format, self.hue, move |_, frame| on_frame(frame))
+            .map_err(|error| CaptureError::System(error.kind().to_string()))?;
+        self.running = Some(next);
+        Ok(())
+    }
+}
+
+impl Screen for SyntheticScreen {
+    fn reshape(&mut self, max_size: (u32, u32), fps: u32) -> Reshaping {
+        let result = self.run((max_size.0, max_size.1, fps));
+        Box::pin(std::future::ready(result))
     }
 }
 

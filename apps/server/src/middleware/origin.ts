@@ -11,11 +11,19 @@ export function checkOrigin(origin: string | undefined, config: ServerConfig): O
   }
   const normalized = origin.replace(/\/+$/, "");
   if (config.allowedOrigins.includes(normalized)) return { allowed: true };
-  if (config.allowedExtensionOrigins.includes(normalized)) return { allowed: true };
-  if (config.allowAnyExtensionOrigin && /^chrome-extension:\/\/[a-p]{32}$/.test(normalized)) {
-    return { allowed: true };
-  }
+  if (isExtensionOrigin(normalized, config)) return { allowed: true };
   return { allowed: false, reason: "origin not allowed" };
+}
+
+function isExtensionOrigin(normalized: string, config: ServerConfig): boolean {
+  if (config.allowedExtensionOrigins.includes(normalized)) return true;
+  return config.allowAnyExtensionOrigin && /^chrome-extension:\/\/[a-p]{32}$/.test(normalized);
+}
+
+/** Pairing codes are for the extension: a web page cannot use one, not even Vibe's own. */
+export function mayRedeemPairing(origin: string | undefined, config: ServerConfig): boolean {
+  if (!origin) return config.allowMissingOrigin;
+  return isExtensionOrigin(origin.replace(/\/+$/, ""), config);
 }
 
 /**

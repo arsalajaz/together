@@ -11,7 +11,9 @@ use libwebrtc::video_track::RtcVideoTrack;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
-use vibe_render::{Colour, Frame, Matrix, Picture, Plane, Planes, Rotation, VideoStream};
+use vibe_render::{
+    Broadcast, Colour, Frame, Matrix, Picture, Plane, Planes, Rotation, VideoStream,
+};
 
 /// Shows a video. Frames arrive on a background thread.
 pub trait VideoSink: Send + Sync {
@@ -27,6 +29,16 @@ impl VideoSink for VideoStream {
 
     fn clear(&self) {
         VideoStream::clear(self);
+    }
+}
+
+impl VideoSink for Broadcast {
+    fn frame(&self, frame: Box<dyn Frame>) {
+        self.push(frame);
+    }
+
+    fn clear(&self) {
+        Broadcast::clear(self);
     }
 }
 

@@ -14,8 +14,9 @@ struct Params {
     tap_x: vec2f,
     tap_y: vec2f,
     taps: u32,
-    // 0: U and V are separate textures. 1: they are interleaved (NV12).
-    interleaved: u32,
+    // 0: U and V are separate textures. 1: they are interleaved (NV12). 2: the first one has red,
+    // green and blue already.
+    planes: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -42,9 +43,12 @@ fn vertex(@builtin(vertex_index) index: u32) -> Varying {
 }
 
 fn sample_yuv(uv: vec2f) -> vec3f {
+    if params.planes == 2u {
+        return textureSampleLevel(plane_y, linear, uv, 0.0).rgb;
+    }
     let y = textureSampleLevel(plane_y, linear, uv, 0.0).r;
     let u = textureSampleLevel(plane_u, linear, uv, 0.0);
-    if params.interleaved == 1u {
+    if params.planes == 1u {
         return vec3f(y, u.rg);
     }
     return vec3f(y, u.r, textureSampleLevel(plane_v, linear, uv, 0.0).r);

@@ -81,9 +81,27 @@ describe("extension status", () => {
     });
     expect(JSON.stringify(status)).not.toMatch(/token/i);
   });
+
+  it("does not tell a web page about somebody else's room", () => {
+    const netflix = { available: true, mediaId: "netflix:1", title: "T", sync: null };
+    const status = toExtensionStatus("1.0.0", { ...connected, paired: true }, netflix, true);
+    expect(status).toMatchObject({ connection: "disconnected", roomId: null, mode: null });
+    expect(status.netflix).toMatchObject({ available: false, mediaId: null, title: null });
+    expect(status.sharing).toBe(false);
+  });
 });
 
 describe("message validation", () => {
+  it("reads a pairing code as it was typed", () => {
+    const typed = { to: "background", message: { type: "popup:pair", code: "7q4m-o1kx" } };
+    expect(readEnvelope(typed, "background", backgroundRequestSchema)).toEqual({
+      type: "popup:pair",
+      code: "7Q4M01KX",
+    });
+    const incomplete = { to: "background", message: { type: "popup:pair", code: "7q4m" } };
+    expect(readEnvelope(incomplete, "background", backgroundRequestSchema)).toBeNull();
+  });
+
   it("accepts only well-formed messages for the right receiver", () => {
     const ok = { to: "background", message: { type: "popup:resync" } };
     expect(readEnvelope(ok, "background", backgroundRequestSchema)).toEqual({

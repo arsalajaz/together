@@ -12,6 +12,7 @@ import {
   commandIdSchema,
   displayNameSchema,
   mediaIdSchema,
+  pairingCodeSchema,
   participantIdSchema,
   playbackOriginSchema,
   playbackPositionSchema,
@@ -100,6 +101,8 @@ export const offscreenStateSchema = z.object({
   error: z.string().nullable(),
   roomId: roomIdSchema.nullable(),
   participantId: participantIdSchema.nullable(),
+  /** Acts for somebody who is in the room with the Vibe app. */
+  paired: z.boolean(),
   room: roomStateSchema.nullable(),
   sharing: z.object({
     active: z.boolean(),
@@ -116,6 +119,7 @@ export const EMPTY_OFFSCREEN_STATE: OffscreenState = {
   error: null,
   roomId: null,
   participantId: null,
+  paired: false,
   room: null,
   sharing: { active: false, starting: false, viewers: 0, hasAudio: false },
   clockOffsetMs: 0,
@@ -165,6 +169,7 @@ export const backgroundRequestSchema = z.discriminatedUnion("type", [
     roomId: roomIdSchema,
     displayName: displayNameSchema,
   }),
+  z.object({ type: z.literal("popup:pair"), code: pairingCodeSchema }),
   z.object({ type: z.literal("popup:leave") }),
   z.object({
     type: z.literal("popup:share-tab"),
@@ -197,6 +202,7 @@ export const backgroundRequestSchema = z.discriminatedUnion("type", [
     type: z.literal("offscreen:session"),
     roomId: roomIdSchema,
     sessionToken: sessionTokenSchema,
+    paired: z.boolean(),
   }),
   z.object({ type: z.literal("offscreen:session-lost"), roomId: roomIdSchema.nullable() }),
 ]);
@@ -213,7 +219,9 @@ export const offscreenRequestSchema = z.discriminatedUnion("type", [
     type: z.literal("session:resume"),
     roomId: roomIdSchema,
     sessionToken: sessionTokenSchema,
+    paired: z.boolean(),
   }),
+  z.object({ type: z.literal("session:pair"), code: pairingCodeSchema }),
   z.object({
     type: z.literal("session:create"),
     displayName: displayNameSchema,

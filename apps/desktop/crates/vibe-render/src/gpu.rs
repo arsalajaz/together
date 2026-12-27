@@ -2,27 +2,35 @@ use crate::RenderError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The device and the pipelines every video shares.
-pub(crate) struct Gpu {
-    pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
-    pub layout: wgpu::BindGroupLayout,
-    pub sampler: wgpu::Sampler,
-    pub rgb: wgpu::RenderPipeline,
-    #[cfg(target_os = "macos")]
-    pub luma: wgpu::RenderPipeline,
-    #[cfg(target_os = "macos")]
-    pub chroma: wgpu::RenderPipeline,
-    pub description: String,
-    lost: Arc<AtomicBool>,
-}
+/// Whether the graphics card was taken away, or something went wrong on it. Everything that was
+/// made on it is useless then.
+#[derive(Clone, Default)]
+pub(crate) struct Lost(Arc<AtomicBool>);
 
-impl Gpu {
-    pub fn new() -> Result<Self, RenderError> {
-        pollster::block_on(Self::create())
+impl Lost {
+    pub fn is_lost(&self) -> bool {
+        self.0.load(Ordering::Acquire)
     }
 
-    async fn create() -> Result<Self, RenderError> {
+    fn now(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// An open graphics card.
+pub(crate) struct Device {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub info: wgpu::AdapterInfo,
+    pub lost: Lost,
+}
+
+impl Device {
+    pub fn open() -> Result<Self, RenderError> {
+        pollster::block_on(Self::request())
+    }
+
+    async fn request() -> Result<Self, RenderError> {
         let no_device = |error: &dyn std::fmt::Display| RenderError::NoDevice(error.to_string());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
@@ -42,17 +50,60 @@ impl Gpu {
             })
             .await
             .map_err(|e| no_device(&e))?;
-        let lost = Arc::new(AtomicBool::new(false));
+        let lost = Lost::default();
         device.set_device_lost_callback({
             let lost = lost.clone();
             move |reason, _| {
                 if reason != wgpu::DeviceLostReason::Destroyed {
                     tracing::warn!("the graphics device was lost");
                 }
-                lost.store(true, Ordering::Release);
+                lost.now();
             }
         });
+        // Out of memory, mostly. Without this, the app ends.
+        device.on_uncaptured_error(Arc::new({
+            let lost = lost.clone();
+            move |error| {
+                tracing::warn!(%error, "the graphics device refused something");
+                lost.now();
+            }
+        }));
+        Ok(Self {
+            device,
+            queue,
+            info,
+            lost,
+        })
+    }
+}
 
+/// The device and the pipelines every video shares.
+pub(crate) struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub layout: wgpu::BindGroupLayout,
+    pub sampler: wgpu::Sampler,
+    pub rgb: wgpu::RenderPipeline,
+    /// The same for a picture that is made better before it is shown.
+    pub raw: wgpu::RenderPipeline,
+    #[cfg(target_os = "macos")]
+    pub luma: wgpu::RenderPipeline,
+    #[cfg(target_os = "macos")]
+    pub chroma: wgpu::RenderPipeline,
+    pub description: String,
+    /// Not a program that pretends to be a graphics card.
+    pub is_real: bool,
+    lost: Lost,
+}
+
+impl Gpu {
+    pub fn new() -> Result<Self, RenderError> {
+        let Device {
+            device,
+            queue,
+            info,
+            lost,
+        } = Device::open()?;
         let shader = device.create_shader_module(wgpu::include_wgsl!("video.wgsl"));
         let texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -122,6 +173,7 @@ impl Gpu {
         };
         Ok(Self {
             rgb: pipeline("fragment_rgb", wgpu::TextureFormat::Bgra8Unorm),
+            raw: pipeline("fragment_rgb", wgpu::TextureFormat::Rgba8Unorm),
             #[cfg(target_os = "macos")]
             luma: pipeline("fragment_luma", wgpu::TextureFormat::R8Unorm),
             #[cfg(target_os = "macos")]
@@ -133,6 +185,7 @@ impl Gpu {
             }),
             layout,
             description: format!("{} ({:?})", info.name, info.backend),
+            is_real: info.device_type != wgpu::DeviceType::Cpu,
             device,
             queue,
             lost,
@@ -140,7 +193,23 @@ impl Gpu {
     }
 
     pub fn is_lost(&self) -> bool {
-        self.lost.load(Ordering::Acquire)
+        self.lost.is_lost()
+    }
+
+    /// What everything on it needs, where the system tells.
+    pub fn bytes(&self) -> Option<u64> {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_metal::MTLDevice as _;
+            // SAFETY: the device is only asked, and not destroyed.
+            let hal = unsafe { self.device.as_hal::<wgpu::hal::api::Metal>() }?;
+            Some(hal.raw_device().currentAllocatedSize() as u64)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let report = self.device.generate_allocator_report()?;
+            Some(report.total_allocated_bytes)
+        }
     }
 
     /// Submits and waits until the GPU is done, so another device can read the result.

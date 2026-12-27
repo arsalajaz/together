@@ -1,6 +1,7 @@
 //! What to share: a window or a whole display, with or without its sound.
 
-use crate::{CaptureEnd, VideoFrame};
+use crate::{CaptureEnd, CaptureError, VideoFrame};
+use std::pin::Pin;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceKind {
@@ -43,6 +44,15 @@ pub struct ScreenOptions {
     pub max_size: (u32, u32),
     pub fps: u32,
 }
+
+/// A window or display that is being captured. Dropping it ends the capture.
+pub trait Screen: Send {
+    /// Delivers pictures of another size and speed from now on, without an interruption. When
+    /// that fails, it goes on as before.
+    fn reshape(&mut self, max_size: (u32, u32), fps: u32) -> Reshaping;
+}
+
+pub type Reshaping = Pin<Box<dyn Future<Output = Result<(), CaptureError>> + Send>>;
 
 /// 48 kHz stereo, interleaved.
 pub type SoundHandler = Box<dyn Fn(&[i16]) + Send + Sync>;

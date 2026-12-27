@@ -118,8 +118,8 @@ export default defineBackground(() => {
   // ---------------------------------------------------------------------------
 
   async function resume(roomId: string, sessionToken: string): Promise<void> {
-    await savePersisted({ session: { roomId, sessionToken } });
-    await toOffscreen({ type: "session:resume", roomId, sessionToken });
+    await savePersisted({ session: { roomId, sessionToken, paired: false } });
+    await toOffscreen({ type: "session:resume", roomId, sessionToken, paired: false });
   }
 
   async function clearSession(): Promise<void> {
@@ -154,6 +154,13 @@ export default defineBackground(() => {
         await savePersisted({ bridgeTabIds: [...persisted.bridgeTabIds, tabId].slice(-20) });
     }
     const persisted = await loadPersisted();
+    // Somebody connected the extension to the Vibe app. A page neither takes it away from there
+    // nor gets to see the session.
+    if (persisted.session?.paired && req.type !== "ping") {
+      if (req.type === "session:handoff" || req.type === "netflix:open")
+        throw new Error("The extension is connected to the Vibe app.");
+      return null;
+    }
     switch (req.type) {
       case "ping":
         await refreshSession();
@@ -171,7 +178,9 @@ export default defineBackground(() => {
         await resume(req.roomId, req.sessionToken);
         return null;
       case "session:get":
-        return persisted.session?.roomId === req.roomId ? persisted.session : null;
+        return persisted.session?.roomId === req.roomId
+          ? { roomId: persisted.session.roomId, sessionToken: persisted.session.sessionToken }
+          : null;
       case "session:clear":
         if (persisted.session?.roomId === req.roomId) {
           await clearSession();
@@ -206,6 +215,8 @@ export default defineBackground(() => {
           roomId: message.roomId,
           displayName: message.displayName,
         });
+      case "popup:pair":
+        return toOffscreen({ type: "session:pair", code: message.code });
       case "popup:leave":
         await toOffscreen({ type: "session:leave" });
         await clearSession();
@@ -299,7 +310,11 @@ export default defineBackground(() => {
       }
       case "offscreen:session":
         await savePersisted({
-          session: { roomId: message.roomId, sessionToken: message.sessionToken },
+          session: {
+            roomId: message.roomId,
+            sessionToken: message.sessionToken,
+            paired: message.paired,
+          },
         });
         return null;
       case "offscreen:session-lost":

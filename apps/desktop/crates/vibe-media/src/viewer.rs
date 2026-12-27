@@ -3,6 +3,7 @@
 
 use crate::engine::Engine;
 use crate::ice::IceCache;
+use crate::meter::{MEASURING, Meter, StreamStats};
 use crate::peer::{Peer, PeerEvent, PeerOptions, Sound};
 use crate::sink::{AudioListener, Pump, VideoSink};
 use crate::stats::{self, Direction, MediaStats};
@@ -31,11 +32,12 @@ pub enum ViewerPhase {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewerView {
     pub phase: ViewerPhase,
-    pub muted: bool,
+    /// How loud the share is played: 0 is silent, and 1 is how it was sent.
+    pub volume: f32,
 }
 
 enum Command {
-    Mute(bool),
+    Volume(f32),
     Stats(oneshot::Sender<MediaStats>),
 }
 
@@ -44,6 +46,7 @@ pub struct Viewer {
     session: SessionId,
     commands: mpsc::UnboundedSender<Command>,
     view: watch::Receiver<ViewerView>,
+    readings: watch::Receiver<Option<StreamStats>>,
 }
 
 impl Viewer {
@@ -60,8 +63,9 @@ impl Viewer {
         let (commands, queue) = mpsc::unbounded_channel();
         let (state, view) = watch::channel(ViewerView {
             phase: ViewerPhase::Waiting,
-            muted: false,
+            volume: 1.0,
         });
+        let (measured, readings) = watch::channel(None);
         let (peer_events, incoming) = mpsc::unbounded_channel();
         let worker = Worker {
             engine: engine.clone(),
@@ -75,12 +79,14 @@ impl Viewer {
             current: None,
             progress: Instant::now(),
             state,
+            measured,
         };
         tokio::spawn(worker.run(client.subscribe(), incoming, queue));
         Self {
             session,
             commands,
             view,
+            readings,
         }
     }
 
@@ -92,8 +98,14 @@ impl Viewer {
         self.view.clone()
     }
 
-    pub fn set_muted(&self, muted: bool) {
-        let _ = self.commands.send(Command::Mute(muted));
+    /// Only the share, and not the voices of a call. Stays when the connection is made again.
+    pub fn set_volume(&self, volume: f32) {
+        let _ = self.commands.send(Command::Volume(volume.clamp(0.0, 1.0)));
+    }
+
+    /// What arrives, measured once a second. `None` without a connection.
+    pub fn readings(&self) -> watch::Receiver<Option<StreamStats>> {
+        self.readings.clone()
     }
 
     pub async fn stats(&self) -> MediaStats {
@@ -109,6 +121,7 @@ struct Current {
     peer: Peer,
     sound: Option<RtcAudioTrack>,
     pumps: Vec<Pump>,
+    meter: Meter,
 }
 
 struct Worker {
@@ -124,6 +137,7 @@ struct Worker {
     /// When something last went forward.
     progress: Instant,
     state: watch::Sender<ViewerView>,
+    measured: watch::Sender<Option<StreamStats>>,
 }
 
 impl Worker {
@@ -135,6 +149,7 @@ impl Worker {
     ) {
         let _speakers = self.engine.open_audio();
         let mut health = tokio::time::interval(Duration::from_millis(250));
+        let mut second = tokio::time::interval(MEASURING);
         loop {
             tokio::select! {
                 event = room.recv() => match event {
@@ -149,7 +164,7 @@ impl Worker {
                 Some((id, event)) = incoming.recv() => self.on_peer(id, event),
                 command = commands.recv() => match command {
                     None => break,
-                    Some(Command::Mute(muted)) => self.mute(muted),
+                    Some(Command::Volume(volume)) => self.set_volume(volume),
                     Some(Command::Stats(reply)) => {
                         let stats = match &self.current {
                             Some(current) => {
@@ -161,6 +176,7 @@ impl Worker {
                     }
                 },
                 _ = health.tick() => self.check_health(),
+                _ = second.tick() => self.measure().await,
             }
         }
         if let Some(current) = self.current.take() {
@@ -190,11 +206,26 @@ impl Worker {
         });
     }
 
-    fn mute(&self, muted: bool) {
-        self.state.send_modify(|view| view.muted = muted);
+    fn set_volume(&self, volume: f32) {
+        self.state.send_modify(|view| view.volume = volume);
         if let Some(track) = self.current.as_ref().and_then(|c| c.sound.as_ref()) {
-            track.set_enabled(!muted);
+            track.set_volume(volume.into());
         }
+    }
+
+    async fn measure(&mut self) {
+        let wanted = self.client.room().map(|room| {
+            let quality = room.screen.quality.unwrap_or_default();
+            f64::from(quality.preset_id.preset().frame_rate)
+        });
+        let now = match &mut self.current {
+            Some(current) => {
+                let (pc, meter) = (current.peer.pc(), &mut current.meter);
+                meter.read_one(pc, Direction::Incoming, wanted).await
+            }
+            None => None,
+        };
+        self.measured.send_replace(now);
     }
 
     fn send(&self, connection_id: ConnectionId, body: SignalBody) {
@@ -262,6 +293,7 @@ impl Worker {
                     peer,
                     sound: None,
                     pumps: Vec::new(),
+                    meter: Meter::default(),
                 });
             }
             Err(error) => tracing::warn!(%error, "no connection to watch with"),
@@ -269,7 +301,7 @@ impl Worker {
     }
 
     fn on_peer(&mut self, id: u64, event: PeerEvent) {
-        let muted = self.state.borrow().muted;
+        let volume = self.state.borrow().volume;
         let Some(current) = self.current.as_mut().filter(|c| c.peer.id == id) else {
             return; // A track or state of a connection that was replaced.
         };
@@ -283,7 +315,7 @@ impl Worker {
                     current.pumps.push(Pump::video(track, self.sink.clone()));
                 }
                 MediaStreamTrack::Audio(track) => {
-                    track.set_enabled(!muted);
+                    track.set_volume(volume.into());
                     if let Some(listener) = &self.listener {
                         let pump = Pump::audio(track.clone(), 2, listener.clone());
                         current.pumps.push(pump);
@@ -291,6 +323,7 @@ impl Worker {
                     current.sound = Some(track);
                 }
             },
+            PeerEvent::Channel(channel) => channel.close(), // A film needs none.
             PeerEvent::State(state) => match state {
                 PeerConnectionState::Connected => {
                     self.progress = Instant::now();

@@ -5,6 +5,7 @@ import {
   IDLE_CALL_STATE,
   IDLE_SCREEN_STATE,
   LIMITS,
+  PAIRING_CODE_TTL_MS,
   initialPlaybackState,
   samePeer,
   type AppErrorShape,
@@ -15,6 +16,7 @@ import {
   type ClientKind,
   type IceServersResponse,
   type LiveKitAccess,
+  type PairingCode,
   type ParticipantLeaveReason,
   type PeerAddress,
   type PlaybackReadyRequest,
@@ -36,6 +38,7 @@ import type { Clock } from "../lib/clock";
 import {
   generateMessageId,
   generateNonce,
+  generatePairingCode,
   generateParticipantId,
   generateRoomId,
   generateSessionId,
@@ -100,6 +103,14 @@ export interface RoomServiceDeps {
 
 const READY_BROADCAST_MIN_INTERVAL_MS = 2_000;
 const READY_DRIFT_DELTA_MS = 150;
+
+/** Whom a pairing code speaks for, until it is used or runs out. */
+interface Pairing {
+  roomId: string;
+  participantId: string;
+  expiresAt: number;
+}
+
 /**
  * How long a call on LiveKit must stay smaller than `CALL_SFU_MIN_MEMBERS` before it goes back to
  * the mesh. Someone who leaves (or reloads) and joins again soon does not move everyone twice.
@@ -120,6 +131,8 @@ export class RoomService {
   private readonly logger: RoomServiceDeps["logger"];
   /** socket id → connection identity. */
   private readonly connections = new Map<string, ConnectionContext>();
+  /** Codes waiting to be typed into an extension. At most one per participant. */
+  private readonly pairings = new Map<string, Pairing>();
 
   constructor(deps: RoomServiceDeps) {
     this.config = deps.config;
@@ -196,7 +209,7 @@ export class RoomService {
     this.attach(room, participant, input.client, input.socketId, now);
     this.repository.save(room);
     this.logger?.info({ participants: 1 }, "room created");
-    return this.grant(room, participant);
+    return this.grant(room, participant, input.client);
   }
 
   /** What an invitation page shows before joining (see `roomPreviewSchema`). Changes nothing. */
@@ -245,7 +258,7 @@ export class RoomService {
       participant: toPublicParticipant(participant),
     });
     this.commit(room);
-    return this.grant(room, participant);
+    return this.grant(room, participant, input.client);
   }
 
   resumeRoom(input: {
@@ -259,7 +272,15 @@ export class RoomService {
     if (claims.roomId !== input.roomId) throw new AppError("SESSION_INVALID");
     const room = this.requireRoom(input.roomId);
     const participant = room.participants.get(claims.participantId);
-    if (!participant || participant.nonce !== claims.nonce) throw new AppError("SESSION_INVALID");
+    if (!participant) throw new AppError("SESSION_INVALID");
+    const paired = claims.client !== undefined;
+    if (paired) {
+      // A paired extension stays one: its token never becomes the person's own client.
+      if (claims.client !== input.client || participant.pairingNonce !== claims.nonce)
+        throw new AppError("SESSION_INVALID");
+    } else if (participant.nonce !== claims.nonce) {
+      throw new AppError("SESSION_INVALID");
+    }
 
     const bound = this.connections.get(input.socketId);
     if (bound) {
@@ -268,17 +289,28 @@ export class RoomService {
         bound.participantId === participant.id &&
         bound.client === input.client
       ) {
-        return this.grant(room, participant);
+        return this.grant(room, participant, input.client);
       }
       throw new AppError("ALREADY_IN_ROOM");
     }
 
-    const now = this.clock.now();
-    const existing = participant.connections[input.client];
-    if (existing && existing.socketId !== input.socketId) {
-      if (input.exclusive) throw new AppError("SESSION_ACTIVE");
+    if (participant.connections[input.client] && input.exclusive)
+      throw new AppError("SESSION_ACTIVE");
+    return this.take(room, participant, input.client, input.socketId, paired);
+  }
+
+  /** Connects a client as an existing participant, in place of one of the same kind. */
+  private take(
+    room: RoomRecord,
+    participant: ParticipantRecord,
+    client: ClientKind,
+    socketId: string,
+    paired: boolean,
+  ): SessionGrant {
+    const existing = participant.connections[client];
+    if (existing) {
       this.connections.delete(existing.socketId);
-      delete participant.connections[input.client];
+      delete participant.connections[client];
       this.sink.evict(existing.socketId, room.id, {
         code: "SESSION_ACTIVE",
         message: "This session was opened in another tab or window.",
@@ -286,28 +318,88 @@ export class RoomService {
     }
 
     const wasConnected = isConnected(participant);
-    this.attach(room, participant, input.client, input.socketId, now);
+    this.attach(room, participant, client, socketId, this.clock.now(), paired);
     if (
       room.screen.status === "live" &&
       room.screen.presenterId === participant.id &&
-      room.screen.presenterClient === input.client
+      room.screen.presenterClient === client
     ) {
       room.presenterDisconnectedAt = null;
     }
     if (!wasConnected)
       this.sink.broadcast(room.id, "participant:reconnected", { participantId: participant.id });
     this.commit(room);
-    return this.grant(room, participant);
+    return this.grant(room, participant, client);
   }
 
   refreshSession(ctx: ConnectionContext): SessionRefreshResponse {
     const { room, participant } = this.requireMember(ctx);
-    const { token, expiresAt } = this.tokens.issue({
-      roomId: room.id,
-      participantId: participant.id,
-      nonce: participant.nonce,
-    });
-    return { sessionToken: token, sessionExpiresAt: expiresAt };
+    const { sessionToken, sessionExpiresAt } = this.issueToken(room, participant, ctx.client);
+    return { sessionToken, sessionExpiresAt };
+  }
+
+  // -------------------------------------------------------------------------
+  // Pairing: the Vibe app has no browser to hand its session to, so the person carries a code
+  // -------------------------------------------------------------------------
+
+  /** A code that connects one extension to this participant. Replaces the one before. */
+  createPairing(ctx: ConnectionContext): PairingCode {
+    const { room, participant } = this.requireMember(ctx);
+    if (ctx.client !== "web") throw new AppError("FORBIDDEN");
+    this.forgetPairingCode(participant.id);
+    let code = generatePairingCode();
+    while (this.pairings.has(code)) code = generatePairingCode();
+    const expiresAt = this.clock.now() + PAIRING_CODE_TTL_MS;
+    this.pairings.set(code, { roomId: room.id, participantId: participant.id, expiresAt });
+    return { code, expiresAt };
+  }
+
+  /**
+   * Connects an extension as whoever made the code. What it gets is good for an extension only
+   * and ends with the pairing. The person's place in the room is still the one they had.
+   */
+  redeemPairing(input: { code: string; socketId: string }): SessionGrant {
+    this.assertUnbound(input.socketId);
+    const pairing = this.pairings.get(input.code);
+    this.pairings.delete(input.code);
+    if (!pairing || pairing.expiresAt <= this.clock.now()) throw new AppError("PAIRING_INVALID");
+    const room = this.repository.get(pairing.roomId);
+    const participant = room?.participants.get(pairing.participantId);
+    if (!room || !participant) throw new AppError("PAIRING_INVALID");
+    participant.pairingNonce = generateNonce();
+    return this.take(room, participant, "extension", input.socketId, true);
+  }
+
+  /** Disconnects a paired extension for good, from either side. Harmless without one. */
+  endPairing(ctx: ConnectionContext): void {
+    const { room, participant } = this.requireMember(ctx);
+    if (ctx.client === "web") {
+      this.forgetPairingCode(participant.id);
+    } else if (!participant.connections.extension?.paired) {
+      throw new AppError("FORBIDDEN");
+    }
+    if (participant.pairingNonce === null) return;
+    participant.pairingNonce = null;
+    const connection = participant.connections.extension;
+    if (!connection?.paired) return;
+    if (ctx.client === "extension") this.sink.leaveChannel(ctx.socketId, room.id);
+    else
+      this.sink.evict(connection.socketId, room.id, {
+        code: "SESSION_INVALID",
+        message: "The Vibe app disconnected this extension.",
+      });
+    // Nothing to wait for: what it shared ends now.
+    if (
+      samePeer(this.presenterAddress(room), { participantId: participant.id, client: "extension" })
+    )
+      this.endScreen(room);
+    this.detachSocket(connection.socketId);
+  }
+
+  private forgetPairingCode(participantId: string): void {
+    for (const [code, pairing] of this.pairings) {
+      if (pairing.participantId === participantId) this.pairings.delete(code);
+    }
   }
 
   /** A socket disconnected (network loss, tab closed). Not a permanent departure. */
@@ -331,6 +423,7 @@ export class RoomService {
     ) {
       room.presenterDisconnectedAt = now;
     }
+    if (ctx.client === "web") participant.webDisconnectedAt = now;
     // Calls run in the web client. Keep the seat for a short grace so a brief network drop does
     // not tear down the other members' working peer connections.
     if (ctx.client === "web" && isCallMember(room, participant.id)) {
@@ -344,9 +437,13 @@ export class RoomService {
     this.commit(room);
   }
 
-  /** Explicit, permanent departure. */
+  /** Explicit, permanent departure. A paired extension only takes itself out. */
   leave(ctx: ConnectionContext): void {
     const { room, participant } = this.requireMember(ctx);
+    if (participant.connections[ctx.client]?.paired) {
+      this.endPairing(ctx);
+      return;
+    }
     this.connections.delete(ctx.socketId);
     delete participant.connections[ctx.client];
     this.sink.leaveChannel(ctx.socketId, room.id);
@@ -563,6 +660,7 @@ export class RoomService {
       ...room.screen,
       quality: request.quality,
       audio: request.audio ?? room.screen.audio,
+      source: request.source ?? room.screen.source,
     };
     this.sink.broadcast(room.id, "screen:state", { screen: room.screen });
     this.commit(room);
@@ -712,6 +810,9 @@ export class RoomService {
   /** Periodic maintenance: expiry, reconnect grace periods, presenter grace, buffering holds. */
   sweep(): void {
     const now = this.clock.now();
+    for (const [code, pairing] of this.pairings) {
+      if (pairing.expiresAt <= now) this.pairings.delete(code);
+    }
     for (const room of [...this.repository.all()]) {
       if (room.emptySince !== null && now - room.emptySince >= this.config.rooms.expirationMs) {
         this.deleteRoom(room);
@@ -772,8 +873,10 @@ export class RoomService {
       displayName,
       joinedAt: now,
       nonce: generateNonce(),
+      pairingNonce: null,
       connections: {},
       disconnectedAt: null,
+      webDisconnectedAt: null,
       playback: { ...EMPTY_PARTICIPANT_PLAYBACK_STATUS, updatedAt: now },
       lastReadyBroadcast: { at: 0, driftMs: null, key: "" },
     };
@@ -785,9 +888,11 @@ export class RoomService {
     client: ClientKind,
     socketId: string,
     now: number,
+    paired = false,
   ): void {
-    participant.connections[client] = { socketId, connectedAt: now };
+    participant.connections[client] = { socketId, connectedAt: now, paired };
     participant.disconnectedAt = null;
+    if (client === "web") participant.webDisconnectedAt = null;
     room.emptySince = null;
     this.connections.set(socketId, {
       roomId: room.id,
@@ -798,19 +903,32 @@ export class RoomService {
     this.sink.joinChannel(socketId, room.id);
   }
 
-  private grant(room: RoomRecord, participant: ParticipantRecord): SessionGrant {
-    const { token, expiresAt } = this.tokens.issue({
-      roomId: room.id,
-      participantId: participant.id,
-      nonce: participant.nonce,
-    });
+  private grant(
+    room: RoomRecord,
+    participant: ParticipantRecord,
+    client: ClientKind,
+  ): SessionGrant {
     return {
       roomId: room.id,
       participantId: participant.id,
-      sessionToken: token,
-      sessionExpiresAt: expiresAt,
+      ...this.issueToken(room, participant, client),
       state: this.publicState(room),
     };
+  }
+
+  /** What one of a participant's connections needs to come back. */
+  private issueToken(
+    room: RoomRecord,
+    participant: ParticipantRecord,
+    client: ClientKind,
+  ): SessionRefreshResponse {
+    const paired = participant.connections[client]?.paired && participant.pairingNonce !== null;
+    const { token, expiresAt } = this.tokens.issue({
+      roomId: room.id,
+      participantId: participant.id,
+      ...(paired ? { nonce: participant.pairingNonce!, client } : { nonce: participant.nonce }),
+    });
+    return { sessionToken: token, sessionExpiresAt: expiresAt };
   }
 
   private publicState(room: RoomRecord): RoomState {
@@ -978,13 +1096,17 @@ export class RoomService {
     return changed;
   }
 
-  /** Disconnected for longer than the reconnect grace period. */
+  /**
+   * Disconnected for longer than the reconnect grace period. A paired extension does not keep
+   * the place of somebody whose app is gone: they would find the room full of themselves.
+   */
   private graceElapsed(participant: ParticipantRecord, now: number): boolean {
-    return (
-      !isConnected(participant) &&
-      participant.disconnectedAt !== null &&
-      now - participant.disconnectedAt >= this.config.rooms.participantGraceMs
-    );
+    const since = isConnected(participant)
+      ? participant.connections.extension?.paired
+        ? participant.webDisconnectedAt
+        : null
+      : participant.disconnectedAt;
+    return since !== null && now - since >= this.config.rooms.participantGraceMs;
   }
 
   private removeParticipant(
@@ -995,6 +1117,7 @@ export class RoomService {
     commit = true,
   ): void {
     room.participants.delete(participant.id);
+    this.forgetPairingCode(participant.id);
     const error: AppErrorShape =
       reason === "removed"
         ? { code: "REMOVED_FROM_ROOM", message: "You were removed from the room by its owner." }
@@ -1032,6 +1155,7 @@ export class RoomService {
 
   private deleteRoom(room: RoomRecord): void {
     for (const participant of room.participants.values()) {
+      this.forgetPairingCode(participant.id);
       for (const connection of Object.values(participant.connections)) {
         if (!connection) continue;
         this.connections.delete(connection.socketId);

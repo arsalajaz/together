@@ -599,4 +599,70 @@ describe("socket integration", () => {
     expect(grant.participantId).toBe(alice.participantId);
     await waitForRoom(alice, (r) => r.participants[0]!.clients.includes("extension"));
   });
+
+  it("pairs an extension with a code, and lets it come back by itself", async () => {
+    const { alice, bob } = await twoParticipants();
+    const { code } = await alice.request("pairing:create", {});
+    const extension = client("extension");
+    const grant = await extension.pair(`${code.slice(0, 4)}-${code.slice(4)}`.toLowerCase());
+    expect(grant.participantId).toBe(alice.participantId);
+    const room = await waitForRoom(bob, (r) => r.participants[0]!.clients.includes("extension"));
+    expect(room.participants).toHaveLength(2);
+
+    // The connection drops: it resumes with the token it was given.
+    const resumed = new Promise((resolve) => extension.on("resumed", resolve));
+    extension.socket.io.engine.close();
+    await resumed;
+    expect(extension.participantId).toBe(alice.participantId);
+
+    // The app ends it. The extension is told, and Alice stays.
+    const lost = new Promise((resolve) => extension.on("session-lost", resolve));
+    await alice.request("pairing:end", {});
+    await expect(lost).resolves.toMatchObject({ code: "SESSION_INVALID" });
+    await waitForRoom(bob, (r) => !r.participants[0]!.clients.includes("extension"));
+    expect(bob.room!.participants).toHaveLength(2);
+  });
+
+  it("lets an extension go without taking its person along", async () => {
+    const { alice, bob } = await twoParticipants();
+    const extension = client("extension");
+    await extension.pair((await alice.request("pairing:create", {})).code);
+    await waitForRoom(bob, (r) => r.participants[0]!.clients.includes("extension"));
+    await extension.unpair();
+    expect(extension.session).toBeNull();
+    const room = await waitForRoom(bob, (r) => !r.participants[0]!.clients.includes("extension"));
+    expect(room.participants).toHaveLength(2);
+    expect(alice.session).not.toBeNull();
+    // The same connection can be used for another code.
+    await extension.pair((await alice.request("pairing:create", {})).code);
+    expect(extension.participantId).toBe(alice.participantId);
+  });
+
+  it("does not take pairing codes from a web page, nor endless guesses", async () => {
+    const { alice } = await twoParticipants();
+    const { code } = await alice.request("pairing:create", {});
+    const page = ioClient(url, {
+      path: "/socket.io",
+      addTrailingSlash: false,
+      transports: ["websocket"],
+      auth: { protocolVersion: PROTOCOL_VERSION },
+      extraHeaders: { origin: "http://localhost:3000" },
+    });
+    try {
+      const answer = await page.timeout(3_000).emitWithAck("pairing:redeem", { code });
+      expect(answer).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
+    } finally {
+      page.disconnect();
+    }
+    const guesser = client("extension");
+    const codes = await Promise.all(
+      Array.from({ length: 25 }, (_, i) =>
+        guesser.pair(`0000${String(i).padStart(4, "0")}`).then(
+          () => "ok",
+          (error: { code: string }) => error.code,
+        ),
+      ),
+    );
+    expect(new Set(codes)).toEqual(new Set(["PAIRING_INVALID", "RATE_LIMITED"]));
+  });
 });

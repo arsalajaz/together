@@ -4,10 +4,11 @@ use serde_json::json;
 use std::time::Duration;
 use vibe_client::{ClientEvent, ConnectionStatus, RoomClient, ServerConfig};
 use vibe_protocol::invite::{invite_link, parse_invite};
+use vibe_protocol::playback::PairingCode;
 use vibe_protocol::room::{ParticipantStatus, ViewingMode};
 use vibe_protocol::signaling::{PeerAddress, Signal, SignalBody};
 use vibe_protocol::{ConnectionId, ErrorCode, RoomId};
-use vibe_testkit::{TestServer, eventually, next_event};
+use vibe_testkit::{Companion, TestServer, eventually, next_event};
 
 async fn pair(server: &TestServer) -> (RoomClient, RoomClient, RoomId) {
     let (alice, bob) = (server.client(), server.client());
@@ -47,6 +48,25 @@ async fn two_people_meet_through_an_invitation_and_chat() {
     }
     let error = bob.send_chat(&"x".repeat(501)).await.expect_err("too long");
     assert_eq!(error.code, ErrorCode::ValidationFailed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_way_to_the_server_is_measured_soon_and_again_after_a_reconnect() {
+    let server = TestServer::start();
+    let alice = server.client();
+    let mut events = alice.subscribe();
+    alice.create("Alice").await.expect("creates");
+    let measured = |e| matches!(e, ClientEvent::Clock).then_some(());
+    next_event(&mut events, "the first answer", measured).await;
+    let trip = alice.round_trip_ms().expect("measured");
+    assert!((0.0..1_000.0).contains(&trip), "{trip} ms on one computer");
+    let offset = alice.clock_offset_ms();
+    assert!(offset.abs() < 1_000.0, "{offset} ms: it is the same clock");
+
+    alice.interrupt();
+    let resumed = |e| matches!(e, ClientEvent::Resumed).then_some(());
+    next_event(&mut events, "resumed", resumed).await;
+    next_event(&mut events, "another answer", measured).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -245,4 +265,160 @@ async fn state_follows_the_server_and_signals_are_relayed() {
             .is_some_and(|r| r.mode == ViewingMode::Netflix && r.screen.live().is_none())
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_host_decides_about_the_room_and_can_pass_that_on() {
+    let server = TestServer::start();
+    let (alice, bob, room) = pair(&server).await;
+    let id = |client: &RoomClient| client.participant_id().expect("in the room");
+    let ask = async |client: &RoomClient, event, payload| {
+        client.request::<serde_json::Value>(event, payload).await
+    };
+    assert_eq!(alice.room().expect("room").participant_limit, 8);
+
+    // A guest cannot, and nothing changes.
+    let patch = json!({ "settings": { "autoSync": false, "maxParticipants": 3 } });
+    let refused = ask(&bob, "room:settings:update", patch.clone()).await;
+    assert_eq!(refused.expect_err("a guest").code, ErrorCode::Forbidden);
+    assert!(alice.room().expect("room").settings.auto_sync);
+
+    ask(&alice, "room:settings:update", patch)
+        .await
+        .expect("the host");
+    ask(&alice, "room:lock", json!({ "locked": true }))
+        .await
+        .expect("the host");
+    eventually("Bob sees the settings", || {
+        let settings = bob.room().expect("room").settings.clone();
+        settings.locked && !settings.auto_sync && settings.max_participants == 3
+    })
+    .await;
+    assert!(
+        bob.room().expect("room").settings.sync_buffering,
+        "left alone"
+    );
+    let carol = server.client();
+    let refused = carol.join(&room, "Carol").await.expect_err("locked");
+    assert_eq!(refused.code, ErrorCode::RoomLocked);
+
+    // Whoever is in the room keeps the place, locked or not.
+    bob.interrupt();
+    eventually("Bob is back", || {
+        bob.status() == ConnectionStatus::Connected
+    })
+    .await;
+    assert_eq!(people(&bob), 2);
+
+    ask(
+        &alice,
+        "room:owner:transfer",
+        json!({ "participantId": id(&bob) }),
+    )
+    .await
+    .expect("the host");
+    eventually("Bob is the host", || {
+        bob.room().expect("room").owner_id == Some(id(&bob))
+    })
+    .await;
+    let refused = ask(&alice, "room:lock", json!({ "locked": false })).await;
+    assert_eq!(refused.expect_err("a guest now").code, ErrorCode::Forbidden);
+
+    // A name is trimmed, and a bad one changes nothing.
+    ask(
+        &alice,
+        "participant:update",
+        json!({ "displayName": " \u{c9}va " }),
+    )
+    .await
+    .expect("a name");
+    let name = || {
+        let room = bob.room().expect("room");
+        let alice = room.participant(&id(&alice)).expect("is there");
+        alice.display_name.clone()
+    };
+    eventually("Bob reads the name", || name() == "Éva").await;
+    let long = json!({ "displayName": "x".repeat(33) });
+    let refused = ask(&alice, "participant:update", long).await;
+    assert_eq!(
+        refused.expect_err("too long").code,
+        ErrorCode::ValidationFailed
+    );
+    assert_eq!(name(), "Éva");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_joins_as_the_person_whose_code_it_was_given() {
+    let server = TestServer::start();
+    let (alice, bob, _) = pair(&server).await;
+    let me = alice.participant_id().expect("in the room");
+    let code = |client: &RoomClient| {
+        let client = client.clone();
+        async move {
+            client
+                .request::<PairingCode>("pairing:create", json!({}))
+                .await
+                .expect("a code")
+        }
+    };
+    let has_extension = |client: &RoomClient| {
+        let room = client.room().expect("in a room");
+        room.participant(&me).is_some_and(|me| me.has_extension())
+    };
+
+    // Not even Vibe's own website can use a code.
+    let first = code(&alice).await;
+    let website = Companion::from_the_website(&server.config()).await;
+    let refused = website.pair(&first.in_parts()).await.expect_err("refused");
+    assert_eq!(refused.code, ErrorCode::Forbidden);
+
+    let extension = Companion::new(&server.config()).await;
+    let grant = extension.pair(&first.in_parts()).await.expect("pairs");
+    assert_eq!(grant.participant_id, me);
+    eventually("Bob sees the extension", || has_extension(&bob)).await;
+    assert_eq!(people(&bob), 2, "still two people, in a room for two");
+    let again = Companion::new(&server.config()).await;
+    let refused = again.pair(&first.code).await.expect_err("used already");
+    assert_eq!(refused.code, ErrorCode::PairingInvalid);
+
+    // What the player does arrives by itself.
+    let mode = json!({ "mode": "netflix" });
+    extension
+        .ask("room:mode:change", mode)
+        .await
+        .expect("switches");
+    extension
+        .plays("A film", true, 40.0)
+        .await
+        .expect("reports");
+    let play = json!({
+        "commandId": "abcdefgh", "baseRevision": 0, "mediaId": "netflix:80000001",
+        "title": "A film", "positionSeconds": 60.0, "playing": true
+    });
+    extension
+        .ask("netflix:media:change", play)
+        .await
+        .expect("plays");
+    eventually("the room plays it", || {
+        alice.room().is_some_and(|room| {
+            let position = room.playback.position(alice.server_now());
+            room.playback.title.as_deref() == Some("A film")
+                && room.playback.playing
+                && (60.0..70.0).contains(&position)
+                && room.participant(&me).is_some_and(|me| me.playback.ready)
+        })
+    })
+    .await;
+
+    // The app disconnects it, and can connect it again.
+    let () = alice.request("pairing:end", json!({})).await.expect("ends");
+    eventually("the extension is gone", || extension.is_gone()).await;
+    eventually("Bob sees that", || !has_extension(&bob)).await;
+    again.pair(&code(&alice).await.code).await.expect("pairs");
+    eventually("Bob sees the other one", || has_extension(&bob)).await;
+
+    // Whoever leaves takes the extension along.
+    alice.leave().await;
+    eventually("it is gone too", || again.is_gone()).await;
+    eventually("Bob is alone", || people(&bob) == 1).await;
 }

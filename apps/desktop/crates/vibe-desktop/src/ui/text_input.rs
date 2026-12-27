@@ -4,13 +4,14 @@
 //! (Copyright Zed Industries, Inc., Apache License 2.0), with scrolling, words, a length limit,
 //! events and Vibe's colours added.
 
+use crate::clipboard;
 use crate::theme::{Theme, theme};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions,
-    fill, point, prelude::*, px, relative, size,
+    App, Bounds, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler,
+    EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, fill, point,
+    prelude::*, px, relative, size,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -121,6 +122,9 @@ pub struct TextInput {
     /// How far the text is moved to the left to keep the cursor in view.
     scroll: Pixels,
     selecting: bool,
+    /// For reading and copying only.
+    fixed: bool,
+    had_focus: bool,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -145,7 +149,33 @@ impl TextInput {
             bounds: None,
             scroll: px(0.0),
             selecting: false,
+            fixed: false,
+            had_focus: false,
         }
+    }
+
+    /// A text to copy, which cannot be changed. All of it is selected as soon as it has the
+    /// keyboard.
+    pub fn fixed(
+        text: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let text = text.into();
+        Self {
+            limit: text.len(),
+            content: text,
+            fixed: true,
+            ..Self::new("", label, 0, cx)
+        }
+    }
+
+    /// With the cursor at the end that can be read: the beginning of a fixed text.
+    pub fn select_everything(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.selected = 0..self.content.len();
+        self.reversed = self.fixed;
+        window.notify_text_selection_changed(&self.focus);
+        cx.notify();
     }
 
     pub fn text(&self) -> &str {
@@ -228,8 +258,7 @@ impl TextInput {
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(0, window, cx);
-        self.select_to(self.content.len(), window, cx);
+        self.select_everything(window, cx);
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
@@ -268,6 +297,10 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.fixed && !self.focus.is_focused(window) {
+            window.focus(&self.focus, cx); // Selects it.
+            return;
+        }
         window.focus(&self.focus, cx);
         let offset = self.offset_at(event.position);
         match event.click_count {
@@ -312,7 +345,7 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        if let Some(text) = clipboard::paste(cx) {
             let line = text.trim().replace(['\n', '\r'], " ");
             self.replace_text_in_range(None, &line, window, cx);
         }
@@ -320,8 +353,7 @@ impl TextInput {
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected.is_empty() {
-            let text = self.content[self.selected.clone()].to_string();
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            clipboard::copy(&self.content[self.selected.clone()], cx);
         }
     }
 
@@ -421,6 +453,7 @@ impl TextInput {
     /// Puts `text` in place of a range, as much of it as the limit allows. Returns how many
     /// bytes were inserted.
     fn replace(&mut self, range: Range<usize>, text: &str) -> usize {
+        debug_assert!(!self.fixed);
         let kept = self.content[..range.start].encode_utf16().count()
             + self.content[range.end..].encode_utf16().count();
         let mut room = self.limit.saturating_sub(kept);
@@ -508,6 +541,9 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.fixed {
+            return;
+        }
         let range = self.target(range_utf16);
         let start = range.start;
         let end = start + self.replace(range, text);
@@ -527,6 +563,9 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.fixed {
+            return;
+        }
         let range = self.target(range_utf16);
         let start = range.start;
         let end = start + self.replace(range, text);
@@ -705,9 +744,12 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let focus = self.input.read(cx).focus.clone();
-        let handler = ElementInputHandler::new(bounds, self.input.clone());
-        window.handle_input(&focus, handler, cx);
+        let input = self.input.read(cx);
+        let (focus, fixed) = (input.focus.clone(), input.fixed);
+        if !fixed {
+            let handler = ElementInputHandler::new(bounds, self.input.clone());
+            window.handle_input(&focus, handler, cx);
+        }
         let focused = focus.is_focused(window);
         let mask = Some(gpui::ContentMask { bounds });
         window.with_content_mask(mask, |window| {
@@ -720,7 +762,7 @@ impl Element for TextElement {
             let align = gpui::TextAlign::Left;
             // Fails only when a glyph cannot be drawn: better a gap than no field at all.
             let _ = prepared.line.paint(origin, height, align, None, window, cx);
-            if focused {
+            if focused && !fixed {
                 window.paint_quad(prepared.cursor.clone());
             }
         });
@@ -733,7 +775,13 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_focus = self.focus.is_focused(window);
+        if self.fixed && has_focus && !self.had_focus {
+            self.selected = 0..self.content.len();
+            self.reversed = true;
+        }
+        self.had_focus = has_focus;
         gpui::div()
             .id("text-input")
             .role(gpui::Role::TextInput)
@@ -839,6 +887,23 @@ mod tests {
                 input.select_all(&SelectAll, window, cx);
                 input.replace_text_in_range(None, "123456789", window, cx);
                 assert_eq!(input.text(), "123456");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_fixed_text_can_be_copied_and_not_changed(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::light()));
+        cx.add_window(|_, cx| TextInput::fixed("https://vibe.test/room/1", "Link", cx))
+            .update(cx, |input, window, cx| {
+                input.select_everything(window, cx);
+                input.cut(&Cut, window, cx);
+                input.paste(&Paste, window, cx);
+                input.backspace(&Backspace, window, cx);
+                input.replace_and_mark_text_in_range(None, "é", None, window, cx);
+                assert_eq!(input.text(), "https://vibe.test/room/1");
+                let copied = clipboard::paste(cx);
+                assert_eq!(copied.as_deref(), Some("https://vibe.test/room/1"));
             })
             .unwrap();
     }

@@ -1,11 +1,15 @@
 //! Starts `apps/server` from this repository, so the tests meet the real protocol.
 
+mod call_server;
+mod companion;
 mod relay;
 
+pub use call_server::CallServer;
+pub use companion::Companion;
 pub use relay::Relay;
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -16,6 +20,22 @@ pub const WEB_ORIGIN: &str = "http://localhost:3000";
 /// Ends the server when the test's end of its input closes, however the test ended.
 const WITH_ITS_PARENT: &str =
     "data:text/javascript,process.stdin.on('end',()=>process.exit()).resume()";
+
+fn free_port() -> u16 {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .and_then(|l| l.local_addr())
+        .expect("a free port")
+        .port()
+}
+
+/// This computer's address in its network. Choosing a route sends nothing.
+fn lan_address() -> IpAddr {
+    let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("a socket");
+    probe
+        .connect((Ipv4Addr::new(192, 0, 2, 1), 9))
+        .expect("this computer is in a network");
+    probe.local_addr().expect("an address").ip()
+}
 
 /// A Vibe server of its own for one test. Stopped when dropped, or when the test crashes.
 pub struct TestServer {
@@ -30,10 +50,7 @@ impl TestServer {
     }
 
     pub fn with_env(env: &[(&str, &str)]) -> Self {
-        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .and_then(|l| l.local_addr())
-            .expect("a free port")
-            .port();
+        let port = free_port();
         let env = env
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -64,6 +81,7 @@ impl TestServer {
                 ("SERVER_HOST", "127.0.0.1"),
                 ("PUBLIC_WEB_URL", WEB_ORIGIN),
                 ("ALLOWED_ORIGINS", ""),
+                ("ALLOWED_EXTENSION_ORIGINS", ""),
                 ("ALLOW_MISSING_ORIGIN", "false"),
                 ("IP_RATE_LIMIT_SCALE", "1000"),
                 ("LOG_LEVEL", "error"),

@@ -26,5 +26,6 @@ pub use frame::{I420, VideoFrame};
 pub use macos::{
     camera::{CameraCapture, Device, cameras},
     screen::{Picking, ScreenCapture, ScreenPick, pick},
+    sound::recording_rate,
 };
-pub use screen::{ScreenHandlers, ScreenOptions, SoundScope, SourceKind};
+pub use screen::{Reshaping, Screen, ScreenHandlers, ScreenOptions, SoundScope, SourceKind};

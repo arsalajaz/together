@@ -215,25 +215,27 @@ microphone (echo cancellation, browser noise suppression)
 
 ## Code map
 
-| File                                       | Contents                                                                                                                                        |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/webrtc/src/call.ts`              | `CallSession` (the mesh, the switch to and from LiveKit, `pickCallRoute()`), `captureCallMedia()`, voice and camera constraints, encoding tiers |
-| `packages/webrtc/src/sfu.ts`               | `SfuLink`: one member's LiveKit connection (publishes copies of the call's tracks, E2EE)                                                        |
-| `apps/server/src/calls/livekit.ts`         | LiveKit access tokens, room names, per-call E2EE keys, `RemoveParticipant`                                                                      |
-| `packages/webrtc/src/signaling.ts`         | `webrtc:*` signaling shared with screen sharing; ICE server cache                                                                               |
-| `packages/webrtc/src/peer-session.ts`      | `PeerSession`: perfect negotiation; `beforeAnswer` and `opusStereo` are used by calls                                                           |
-| `packages/webrtc/src/audio-level.ts`       | Microphone level meter (the local "speaking" ring)                                                                                              |
-| `packages/webrtc/src/noise-reduction.ts`   | `NoiseReducer`: RNNoise in an AudioWorklet between the microphone and the peers                                                                 |
-| `packages/webrtc/src/snap.ts`              | Photos: the `vibe-snap` data channel protocol (`SnapLink`), `grabFrames()` and `capturePhoto()`                                                 |
-| `apps/web/lib/photo/`                      | Photos: the burst merge (`burst.ts`, in `burst-worker.ts`, started by `capture.ts`) and the looks (`look.ts`)                                   |
-| `apps/web/stores/photo-store.ts`           | Photos taken in the call, until saved or discarded; who just took a photo of you                                                                |
-| `apps/server/src/rooms/room-service.ts`    | `joinCall`, `leaveCall`, `updateCallMedia`, call grace period, call signaling rules, transport switch, `liveKitAccess`                          |
-| `apps/web/services/call-service.ts`        | Web app glue: join, leave, mute, camera, devices, noise reduction; leaves a stale seat                                                          |
-| `apps/web/scripts/copy-rnnoise.mjs`        | Copies RNNoise's worklet and WebAssembly files into `public/rnnoise/`                                                                           |
-| `apps/web/lib/call-layout.ts`              | Layout rules: what is big, in the strip or floating; grid size; spotlight speaker; corners                                                      |
-| `apps/web/components/room/call/`           | The call stage: tiles, floating tile, strip and grid, controls, layout menu, pop-out window                                                     |
-| `apps/web/services/call-popout-service.ts` | Opens and closes the picture-in-picture window; automatic picture-in-picture                                                                    |
-| `apps/web/components/room/call-audio.tsx`  | Plays every member's voice, independent of the tiles                                                                                            |
+| File                                           | Contents                                                                                                                                        |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/webrtc/src/call.ts`                  | `CallSession` (the mesh, the switch to and from LiveKit, `pickCallRoute()`), `captureCallMedia()`, voice and camera constraints, encoding tiers |
+| `packages/webrtc/src/sfu.ts`                   | `SfuLink`: one member's LiveKit connection (publishes copies of the call's tracks, E2EE)                                                        |
+| `apps/server/src/calls/livekit.ts`             | LiveKit access tokens, room names, per-call E2EE keys, `RemoveParticipant`                                                                      |
+| `packages/webrtc/src/signaling.ts`             | `webrtc:*` signaling shared with screen sharing; ICE server cache                                                                               |
+| `packages/webrtc/src/peer-session.ts`          | `PeerSession`: perfect negotiation; `beforeAnswer` and `opusStereo` are used by calls                                                           |
+| `packages/webrtc/src/audio-level.ts`           | Microphone level meter (the local "speaking" ring)                                                                                              |
+| `packages/webrtc/src/noise-reduction.ts`       | `NoiseReducer`: RNNoise in an AudioWorklet between the microphone and the peers                                                                 |
+| `packages/webrtc/src/snap.ts`                  | Photos: the `vibe-snap` data channel protocol (`SnapLink`), `grabFrames()` and `capturePhoto()`                                                 |
+| `apps/web/lib/photo/`                          | Photos: the burst merge (`burst.ts`, in `burst-worker.ts`, started by `capture.ts`) and the looks (`look.ts`)                                   |
+| `apps/desktop/crates/vibe-photo/`              | Photos: the same burst merge for the desktop app; its half of `vibe-snap` is `vibe-media/src/call/snap.rs`                                      |
+| `apps/desktop/crates/vibe-render/src/enhance/` | Enhanced cameras and shares in the desktop app: the shaders and rules of `apps/web/lib/video-enhancement/`, and the looks of photos             |
+| `apps/web/stores/photo-store.ts`               | Photos taken in the call, until saved or discarded; who just took a photo of you                                                                |
+| `apps/server/src/rooms/room-service.ts`        | `joinCall`, `leaveCall`, `updateCallMedia`, call grace period, call signaling rules, transport switch, `liveKitAccess`                          |
+| `apps/web/services/call-service.ts`            | Web app glue: join, leave, mute, camera, devices, noise reduction; leaves a stale seat                                                          |
+| `apps/web/scripts/copy-rnnoise.mjs`            | Copies RNNoise's worklet and WebAssembly files into `public/rnnoise/`                                                                           |
+| `apps/web/lib/call-layout.ts`                  | Layout rules: what is big, in the strip or floating; grid size; spotlight speaker; corners                                                      |
+| `apps/web/components/room/call/`               | The call stage: tiles, floating tile, strip and grid, controls, layout menu, pop-out window                                                     |
+| `apps/web/services/call-popout-service.ts`     | Opens and closes the picture-in-picture window; automatic picture-in-picture                                                                    |
+| `apps/web/components/room/call-audio.tsx`      | Plays every member's voice, independent of the tiles                                                                                            |
 
 ## State and events
 

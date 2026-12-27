@@ -1,5 +1,6 @@
 //! Vibe's colours (docs/DECISIONS.md, D32), the same in light and dark as in the web app.
 
+use crate::preferences::Appearance;
 use gpui::{App, Global, Hsla, Rgba, WindowAppearance, rgb, rgba};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,6 +18,7 @@ pub struct Theme {
     pub accent_soft: Rgba,
     pub destructive: Rgba,
     pub success: Rgba,
+    pub warning: Rgba,
     pub stage: Rgba,
     /// Floating controls. GPUI cannot blur what is behind an element, so they are a little less
     /// transparent than on the web.
@@ -43,6 +45,7 @@ impl Theme {
             accent_soft: rgba(0x007aff1f),
             destructive: rgb(0xd92d20),
             success: rgb(0x1f8a3b),
+            warning: rgb(0xb25000),
             stage: rgb(0x0b0b0c),
             glass: rgba(0xffffffe6),
             glass_hover: rgba(0x1d1d1f12),
@@ -64,6 +67,7 @@ impl Theme {
             accent_soft: rgba(0x0a84ff33),
             destructive: rgb(0xff453a),
             success: rgb(0x30d158),
+            warning: rgb(0xffd60a),
             stage: rgb(0x000000),
             glass: rgba(0x1c1c1ee6),
             glass_hover: rgba(0xf5f5f71a),
@@ -77,6 +81,15 @@ impl Theme {
         }
     }
 
+    /// What the person wants, with what the computer looks like for whoever has no wish.
+    pub fn chosen(wish: Appearance, system: WindowAppearance) -> Self {
+        match wish {
+            Appearance::System => Self::of(system),
+            Appearance::Light => Self::light(),
+            Appearance::Dark => Self::dark(),
+        }
+    }
+
     pub fn faded(colour: Rgba, alpha: f32) -> Hsla {
         Hsla::from(colour).opacity(alpha)
     }
@@ -87,4 +100,22 @@ impl Global for Theme {}
 /// The colours to draw with now.
 pub fn theme(cx: &App) -> Theme {
     *cx.global::<Theme>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_whoever_has_no_wish_follows_the_computer() {
+        use WindowAppearance::{Dark, Light};
+        for (wish, by_day, by_night) in [
+            (Appearance::System, false, true),
+            (Appearance::Light, false, false),
+            (Appearance::Dark, true, true),
+        ] {
+            assert_eq!(Theme::chosen(wish, Light).dark, by_day);
+            assert_eq!(Theme::chosen(wish, Dark).dark, by_night);
+        }
+    }
 }

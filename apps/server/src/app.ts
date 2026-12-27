@@ -8,7 +8,7 @@ import { LiveKitClient, type LiveKitGateway } from "./calls/livekit";
 import type { ServerConfig } from "./config/env";
 import { systemClock, type Clock } from "./lib/clock";
 import { loggerOptions } from "./lib/logger";
-import { checkOrigin, clientIp } from "./middleware/origin";
+import { checkOrigin, clientIp, mayRedeemPairing } from "./middleware/origin";
 import {
   IP_RATE_LIMITS,
   RateLimiter,
@@ -88,6 +88,7 @@ export async function buildApp(options: AppOptions): Promise<VibeApp> {
       socket.handshake.address,
       config.trustProxy,
     );
+    socket.data.mayRedeemPairing = mayRedeemPairing(socket.handshake.headers.origin, config);
     next();
   });
 
