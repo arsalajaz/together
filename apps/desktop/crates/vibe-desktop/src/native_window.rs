@@ -104,7 +104,7 @@ mod system {
         SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     };
 
-    fn native(window: &Window) -> Option<HWND> {
+    pub fn native(window: &Window) -> Option<HWND> {
         let handle = HasWindowHandle::window_handle(window).ok()?;
         match handle.as_raw() {
             RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
@@ -183,6 +183,24 @@ pub fn state(window: &Window) -> Option<(bool, bool)> {
         && !window.hidesOnDeactivate()
         && window.collectionBehavior().contains(everywhere);
     Some((on_top, window.sharingType() == NSWindowSharingType::None))
+}
+
+/// The same for Windows.
+#[cfg(all(target_os = "windows", feature = "synthetic"))]
+pub fn state(window: &Window) -> Option<(bool, bool)> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowDisplayAffinity, GetWindowLongPtrW, WDA_EXCLUDEFROMCAPTURE,
+        WS_EX_TOPMOST,
+    };
+    let window = system::native(window)?;
+    let mut affinity = 0;
+    // SAFETY: only reads the state of a window of this app.
+    let style = unsafe {
+        GetWindowDisplayAffinity(window, &mut affinity).ok()?;
+        GetWindowLongPtrW(window, GWL_EXSTYLE)
+    };
+    let on_top = style as u32 & WS_EX_TOPMOST.0 != 0;
+    Some((on_top, affinity == WDA_EXCLUDEFROMCAPTURE.0))
 }
 
 /// Presses the system's own button, for the walkthrough.
