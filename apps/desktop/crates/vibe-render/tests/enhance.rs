@@ -182,7 +182,9 @@ fn show<F: Frame + 'static>(
 
 #[test]
 fn a_dim_camera_gets_clean_and_bright_and_the_one_beside_it_stays_as_it_is() {
-    let renderer = Renderer::new().expect("a graphics device");
+    let Some(renderer) = real_renderer() else {
+        return;
+    };
     // Small pictures keep some noise, because every pixel of them holds more detail.
     let pictures: Vec<_> = (0..4).map(|number| dark((1280, 720), number)).collect();
     let dim = |number: u32| pictures[number as usize % pictures.len()].clone();
@@ -222,7 +224,9 @@ fn a_dim_camera_gets_clean_and_bright_and_the_one_beside_it_stays_as_it_is() {
 
 #[test]
 fn a_small_share_on_a_large_screen_is_enlarged_by_a_network() {
-    let renderer = Renderer::new().expect("a graphics device");
+    let Some(renderer) = real_renderer() else {
+        return;
+    };
     let size = (320, 180);
     let mut share = Watched::new(&renderer, view(1280, 720, Fit::Contain));
     show(&mut share, |_| stripes(size), |_| true);
@@ -250,7 +254,9 @@ fn a_small_share_on_a_large_screen_is_enlarged_by_a_network() {
 
 #[test]
 fn a_better_picture_is_turned_mirrored_and_cropped_like_any_other() {
-    let renderer = Renderer::new().expect("a graphics device");
+    let Some(renderer) = real_renderer() else {
+        return;
+    };
     let turned = |rotation| {
         move |_| Quarters {
             rotation,
@@ -310,7 +316,9 @@ fn a_better_picture_is_turned_mirrored_and_cropped_like_any_other() {
 
 #[test]
 fn another_camera_or_another_size_begins_anew() {
-    let renderer = Renderer::new().expect("a graphics device");
+    let Some(renderer) = real_renderer() else {
+        return;
+    };
     let mut video = Watched::new(&renderer, View::default());
     video.stream.enhance(Some(Purpose::Camera));
     show(&mut video, dim, Watched::is_enhanced);
@@ -338,7 +346,9 @@ fn another_camera_or_another_size_begins_anew() {
 
 #[test]
 fn a_picture_that_stands_still_gets_better_too() {
-    let renderer = Renderer::new().expect("a graphics device");
+    let Some(renderer) = real_renderer() else {
+        return;
+    };
     let mut share = Watched::new(&renderer, view(320, 180, Fit::Contain));
     share.next(stripes((320, 180)));
     let wait = |share: &mut Watched, what: &dyn Fn(&Watched) -> bool| {
@@ -367,7 +377,8 @@ fn too_large_a_picture_is_shown_as_it_came() {
     show(
         &mut share,
         |_| quarters((4096, 2304)),
-        |s| s.stream.mode() == Mode::Original,
+        // Without a real graphics card, that is so before there is any picture.
+        |s| s.last.is_some() && s.stream.mode() == Mode::Original,
     );
     assert_colours(share.drawn(), [RED, GREEN, BLUE, WHITE]);
 }
@@ -375,7 +386,9 @@ fn too_large_a_picture_is_shown_as_it_came() {
 /// Whatever happens to the graphics device that makes videos better, every video goes on.
 #[test]
 fn losing_the_device_leaves_moving_pictures() {
-    let renderer = Renderer::new().expect("a graphics device");
+    let Some(renderer) = real_renderer() else {
+        return;
+    };
     let mut one = Watched::new(&renderer, View::default());
     let mut other = Watched::new(&renderer, View::default());
     one.stream.enhance(Some(Purpose::Camera));
@@ -410,7 +423,9 @@ fn losing_the_device_leaves_moving_pictures() {
 
 #[test]
 fn being_too_slow_leaves_moving_pictures() {
-    let renderer = Renderer::new().expect("a graphics device");
+    let Some(renderer) = real_renderer() else {
+        return;
+    };
     let mut one = Watched::new(&renderer, View::default());
     let mut other = Watched::new(&renderer, View::default());
     let enhance = |one: &mut Watched| {
@@ -450,7 +465,9 @@ fn being_too_slow_leaves_moving_pictures() {
 /// Nothing is made better for a window that shows nothing.
 #[test]
 fn nothing_is_done_while_nobody_looks() {
-    let renderer = Renderer::new().expect("a graphics device");
+    let Some(renderer) = real_renderer() else {
+        return;
+    };
     let mut video = Watched::new(&renderer, View::default());
     video.stream.enhance(Some(Purpose::Camera));
     show(&mut video, dim, Watched::is_enhanced);

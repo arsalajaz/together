@@ -1,19 +1,24 @@
 use crate::RenderError;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
-/// Whether the graphics card was taken away, or something went wrong on it. Everything that was
-/// made on it is useless then.
+/// Whether the graphics card was taken away, or something went wrong on it, and why. Everything
+/// that was made on it is useless then.
 #[derive(Clone, Default)]
-pub(crate) struct Lost(Arc<AtomicBool>);
+pub(crate) struct Lost(Arc<OnceLock<String>>);
 
 impl Lost {
     pub fn is_lost(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.get().is_some()
     }
 
-    fn now(&self) {
-        self.0.store(true, Ordering::Release);
+    #[cfg(test)]
+    pub fn why(&self) -> Option<&str> {
+        self.0.get().map(String::as_str)
+    }
+
+    /// The first reason stays. The others mostly follow from it.
+    fn now(&self, why: String) {
+        let _ = self.0.set(why);
     }
 }
 
@@ -53,11 +58,11 @@ impl Device {
         let lost = Lost::default();
         device.set_device_lost_callback({
             let lost = lost.clone();
-            move |reason, _| {
+            move |reason, message| {
                 if reason != wgpu::DeviceLostReason::Destroyed {
-                    tracing::warn!("the graphics device was lost");
+                    tracing::warn!(message, "the graphics device was lost");
                 }
-                lost.now();
+                lost.now(format!("lost ({reason:?}): {message}"));
             }
         });
         // Out of memory, mostly. Without this, the app ends.
@@ -65,7 +70,7 @@ impl Device {
             let lost = lost.clone();
             move |error| {
                 tracing::warn!(%error, "the graphics device refused something");
-                lost.now();
+                lost.now(format!("refused: {error}"));
             }
         }));
         Ok(Self {

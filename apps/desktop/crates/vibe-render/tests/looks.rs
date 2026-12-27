@@ -1,5 +1,8 @@
 //! The looks of photos, on the real graphics card.
 
+mod common;
+
+use common::real_renderer;
 use vibe_render::apply_looks;
 
 const SIZE: (u32, u32) = (640, 360);
@@ -76,6 +79,9 @@ fn strength(colour: [f32; 3]) -> f32 {
 
 #[test]
 fn skin_of_every_tone_stays_as_it_is_and_other_colours_get_livelier() {
+    if real_renderer().is_none() {
+        return;
+    }
     let photo = picture(SIZE, 0.0);
     let looks = apply_looks(SIZE, &photo).expect("a graphics card");
     for (name, look) in [("enhanced", &looks.enhanced), ("smooth", &looks.smooth)] {
@@ -102,6 +108,9 @@ fn skin_of_every_tone_stays_as_it_is_and_other_colours_get_livelier() {
 
 #[test]
 fn noise_goes_and_edges_stay() {
+    if real_renderer().is_none() {
+        return;
+    }
     let photo = picture(LARGE, 14.0);
     let looks = apply_looks(LARGE, &photo).expect("a graphics card");
     let (left, top) = corner(5, 0);
@@ -139,6 +148,9 @@ fn noise_goes_and_edges_stay() {
 
 #[test]
 fn a_dim_picture_gets_brighter_and_a_bright_one_does_not() {
+    if real_renderer().is_none() {
+        return;
+    }
     let grey = |level: u8| [level, level, level, 255].repeat((SIZE.0 * SIZE.1) as usize);
     let middle = |pixels: &[u8]| seen(pixels, (300, 150))[1];
     let dim = apply_looks(SIZE, &grey(40)).expect("a graphics card");

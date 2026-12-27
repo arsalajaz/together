@@ -469,16 +469,18 @@ pub struct Renderer {
     workers: Arc<Workers>,
     threads: Vec<std::thread::JoinHandle<()>>,
     description: String,
+    is_real: bool,
 }
 
 impl Renderer {
     pub fn new() -> Result<Self, RenderError> {
         let gpu = Gpu::new()?;
-        let description = gpu.description.clone();
+        let (description, is_real) = (gpu.description.clone(), gpu.is_real);
         let mut renderer = Self {
             workers: Arc::default(),
             threads: Vec::new(),
             description,
+            is_real,
         };
         renderer.start("vibe-video", move |workers| {
             draw_plain(&workers.plain, gpu);
@@ -506,6 +508,13 @@ impl Renderer {
     /// Graphics card and API, for diagnostics.
     pub fn description(&self) -> &str {
         &self.description
+    }
+
+    /// For tests: whether this is a real graphics card. A program that pretends to be one shows
+    /// every video, but makes none better.
+    #[doc(hidden)]
+    pub fn is_real(&self) -> bool {
+        self.is_real
     }
 
     /// A new, empty video. `ready` runs on a render thread after each new picture.

@@ -1,11 +1,28 @@
 //! Known pictures, and what came out of the graphics card.
 #![allow(dead_code)] // Each test file uses its own part.
 
+use std::io::Write as _;
 use std::sync::mpsc;
 use vibe_render::{
     Colour, Fit, Frame, Matrix, Output, OutputKind, Picture, Plane, Planes, Renderer, Rotation,
     Update, VideoStream, View,
 };
+
+/// For what only a real graphics card does. `None`, and why, on a computer without one, such as
+/// those of GitHub with Windows.
+pub fn real_renderer() -> Option<Renderer> {
+    let renderer = Renderer::new().expect("a graphics device");
+    if renderer.is_real() {
+        return Some(renderer);
+    }
+    // Not with `eprintln!`: nobody sees what a test prints that passes.
+    let name = renderer.description();
+    let _ = writeln!(
+        std::io::stderr(),
+        "SKIPPED: only {name}, no real graphics card"
+    );
+    None
+}
 
 pub fn picture(stream: &VideoStream) -> Output {
     match stream.take() {

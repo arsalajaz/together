@@ -422,7 +422,7 @@ mod tests {
         copy.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         let waited = device.poll(wgpu::PollType::wait_indefinitely());
         waited.expect("the graphics card");
-        assert!(!gpu.lost.is_lost());
+        assert_eq!(gpu.lost.why(), None, "{level:?} on {}", gpu.info.name);
         let mapped = copy.slice(..).get_mapped_range().expect("the pixels");
         let lines = mapped.chunks(stride as usize);
         let pixels = lines.flat_map(|line| line[..width as usize * 4].chunks(4));
