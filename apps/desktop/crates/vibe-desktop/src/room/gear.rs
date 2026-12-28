@@ -1,4 +1,5 @@
-//! The microphone and the camera: before a call, in it, and when one of them comes or goes.
+//! The microphone, the speakers and the camera: before a call, in it, and when one of them comes
+//! or goes.
 
 use super::call::{Phase, TILE_RADIUS};
 use super::{RoomView, Sheet};
@@ -87,6 +88,31 @@ impl<T> Both<T> {
     }
 }
 
+/// What the person can choose a device for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Microphone,
+    Speakers,
+    Camera,
+}
+
+/// Where each list is opened.
+pub struct Pickers {
+    microphone: FocusHandle,
+    speakers: FocusHandle,
+    camera: FocusHandle,
+}
+
+impl Pickers {
+    pub fn of(&self, kind: Kind) -> &FocusHandle {
+        match kind {
+            Kind::Microphone => &self.microphone,
+            Kind::Speakers => &self.speakers,
+            Kind::Camera => &self.camera,
+        }
+    }
+}
+
 pub struct Gear {
     pub microphone: MicrophoneState,
     pub camera: CameraState,
@@ -100,8 +126,8 @@ pub struct Gear {
     /// Only while the devices are on a sheet.
     pub meter: Option<Entity<LevelMeter>>,
     /// The list that is open.
-    pub list: Option<Device>,
-    pub pickers: Both<FocusHandle>,
+    pub list: Option<Kind>,
+    pub pickers: Pickers,
     troubles: Both<Option<Trouble>>,
 
     microphone_work: Option<Task<()>>,
@@ -111,6 +137,8 @@ pub struct Gear {
     camera_opening: Option<Task<()>>,
     camera_in_use: Option<(CameraInfo, Arc<Preview>)>,
     choosing: Option<Task<()>>,
+    /// The engine has not heard yet which speakers were chosen.
+    speakers_chosen: bool,
     looking: Option<Task<()>>,
     chosen: Option<Instant>,
     /// The call has got the microphone, but there is none connected.
@@ -122,10 +150,12 @@ impl Gear {
         let choices = preferences(cx);
         // Opens nothing. This is only for when somebody asks for it.
         core.engine.choose_microphone(choices.microphone.clone());
+        core.engine.choose_speaker(choices.speakers.clone());
         core.engine.reduce_noise(choices.noise_reduction);
         let picker = || cx.focus_handle().tab_index(0).tab_stop(true);
-        let pickers = Both {
+        let pickers = Pickers {
             microphone: picker(),
+            speakers: picker(),
             camera: picker(),
         };
         let preview = cx.new(|cx| VideoView::tile(&core.renderer, true, px(TILE_RADIUS), cx));
@@ -147,6 +177,7 @@ impl Gear {
             camera_opening: None,
             camera_in_use: None,
             choosing: None,
+            speakers_chosen: false,
             looking: None,
             chosen: None,
             silent: false,
@@ -301,6 +332,18 @@ impl RoomView {
         let found = self.gear.found.as_ref()?;
         (device == Device::Microphone && open && self.microphone().is_none())
             .then(|| Trouble::new(words::no_microphone(!found.microphones.is_empty())))
+    }
+
+    /// Why nothing is heard, or not where the person wants it. Next to the devices.
+    pub(super) fn trouble_with_speakers(&self, cx: &App) -> Option<&'static str> {
+        let found = self.gear.found.as_ref()?;
+        let Some(in_use) = &found.speaker_in_use else {
+            return Some(words::no_speakers(!found.speakers.is_empty()));
+        };
+        let chosen = preferences(cx).speakers.as_ref()?;
+        let refused = in_use.id != *chosen && found.speakers.iter().any(|s| s.id == *chosen);
+        // While a choice is on its way, the old ones are still in use.
+        (refused && self.gear.choosing.is_none()).then_some(words::SPEAKERS_REFUSED)
     }
 
     // --- The microphone -------------------------------------------------------------------------------
@@ -470,6 +513,18 @@ impl RoomView {
     pub(super) fn choose_microphone(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         choose(cx, |now| now.microphone = id);
         self.gear.chosen = Some(Instant::now());
+        self.apply_sound_choices(cx);
+    }
+
+    /// The same, for what this person hears.
+    pub(super) fn choose_speakers(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        choose(cx, |now| now.speakers = id);
+        self.gear.speakers_chosen = true;
+        self.apply_sound_choices(cx);
+    }
+
+    /// One after the other, so that the last choice wins.
+    fn apply_sound_choices(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         if self.gear.choosing.is_some() {
             return;
@@ -477,11 +532,25 @@ impl RoomView {
         let core = self.core.clone();
         self.gear.choosing = Some(cx.spawn(async move |this, cx| {
             loop {
-                let id = this.read_with(cx, |_, cx| preferences(cx).microphone.clone());
-                let Ok(id) = id else { return };
-                let (devices, engine, now) = (core.devices, core.engine.clone(), id.clone());
+                let wish = this.update(cx, |this, cx| {
+                    let now = preferences(cx);
+                    // Only after a choice: the ones that are away would be looked for again.
+                    let speakers = std::mem::take(&mut this.gear.speakers_chosen);
+                    (
+                        now.microphone.clone(),
+                        speakers.then(|| now.speakers.clone()),
+                    )
+                });
+                let Ok((microphone, speakers)) = wish else {
+                    return;
+                };
+                let (devices, engine, now) =
+                    (core.devices, core.engine.clone(), microphone.clone());
                 let found = core.runtime.block(move || {
                     engine.choose_microphone(now);
+                    if let Some(speakers) = speakers {
+                        engine.choose_speaker(speakers);
+                    }
                     devices.look(&engine)
                 });
                 let found = found.await;
@@ -490,7 +559,8 @@ impl RoomView {
                         this.found(found, cx);
                     }
                     // They may have chosen another one meanwhile.
-                    let settled = preferences(cx).microphone == id;
+                    let settled =
+                        preferences(cx).microphone == microphone && !this.gear.speakers_chosen;
                     if settled {
                         this.gear.choosing = None;
                     }
@@ -734,23 +804,24 @@ impl RoomView {
 
     // --- The lists --------------------------------------------------------------------------------------
 
-    pub(super) fn toggle_list(&mut self, device: Device, cx: &mut Context<Self>) {
-        self.gear.list = (self.gear.list != Some(device)).then_some(device);
+    pub(super) fn toggle_list(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        self.gear.list = (self.gear.list != Some(kind)).then_some(kind);
         cx.notify();
     }
 
     pub(super) fn choose_device(
         &mut self,
-        device: Device,
+        kind: Kind,
         id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match device {
-            Device::Microphone => self.choose_microphone(id, cx),
-            Device::Camera => self.choose_camera(id, cx),
+        match kind {
+            Kind::Microphone => self.choose_microphone(id, cx),
+            Kind::Speakers => self.choose_speakers(id, cx),
+            Kind::Camera => self.choose_camera(id, cx),
         }
         self.gear.list = None;
-        window.focus(self.gear.pickers.of(device), cx);
+        window.focus(self.gear.pickers.of(kind), cx);
     }
 }

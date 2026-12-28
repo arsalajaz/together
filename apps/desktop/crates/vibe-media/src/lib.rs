@@ -31,7 +31,7 @@ pub use presenter::{Audience, Presenter, PresenterView, Reception, Share, ShareE
 #[cfg(feature = "synthetic")]
 pub use pretend::{PretendDesk, Weather};
 pub use sink::{AudioListener, VideoSink};
-pub use sound::MicrophoneInfo;
+pub use sound::{MicrophoneInfo, SpeakerInfo};
 pub use stats::MediaStats;
 pub use viewer::{Viewer, ViewerPhase, ViewerView};
 pub use voice::NoiseReduction;

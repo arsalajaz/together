@@ -269,6 +269,43 @@ void AdmProxy::set_playout_enabled(bool enabled) {
   });
 }
 
+bool AdmProxy::play_through(uint16_t index) {
+  return RunOnWorker([this, index] {
+    RTC_DCHECK_RUN_ON(worker_thread_);
+    if (!platform_adm_ || platform_adm_ref_count_ <= 0) {
+      return false;
+    }
+    playout_enabled_ = false;
+    SwitchPlayoutMode();
+    platform_adm_->StopPlayout();
+
+    // A device with one channel leaves the ADM at one for all that follow.
+    if (selected_stereo_playout_.has_value()) {
+      platform_adm_->SetStereoPlayout(*selected_stereo_playout_);
+    }
+    // Opened even when there is nothing to play yet, to know whether it works.
+    if (platform_adm_->SetPlayoutDevice(index) != 0 ||
+        platform_adm_->InitPlayout() != 0) {
+      RTC_LOG(LS_WARNING) << "AdmProxy: a playout device did not open";
+      platform_adm_->StopPlayout();
+      return false;
+    }
+    selected_playout_device_ = DeviceSelection(index);
+    playout_enabled_ = true;
+    if (!playing_) {
+      platform_adm_->StopPlayout();
+      return true;
+    }
+    SwitchPlayoutMode();
+    if (!platform_adm_->Playing()) {
+      playout_enabled_ = false;
+      SwitchPlayoutMode();
+      return false;
+    }
+    return true;
+  });
+}
+
 bool AdmProxy::deliver_recording(const int16_t* samples, size_t count) {
   return RunOnWorker([this, samples, count] {
     RTC_DCHECK_RUN_ON(worker_thread_);

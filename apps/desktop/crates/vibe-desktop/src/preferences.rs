@@ -52,6 +52,7 @@ pub struct Preferences {
     pub call_camera: bool,
     /// Which ones. `None`: whichever the system prefers.
     pub microphone: Option<String>,
+    pub speakers: Option<String>,
     pub camera: Option<String>,
     /// Filters typing, fans and other sounds out of the microphone.
     pub noise_reduction: bool,
@@ -88,6 +89,7 @@ impl Default for Preferences {
             call_microphone: true,
             call_camera: false,
             microphone: None,
+            speakers: None,
             camera: None,
             noise_reduction: true,
             call_mode: CallMode::Auto,
@@ -117,6 +119,7 @@ impl Preferences {
         (name.is_empty() || validate_display_name(name).as_ref() == Ok(name))
             && (0.0..=1.0).contains(&self.film_volume)
             && device(&self.microphone)
+            && device(&self.speakers)
             && device(&self.camera)
             && (COLUMN.0..=COLUMN.1).contains(&self.strip_width)
             && (ROW.0..=ROW.1).contains(&self.strip_height)
@@ -366,6 +369,7 @@ mod tests {
             call_microphone: false,
             call_camera: true,
             microphone: Some("Headset".into()),
+            speakers: Some("Headphones".into()),
             camera: None,
             noise_reduction: false,
             call_mode: CallMode::Saver,
@@ -442,6 +446,7 @@ mod tests {
         assert_eq!(restored.film_volume, 1.0);
         assert!(restored.connection_details);
         assert_eq!(restored.microphone.as_deref(), Some("Headset"));
+        assert_eq!(restored.speakers.as_deref(), Some("Headphones"));
         assert_eq!(restored.camera, None);
         assert_eq!((restored.strip_width, restored.strip_height), (224.0, 90.0));
         assert_eq!(restored.floating_corner, Corner::BottomRight);

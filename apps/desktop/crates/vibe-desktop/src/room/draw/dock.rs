@@ -28,7 +28,7 @@ impl RoomView {
                     .child(self.camera_button(cx))
                     .child(round(
                         "open-devices",
-                        "Microphone and camera",
+                        "Sound and camera",
                         Icon::Headphones,
                         Look::Plain,
                         cx,

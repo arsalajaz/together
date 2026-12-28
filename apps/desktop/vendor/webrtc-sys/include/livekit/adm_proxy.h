@@ -142,6 +142,13 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   void set_playout_enabled(bool enabled);
   bool playout_enabled() const;
 
+  // Vibe: plays through the device with this index from now on, and enables
+  // playout. False when it does not open: then playout is disabled, so that the
+  // synthetic ADM goes on taking the sound and another device can take over.
+  // `SetPlayoutDevice` alone refuses while something plays, and WebRTC never
+  // tries again after a device that did not open.
+  bool play_through(uint16_t index);
+
   // Vibe: ten milliseconds, one channel, as if a microphone had recorded them.
   // For tests: it takes the same way through WebRTC. False while nobody listens.
   bool deliver_recording(const int16_t* samples, size_t count);

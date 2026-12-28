@@ -62,6 +62,9 @@ pub mod ffi {
         fn set_adm_playout_enabled(self: &AudioDeviceController, enabled: bool);
         fn adm_playout_enabled(self: &AudioDeviceController) -> bool;
 
+        // Vibe: see `AdmProxy::play_through`.
+        fn play_through(self: &AudioDeviceController, index: u16) -> bool;
+
         // Vibe: see `AdmProxy::deliver_recording`.
         fn deliver_recording(self: &AudioDeviceController, samples: &[i16]) -> bool;
 

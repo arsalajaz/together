@@ -6,7 +6,7 @@ use vibe_capture::{
     Access, CameraCapture, CameraHandlers, CameraInfo, CaptureEnd, CaptureError, Device, Screen,
     ScreenCapture, ScreenHandlers, ScreenOptions, ScreenPick, SoundScope, SourceKind, VideoFrame,
 };
-use vibe_media::{Camera, CaptureGuard, Engine, MicrophoneInfo, Share};
+use vibe_media::{Camera, CaptureGuard, Engine, MicrophoneInfo, Share, SpeakerInfo};
 use vibe_protocol::quality::QualitySettings;
 use vibe_protocol::room::CaptureSource;
 use vibe_render::Broadcast;
@@ -21,6 +21,10 @@ pub struct Found {
     /// The one that the system prefers.
     pub default_microphone: Option<MicrophoneInfo>,
     pub microphone_in_use: Option<MicrophoneInfo>,
+    pub speakers: Vec<SpeakerInfo>,
+    /// Those that the system prefers.
+    pub default_speaker: Option<SpeakerInfo>,
+    pub speaker_in_use: Option<SpeakerInfo>,
     /// The system's choice comes first.
     pub cameras: Vec<CameraInfo>,
 }
@@ -148,12 +152,15 @@ impl Devices {
     }
 
     /// What is connected. Nothing is turned on, and nobody is asked. Blocks for a moment. The
-    /// microphones are known while the engine looks for them.
+    /// microphones and speakers are known while the engine looks for them.
     pub fn look(self, engine: &Engine) -> Found {
         Found {
             microphones: engine.microphones(),
             default_microphone: engine.default_microphone(),
             microphone_in_use: engine.microphone_in_use(),
+            speakers: engine.speakers(),
+            default_speaker: engine.default_speaker(),
+            speaker_in_use: engine.speaker_in_use(),
             cameras: self.cameras(),
         }
     }
@@ -308,15 +315,20 @@ pub mod synthetic {
     pub const MICROPHONES: [&str; 2] = ["Desk microphone", "Headset"];
     /// The tones that stand for this person's voice, one for each microphone.
     pub const VOICES: [f32; 2] = [960.0, 1_180.0];
+    /// The speakers. The first ones are the system's choice.
+    pub const SPEAKERS: [&str; 2] = ["Desk speakers", "Headphones"];
     /// The cameras. The first one is the system's choice.
     pub const CAMERAS: [&str; 2] = ["Front camera", "Side camera"];
 
-    /// Where the test microphones are plugged in and out.
+    /// Where the test microphones and speakers are plugged in and out.
     pub fn desk() -> &'static PretendDesk {
         static DESK: LazyLock<PretendDesk> = LazyLock::new(|| {
             let desk = PretendDesk::default();
             for (name, voice) in MICROPHONES.into_iter().zip(VOICES) {
                 desk.plug_in(name, voice);
+            }
+            for name in SPEAKERS {
+                desk.plug_in_speakers(name);
             }
             desk
         });

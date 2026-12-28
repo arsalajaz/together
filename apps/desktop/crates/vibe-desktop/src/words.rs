@@ -530,6 +530,20 @@ pub fn no_microphone(others: bool) -> &'static str {
     }
 }
 
+/// The chosen ones are connected, and the system's are used all the same.
+pub const SPEAKERS_REFUSED: &str = "Those speakers didn’t start, so you hear everything through \
+    the system’s. Close other apps that use them, then choose them again.";
+
+/// `others`: there are some, but neither the chosen ones nor the system's work.
+pub fn no_speakers(others: bool) -> &'static str {
+    if others {
+        "Your speakers didn’t start, so you can’t hear anything. Choose others, or close apps that \
+         use them and choose them again."
+    } else {
+        "No speakers or headphones are connected. You can’t hear anything until you connect some."
+    }
+}
+
 pub const NO_CAMERA: &str = "No camera is connected. Others can’t see you until you connect one.";
 
 pub fn camera_gone(name: &str) -> String {

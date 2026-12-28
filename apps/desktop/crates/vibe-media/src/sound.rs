@@ -1,4 +1,4 @@
-//! The microphones and the speakers: which ones there are, which microphone is used, and what
+//! The microphones and the speakers: which ones there are, which of them are used, and what
 //! happens when one of them comes or goes.
 //!
 //! The engine opens a device once. When that is gone it falls silent, and when a better one
@@ -18,19 +18,33 @@ pub struct MicrophoneInfo {
     pub name: String,
 }
 
+/// Speakers, headphones, or anything else that sound comes out of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeakerInfo {
+    /// Stays the same when they are plugged in again.
+    pub id: String,
+    /// As the system names them, for people.
+    pub name: String,
+}
+
 /// What the computer has at the moment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Connected {
     pub microphones: Vec<MicrophoneInfo>,
     /// The `id` of the one that the system prefers.
     pub default: Option<String>,
-    /// Their names, and that of the one the system prefers.
-    pub speakers: Vec<String>,
+    pub speakers: Vec<SpeakerInfo>,
+    /// The `id` of those that the system prefers.
+    pub default_speaker: Option<String>,
 }
 
 impl Connected {
     fn find(&self, id: Option<&String>) -> Option<&MicrophoneInfo> {
         self.microphones.iter().find(|m| Some(&m.id) == id)
+    }
+
+    fn find_speaker(&self, id: Option<&String>) -> Option<&SpeakerInfo> {
+        self.speakers.iter().find(|s| Some(&s.id) == id)
     }
 }
 
@@ -43,7 +57,9 @@ pub(crate) trait SoundSystem: Send + 'static {
     /// Records from this microphone and from no other one. `None` stops.
     fn record(&self, microphone: Option<&MicrophoneInfo>);
     fn is_recording(&self) -> bool;
-    fn reopen_speakers(&self);
+    /// Plays through these speakers and through no others, also when it did already: they are
+    /// opened again. Returns whether they work. `None`: nothing is heard.
+    fn play(&self, speaker: Option<&SpeakerInfo>) -> bool;
 }
 
 struct Desk {
@@ -52,17 +68,45 @@ struct Desk {
     /// What the person wants to speak into. It may be away: then the system's choice is used,
     /// until it is back.
     chosen: Option<String>,
+    /// The same for what they want to listen to.
+    chosen_speaker: Option<String>,
     /// How many use the devices, and how many of them the microphone.
     users: usize,
-    speakers: usize,
+    recorders: usize,
     in_use: Option<MicrophoneInfo>,
+    speaker_in_use: Option<SpeakerInfo>,
     follower: Option<Sender<()>>,
 }
 
 impl Desk {
+    /// Plays through the speakers that are right now. When neither the person's nor the system's
+    /// work, nothing is heard: a voice must not come out of something that nobody expects.
+    fn settle_speakers(&mut self) {
+        let known = &self.connected;
+        let default = known.find_speaker(known.default_speaker.as_ref());
+        let mut found: Vec<_> = known
+            .find_speaker(self.chosen_speaker.as_ref())
+            .into_iter()
+            .chain(default.or(known.speakers.first()))
+            .cloned()
+            .collect();
+        found.dedup();
+        self.speaker_in_use = found.into_iter().find(|speaker| {
+            let works = self.system.play(Some(speaker));
+            if !works {
+                // Another program may have them for itself.
+                tracing::warn!("the speakers could not be opened");
+            }
+            works
+        });
+        if self.speaker_in_use.is_none() {
+            self.system.play(None);
+        }
+    }
+
     /// Records from the microphone that is right now, or from none.
     fn settle(&mut self) {
-        let found = if self.speakers > 0 {
+        let found = if self.recorders > 0 {
             let chosen = self.connected.find(self.chosen.as_ref());
             let default = self.connected.find(self.connected.default.as_ref());
             let first = chosen.into_iter().chain(default);
@@ -100,17 +144,21 @@ impl Desk {
 
     fn look(&mut self) {
         let now = self.system.connected();
-        let speakers = now.speakers != self.connected.speakers;
+        let speakers = now.speakers != self.connected.speakers
+            || now.default_speaker != self.connected.default_speaker;
         let changed = now != self.connected;
         if changed {
             tracing::info!(
                 microphones = now.microphones.len(),
+                speakers = now.speakers.len(),
                 "the sound devices changed"
             );
         }
         self.connected = now;
+        // Also when the ones in use are still there: the engine knows them by their place in the
+        // list, and they may have another one now.
         if speakers {
-            self.system.reopen_speakers();
+            self.settle_speakers();
         }
         // Without a change, one that refused is left alone, and one that stopped is not.
         if changed || (self.in_use.is_some() && !self.system.is_recording()) {
@@ -133,9 +181,11 @@ impl Sound {
                 system: Box::new(system),
                 connected: Connected::default(),
                 chosen: None,
+                chosen_speaker: None,
                 users: 0,
-                speakers: 0,
+                recorders: 0,
                 in_use: None,
+                speaker_in_use: None,
                 follower: None,
             }),
             pause,
@@ -150,6 +200,7 @@ impl Sound {
             desk.users += 1;
             if desk.users == 1 {
                 desk.connected = desk.system.connected();
+                desk.settle_speakers();
                 desk.follower = follow(Arc::downgrade(self), self.pause);
             }
         }
@@ -170,8 +221,32 @@ impl Sound {
             .cloned()
     }
 
-    pub fn speakers(&self) -> Vec<String> {
+    pub fn speakers(&self) -> Vec<SpeakerInfo> {
         self.desk.lock().connected.speakers.clone()
+    }
+
+    pub fn default_speaker(&self) -> Option<SpeakerInfo> {
+        let connected = &self.desk.lock().connected;
+        connected
+            .find_speaker(connected.default_speaker.as_ref())
+            .cloned()
+    }
+
+    /// `None` leaves it to the system. Interrupts what is heard for a moment.
+    pub fn choose_speaker(&self, id: Option<String>) {
+        let mut desk = self.desk.lock();
+        let default = desk.connected.default_speaker.as_ref();
+        let in_use = desk.speaker_in_use.as_ref().map(|s| &s.id);
+        // The same ones again are tried again when they are not in use: they may have refused.
+        let settled = desk.chosen_speaker == id && in_use == id.as_ref().or(default);
+        desk.chosen_speaker = id;
+        if desk.users > 0 && !settled {
+            desk.settle_speakers();
+        }
+    }
+
+    pub fn speaker_in_use(&self) -> Option<SpeakerInfo> {
+        self.desk.lock().speaker_in_use.clone()
     }
 
     /// `None` leaves it to the system. Takes a moment while recording.
@@ -193,13 +268,13 @@ impl Sound {
     }
 
     pub fn reopen_speakers(&self) {
-        self.desk.lock().system.reopen_speakers();
+        self.desk.lock().settle_speakers();
     }
 
     pub fn record(self: &Arc<Self>) -> RecordingGuard {
         let open = self.open();
         let mut desk = self.desk.lock();
-        desk.speakers += 1;
+        desk.recorders += 1;
         desk.settle();
         RecordingGuard { open }
     }
@@ -240,6 +315,7 @@ impl Drop for SoundGuard {
             desk.users -= 1;
             if desk.users == 0 {
                 desk.follower = None;
+                desk.speaker_in_use = None;
                 desk.system.close();
             }
         }
@@ -255,7 +331,7 @@ impl Drop for RecordingGuard {
     fn drop(&mut self) {
         if let Some(sound) = &self.open.sound {
             let mut desk = sound.desk.lock();
-            desk.speakers -= 1;
+            desk.recorders -= 1;
             desk.settle();
         }
     }
@@ -276,7 +352,9 @@ impl SoundSystem for Nothing {
     fn is_recording(&self) -> bool {
         false
     }
-    fn reopen_speakers(&self) {}
+    fn play(&self, _speaker: Option<&SpeakerInfo>) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -311,10 +389,15 @@ mod tests {
                 id: (*name).into(),
                 name: format!("The {name}"),
             };
+            let speaker = |name: &&str| SpeakerInfo {
+                id: (*name).into(),
+                name: format!("The {name}"),
+            };
             Connected {
                 microphones: table.plugged.iter().map(info).collect(),
                 default: table.plugged.first().map(|&name| name.into()),
-                speakers: table.speakers.iter().map(|&name| name.into()).collect(),
+                speakers: table.speakers.iter().map(speaker).collect(),
+                default_speaker: table.speakers.first().map(|&name| name.into()),
             }
         }
 
@@ -333,8 +416,11 @@ mod tests {
             recording.is_some_and(|name| table.plugged.contains(&name))
         }
 
-        fn reopen_speakers(&self) {
-            self.lock().log.push("speakers".into());
+        fn play(&self, speaker: Option<&SpeakerInfo>) -> bool {
+            let mut table = self.lock();
+            let name = speaker.map_or("nothing", |s| s.id.as_str());
+            table.log.push(format!("play {name}"));
+            table.refuses != Some(name)
         }
     }
 
@@ -354,18 +440,92 @@ mod tests {
         sound.in_use().map(|m| m.id)
     }
 
+    fn plays(sound: &Sound) -> Option<String> {
+        sound.speaker_in_use().map(|s| s.id)
+    }
+
     #[test]
     fn nothing_is_touched_while_nothing_changes() {
         let (table, sound) = table(&["laptop"]);
+        table.lock().speakers = vec!["laptop"];
         let recording = sound.record();
-        assert_eq!(log(&table), ["open", "record laptop"]);
+        assert_eq!(log(&table), ["open", "play laptop", "record laptop"]);
         sound.look();
         sound.look();
         assert!(log(&table).is_empty());
 
         drop(recording);
         assert_eq!(log(&table), ["record nothing", "close"]);
-        assert_eq!(uses(&sound), None);
+        assert_eq!((uses(&sound), plays(&sound)), (None, None));
+    }
+
+    #[test]
+    fn sound_comes_out_of_the_chosen_speakers_whenever_they_are_there() {
+        let (table, sound) = table(&[]);
+        table.lock().speakers = vec!["laptop", "monitor", "headset"];
+        sound.choose_speaker(Some("headset".into()));
+        assert!(log(&table).is_empty(), "nothing is opened for a choice");
+        let open = sound.open();
+        assert_eq!(log(&table), ["open", "play headset"]);
+        sound.choose_speaker(Some("headset".into()));
+        assert!(log(&table).is_empty(), "no gap for nothing");
+
+        // Away, the system's are used, and not just any.
+        table.lock().speakers = vec!["laptop", "monitor"];
+        sound.look();
+        assert_eq!(plays(&sound).as_deref(), Some("laptop"));
+        table.lock().speakers = vec!["laptop", "headset", "monitor"];
+        sound.look();
+        assert_eq!(plays(&sound).as_deref(), Some("headset"));
+
+        // Left to the system, its choice is followed.
+        sound.choose_speaker(None);
+        assert_eq!(plays(&sound).as_deref(), Some("laptop"));
+        table.lock().speakers = vec!["monitor", "headset", "laptop"];
+        sound.look();
+        assert_eq!(plays(&sound).as_deref(), Some("monitor"));
+        drop(open);
+        assert_eq!(plays(&sound), None);
+    }
+
+    #[test]
+    fn speakers_that_refuse_are_replaced_by_the_systems_only() {
+        let (table, sound) = table(&[]);
+        table.lock().speakers = vec!["laptop", "monitor", "headset"];
+        table.lock().refuses = Some("headset");
+        let _open = sound.open();
+        log(&table);
+        sound.choose_speaker(Some("headset".into()));
+        assert_eq!(log(&table), ["play headset", "play laptop"]);
+        assert_eq!(plays(&sound).as_deref(), Some("laptop"));
+        table.lock().refuses = None;
+        sound.choose_speaker(Some("headset".into()));
+        assert_eq!(log(&table), ["play headset"], "asked again, they work");
+
+        // Not out of the monitor, where nobody expects it.
+        table.lock().refuses = Some("laptop");
+        sound.choose_speaker(None);
+        assert_eq!(log(&table), ["play laptop", "play nothing"]);
+        assert_eq!(plays(&sound), None);
+        sound.look();
+        assert!(log(&table).is_empty(), "not asked again and again");
+
+        // The person can ask again, or take others.
+        sound.choose_speaker(None);
+        assert_eq!(log(&table), ["play laptop", "play nothing"]);
+        sound.choose_speaker(Some("monitor".into()));
+        assert_eq!(plays(&sound).as_deref(), Some("monitor"));
+    }
+
+    #[test]
+    fn without_any_speakers_it_waits_for_some() {
+        let (table, sound) = table(&["laptop"]);
+        let _recording = sound.record();
+        assert_eq!(plays(&sound), None);
+        table.lock().speakers = vec!["headset"];
+        log(&table);
+        sound.look();
+        assert_eq!(log(&table), ["play headset"], "the microphone goes on");
     }
 
     #[test]
@@ -417,7 +577,7 @@ mod tests {
         table.lock().speakers = vec!["headset"];
         sound.look();
         sound.choose(Some("headset".into()));
-        assert_eq!(log(&table), ["speakers"]);
+        assert_eq!(log(&table), ["play headset"]);
 
         // Lost, then the call was left, then plugged in again.
         let recording = sound.record();
@@ -470,7 +630,8 @@ mod tests {
         assert!(sound.is_recording(), "the call goes on");
         drop(call);
         assert!(!sound.is_recording());
-        assert_eq!(log(&table), ["open", "record laptop", "record nothing"]);
+        let whole = ["open", "play nothing", "record laptop", "record nothing"];
+        assert_eq!(log(&table), whole);
         drop(film);
         assert_eq!(log(&table), ["close"]);
     }

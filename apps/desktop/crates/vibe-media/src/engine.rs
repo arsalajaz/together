@@ -6,13 +6,14 @@ use crate::network::Balance;
 #[cfg(feature = "synthetic")]
 use crate::pretend::{PretendDesk, Pretended, Weather};
 use crate::sound::{
-    Connected, MicrophoneInfo, Nothing, RecordingGuard, Sound, SoundGuard, SoundSystem,
+    Connected, MicrophoneInfo, Nothing, RecordingGuard, Sound, SoundGuard, SoundSystem, SpeakerInfo,
 };
 use crate::voice::{Filter, NoiseReduction, Voice};
 use libwebrtc::audio_track::RtcAudioTrack;
 use libwebrtc::peer_connection_factory::PeerConnectionFactory;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use livekit::rtc_engine::lk_runtime::LkRuntime;
+use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
 use vibe_protocol::quality::Codec;
@@ -102,6 +103,7 @@ impl Engine {
                 let system = System {
                     main: main.clone(),
                     voice: voice.clone(),
+                    recorded: Mutex::default(),
                 };
                 (Sound::new(system, LOOKING), None)
             }
@@ -264,12 +266,30 @@ impl Engine {
         }
     }
 
-    /// The names of the speakers.
-    pub fn speakers(&self) -> Vec<String> {
+    /// What the system can play through. Known while the sound devices are open, like the
+    /// [microphones](Self::microphones).
+    pub fn speakers(&self) -> Vec<SpeakerInfo> {
         self.inner.sound.speakers()
     }
 
-    /// Opens the system's default speakers again, as after a change.
+    /// Those that other programs play through.
+    pub fn default_speaker(&self) -> Option<SpeakerInfo> {
+        self.inner.sound.default_speaker()
+    }
+
+    /// Where voices and films are heard. `None` while the sound devices are closed, and when
+    /// neither the chosen speakers nor the system's work.
+    pub fn speaker_in_use(&self) -> Option<SpeakerInfo> {
+        self.inner.sound.speaker_in_use()
+    }
+
+    /// From now on these are used, whenever they are there; `None` leaves it to the system. Does
+    /// not open anything by itself. While something is heard it takes a moment.
+    pub fn choose_speaker(&self, id: Option<String>) {
+        self.inner.sound.choose_speaker(id);
+    }
+
+    /// Opens the speakers again, as after a change.
     pub fn reopen_speakers(&self) {
         self.inner.sound.reopen_speakers();
     }
@@ -303,38 +323,46 @@ impl Recording {
 struct System {
     main: PeerConnectionFactory,
     voice: Arc<Voice>,
+    /// What was recorded from last.
+    recorded: Mutex<Option<MicrophoneInfo>>,
 }
 
 /// Asks Windows for its default device.
 const DEFAULT: u16 = u16::MAX;
 
+/// A device with its place in WebRTC's list.
+struct Listed {
+    index: u16,
+    id: String,
+    name: String,
+}
+
 impl System {
-    /// Every microphone with its place in WebRTC's list, and the `id` of the default one.
-    fn microphones(&self) -> (Vec<(u16, MicrophoneInfo)>, Option<String>) {
-        let count = u16::try_from(self.main.recording_devices()).unwrap_or(0);
-        let name = |index| self.main.recording_device_name(index);
+    /// Every microphone, and the `id` of the default one.
+    fn microphones(&self) -> (Vec<Listed>, Option<String>) {
+        let main = &self.main;
+        let (name, id) = (
+            |index| main.recording_device_name(index),
+            |index| main.recording_device_guid(index),
+        );
+        let (found, default) = list(main.recording_devices(), name, id);
         if cfg!(target_os = "windows") {
-            let found = (0..count).map(|index| {
-                let id = self.main.recording_device_guid(index);
-                let name = name(index);
-                (index, MicrophoneInfo { id, name })
-            });
-            let default = self.main.recording_device_guid(DEFAULT);
-            return (found.collect(), Some(default).filter(|id| !id.is_empty()));
+            return (found, Some(id(DEFAULT)).filter(|id| !id.is_empty()));
         }
-        // On macOS the first entry stands for the default device, which comes again by itself.
-        // The numbers of the devices change whenever they are plugged in, but not the names.
-        let mut found: Vec<(u16, MicrophoneInfo)> = Vec::new();
-        for index in 1..count {
-            let name = name(index);
-            let same = found.iter().filter(|(_, m)| m.name == name).count();
-            let id = match same {
-                0 => name.clone(),
-                same => format!("{name} ({})", same + 1),
-            };
-            found.push((index, MicrophoneInfo { id, name }));
-        }
-        let default = (count > 0).then(|| default_name(&name(0)).to_owned());
+        (found, default)
+    }
+
+    /// The same for speakers. By itself WebRTC takes the ones that Windows keeps for calls. They can
+    /// be others than those that everything else comes out of, and then Vibe seems to be silent.
+    fn speakers(&self) -> (Vec<Listed>, Option<String>) {
+        let main = &self.main;
+        let (name, id) = (
+            |index| main.playout_device_name(index),
+            |index| main.playout_device_guid(index),
+        );
+        let (found, default) = list(main.playout_devices(), name, id);
+        #[cfg(target_os = "windows")]
+        let default = default.or_else(vibe_capture::default_speakers);
         (found, default)
     }
 
@@ -348,17 +376,37 @@ impl System {
         }
         48_000
     }
+}
 
-    fn speakers(&self) -> Vec<String> {
-        let count = u16::try_from(self.main.playout_devices()).unwrap_or(0);
-        let mut names: Vec<_> = (0..count)
-            .map(|i| self.main.playout_device_name(i))
-            .collect();
-        if cfg!(target_os = "windows") {
-            names.push(self.main.playout_device_name(DEFAULT));
-        }
-        names
+/// WebRTC's list of devices. On macOS also the `id` of the default one.
+fn list(
+    count: i16,
+    name: impl Fn(u16) -> String,
+    id: impl Fn(u16) -> String,
+) -> (Vec<Listed>, Option<String>) {
+    let count = u16::try_from(count).unwrap_or(0);
+    if cfg!(target_os = "windows") {
+        let listed = |index| Listed {
+            index,
+            id: id(index),
+            name: name(index),
+        };
+        return ((0..count).map(listed).collect(), None);
     }
+    // On macOS the first entry stands for the default device, which comes again by itself.
+    // The numbers of the devices change whenever they are plugged in, but not the names.
+    let mut found: Vec<Listed> = Vec::new();
+    for index in 1..count {
+        let name = name(index);
+        let same = found.iter().filter(|other| other.name == name).count();
+        let id = match same {
+            0 => name.clone(),
+            same => format!("{name} ({})", same + 1),
+        };
+        found.push(Listed { index, id, name });
+    }
+    let default = (count > 0).then(|| default_name(&name(0)).to_owned());
+    (found, default)
 }
 
 /// "default (Some device)" is how WebRTC names it on macOS.
@@ -370,12 +418,13 @@ fn default_name(entry: &str) -> &str {
 
 impl SoundSystem for System {
     fn open(&self) -> bool {
+        // Until it is known which speakers are right.
+        self.main.set_adm_playout_enabled(false);
         let open = self.main.acquire_platform_adm();
         if open {
             // Otherwise it would open the microphone by itself, and the system would ask for
             // permission, as soon as a call starts.
             self.main.set_adm_recording_enabled(false);
-            self.main.set_adm_playout_enabled(true);
         } else {
             tracing::warn!("no sound device could be opened");
         }
@@ -388,10 +437,14 @@ impl SoundSystem for System {
 
     fn connected(&self) -> Connected {
         let (microphones, default) = self.microphones();
+        let (speakers, default_speaker) = self.speakers();
+        let microphone = |Listed { id, name, .. }| MicrophoneInfo { id, name };
+        let speaker = |Listed { id, name, .. }| SpeakerInfo { id, name };
         Connected {
-            microphones: microphones.into_iter().map(|(_, m)| m).collect(),
+            microphones: microphones.into_iter().map(microphone).collect(),
             default,
-            speakers: self.speakers(),
+            speakers: speakers.into_iter().map(speaker).collect(),
+            default_speaker,
         }
     }
 
@@ -399,24 +452,42 @@ impl SoundSystem for System {
         let main = &self.main;
         main.stop_recording();
         let (known, _) = self.microphones();
-        let place = known.iter().find(|(_, known)| Some(known) == microphone);
+        let place = microphone.and_then(|m| known.iter().find(|known| known.id == m.id));
         main.set_adm_recording_enabled(place.is_some());
-        if let Some((index, _)) = place {
+        if let Some(Listed { index, .. }) = place {
             self.voice.records_at(self.rate(*index));
             main.set_recording_device(*index);
             main.init_recording();
             main.start_recording();
         }
+        *self.recorded.lock() = microphone.cloned();
     }
 
     fn is_recording(&self) -> bool {
         self.main.adm_recording_enabled() && self.main.recording_is_initialized()
     }
 
-    fn reopen_speakers(&self) {
-        // Off and on: the engine looks for the default device when it opens one.
-        self.main.set_adm_playout_enabled(false);
-        self.main.set_adm_playout_enabled(true);
+    fn play(&self, speaker: Option<&SpeakerInfo>) -> bool {
+        let Some(speaker) = speaker else {
+            // Something else goes on taking the sound, so that nothing old is heard later.
+            self.main.set_adm_playout_enabled(false);
+            return true;
+        };
+        // On macOS WebRTC drives a headset that is both with one clock, and decides that when it
+        // opens the second of the two. If the speakers changed alone, a microphone that is open
+        // would fall silent, or they would.
+        let recorded = self.recorded.lock().clone();
+        let recorded = recorded.filter(|_| cfg!(target_os = "macos"));
+        if recorded.is_some() {
+            self.record(None);
+        }
+        let (known, _) = self.speakers();
+        let place = known.iter().find(|known| known.id == speaker.id);
+        let works = place.is_some_and(|place| self.main.play_through(place.index));
+        if recorded.is_some() {
+            self.record(recorded.as_ref());
+        }
+        works
     }
 }
 

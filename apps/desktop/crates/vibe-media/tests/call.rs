@@ -196,8 +196,21 @@ async fn sound_goes_on_through_real_speakers_when_the_devices_change() {
     let (_viewer, eye, ear) = watch(&his, &bob).await;
     eye.sees_motion("Bob sees the film").await;
     ear.goes_on("the speakers ask for sound").await;
-    assert!(!his.speakers().is_empty(), "this computer has speakers");
+    let speakers = his.speakers();
+    assert!(!speakers.is_empty(), "this computer has speakers");
+    assert_eq!(his.speaker_in_use(), his.default_speaker());
     his.reopen_speakers();
     ear.goes_on("and again after they were opened again").await;
+    // Through each one that there is, while the film goes on. One may refuse, but not all.
+    let mut worked = 0;
+    for speaker in speakers {
+        his.choose_speaker(Some(speaker.id.clone()));
+        worked += usize::from(his.speaker_in_use() == Some(speaker));
+        ear.goes_on("through others").await;
+    }
+    assert!(worked > 0, "none could be chosen");
+    his.choose_speaker(None);
+    assert_eq!(his.speaker_in_use(), his.default_speaker());
+    ear.goes_on("through the system's again").await;
     assert!(!his.is_recording(), "no microphone was opened");
 }

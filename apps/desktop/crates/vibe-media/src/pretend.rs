@@ -1,9 +1,10 @@
-//! Microphones that are not real. They can be plugged in and out, and refuse to work, so that
-//! tests and the walkthrough can go through what happens then. Each one hears its own tone.
+//! Microphones and speakers that are not real. They can be plugged in and out, and refuse to
+//! work, so that tests and the walkthrough can go through what happens then. Each microphone
+//! hears its own tone. The speakers are silent.
 
 use crate::feed::AudioFeed;
 use crate::meter::StreamStats;
-use crate::sound::{Connected, MicrophoneInfo, SoundSystem};
+use crate::sound::{Connected, MicrophoneInfo, SoundSystem, SpeakerInfo};
 use crate::voice::{Voice, loudness};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -15,6 +16,8 @@ use vibe_capture::synthetic::Tone;
 struct Things {
     /// The first one is what the system prefers. With the frequency of their tones.
     microphones: Vec<(String, f32)>,
+    /// Again the system's choice first.
+    speakers: Vec<String>,
     refusing: Vec<String>,
     /// How many engines record.
     recording: usize,
@@ -35,9 +38,23 @@ impl PretendDesk {
         self.0.lock().microphones.retain(|(known, _)| known != name);
     }
 
+    /// The same for speakers.
+    pub fn plug_in_speakers(&self, name: &str) {
+        self.0.lock().speakers.push(name.to_owned());
+    }
+
+    pub fn unplug_speakers(&self, name: &str) {
+        self.0.lock().speakers.retain(|known| known != name);
+    }
+
     /// As if another program had it for itself.
     pub fn refuse(&self, name: &str) {
         self.0.lock().refusing.push(name.to_owned());
+    }
+
+    /// That program is closed.
+    pub fn allow(&self, name: &str) {
+        self.0.lock().refusing.retain(|known| known != name);
     }
 
     pub fn recording(&self) -> usize {
@@ -150,7 +167,15 @@ impl SoundSystem for Pretended {
         Connected {
             default: microphones.first().map(|m| m.id.clone()),
             microphones,
-            speakers: Vec::new(),
+            speakers: things
+                .speakers
+                .iter()
+                .map(|name| SpeakerInfo {
+                    id: name.clone(),
+                    name: name.clone(),
+                })
+                .collect(),
+            default_speaker: things.speakers.first().cloned(),
         }
     }
 
@@ -171,5 +196,8 @@ impl SoundSystem for Pretended {
         playing.is_some_and(|playing| self.desk.frequency(&playing.id).is_some())
     }
 
-    fn reopen_speakers(&self) {}
+    fn play(&self, speaker: Option<&SpeakerInfo>) -> bool {
+        let things = self.desk.0.lock();
+        speaker.is_none_or(|speaker| !things.refusing.contains(&speaker.id))
+    }
 }

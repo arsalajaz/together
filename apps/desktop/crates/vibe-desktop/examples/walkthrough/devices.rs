@@ -1,12 +1,12 @@
-//! The microphone and the camera: chosen, denied, unplugged and plugged in again, before a call
-//! and during one.
+//! The microphone, the speakers and the camera: chosen, denied, unplugged and plugged in again,
+//! before a call and during one.
 
 use crate::common::{Ear, Eye};
 use crate::walk::{Friend, Walk};
 use anyhow::{Context as _, ensure};
 use vibe_capture::Device;
 use vibe_desktop::devices::synthetic::{
-    CAMERAS, MICROPHONES, VOICES, allow, desk, occupy_camera, plug_in_camera, running,
+    CAMERAS, MICROPHONES, SPEAKERS, VOICES, allow, desk, occupy_camera, plug_in_camera, running,
     unplug_camera,
 };
 use vibe_media::CallMember;
@@ -15,6 +15,8 @@ const DESK: &str = MICROPHONES[0];
 const HEADSET: &str = MICROPHONES[1];
 const FRONT: &str = CAMERAS[0];
 const SIDE: &str = CAMERAS[1];
+const LOUD: &str = SPEAKERS[0];
+const HEADPHONES: &str = SPEAKERS[1];
 
 pub async fn run(walk: &mut Walk<'_>) -> anyhow::Result<()> {
     let sarah = &walk.friend();
@@ -37,7 +39,10 @@ pub async fn run(walk: &mut Walk<'_>) -> anyhow::Result<()> {
     ensure!(!walk.has("camera-preview"), "the camera is off at first");
     walk.says("pick-microphone", DESK).await?;
     walk.says("pick-camera", FRONT).await?;
+    walk.says("pick-speakers", LOUD).await?;
     walk.rest()?;
+    // Nobody has to scroll to find the way into the call.
+    walk.are_apart("pick-microphone", "join-call")?;
     walk.done("lobby").await?;
     walk.click("toggle-camera").await?;
     walk.shows("camera-preview").await?;
@@ -107,6 +112,46 @@ pub async fn run(walk: &mut Walk<'_>) -> anyhow::Result<()> {
     walk.says("pick-camera", FRONT).await?;
     sees(sarah, &face, "the front camera").await?;
     runs(walk, 2, "one of each").await?;
+    // What is heard goes elsewhere, without anybody noticing.
+    walk.says("pick-speakers", LOUD).await?;
+    walk.click("pick-speakers").await?;
+    walk.says("speakers-0", "Same as the system").await?;
+    walk.rest()?;
+    walk.done("list of speakers").await?;
+    walk.click("speakers-2").await?;
+    walk.says("pick-speakers", HEADPHONES).await?;
+    ensure!(!walk.has("speakers-trouble"), "they work");
+    // Taken away, the system's take over until they are back.
+    desk().unplug_speakers(HEADPHONES);
+    walk.says("pick-speakers", LOUD).await?;
+    desk().plug_in_speakers(HEADPHONES);
+    walk.says("pick-speakers", HEADPHONES).await?;
+    // Some that another program holds: it says so, and choosing them again tries again.
+    desk().refuse(HEADPHONES);
+    walk.click("pick-speakers").await?;
+    walk.click("speakers-1").await?;
+    walk.says("pick-speakers", LOUD).await?;
+    walk.click("pick-speakers").await?;
+    walk.click("speakers-2").await?;
+    walk.says("speakers-trouble", "Those speakers didn’t start")
+        .await?;
+    walk.says("pick-speakers", LOUD).await?;
+    walk.done("speakers that do not work").await?;
+    desk().allow(HEADPHONES);
+    walk.click("pick-speakers").await?;
+    walk.click("speakers-2").await?;
+    walk.says("pick-speakers", HEADPHONES).await?;
+    walk.hides("speakers-trouble").await?;
+    // None at all.
+    desk().unplug_speakers(HEADPHONES);
+    desk().unplug_speakers(LOUD);
+    walk.says("speakers-trouble", "No speakers or headphones")
+        .await?;
+    walk.says("pick-speakers", "No speakers found").await?;
+    desk().plug_in_speakers(LOUD);
+    desk().plug_in_speakers(HEADPHONES);
+    walk.says("pick-speakers", HEADPHONES).await?;
+    hears(sarah, &voice, VOICES[1], "the headset all the while").await?;
     // One that does not work leaves the other one on.
     occupy_camera(SIDE, true);
     walk.click("pick-camera").await?;
@@ -181,6 +226,7 @@ pub async fn run(walk: &mut Walk<'_>) -> anyhow::Result<()> {
     walk.says("open-call", "Join Sarah").await?;
     walk.click("open-call").await?;
     walk.says("pick-microphone", HEADSET).await?;
+    walk.says("pick-speakers", HEADPHONES).await?;
     // Turned on in the last call, so it is on again. The one that was chosen is back too.
     walk.shows("camera-preview").await?;
     walk.says("pick-camera", FRONT).await?;

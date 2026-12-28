@@ -291,6 +291,10 @@ pub mod native {
         fn set_adm_playout_enabled(&self, enabled: bool);
         fn adm_playout_enabled(&self) -> bool;
 
+        /// Vibe: enables ADM playout, through the device with this index. Works while something
+        /// plays too. False when the device does not open: then playout is disabled.
+        fn play_through(&self, index: u16) -> bool;
+
         /// Vibe: ten milliseconds of one channel, as if a microphone had recorded them. For
         /// tests: they take the same way as those of a real one. False while no connection was
         /// ever made.
@@ -430,6 +434,10 @@ pub mod native {
 
         fn adm_playout_enabled(&self) -> bool {
             self.handle.adm_playout_enabled()
+        }
+
+        fn play_through(&self, index: u16) -> bool {
+            self.handle.play_through(index)
         }
 
         fn deliver_recording(&self, samples: &[i16]) -> bool {

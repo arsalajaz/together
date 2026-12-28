@@ -27,7 +27,7 @@ impl RoomView {
             Sheet::Share => ("Share your screen", 480.0, self.share_sheet(cx)),
             Sheet::Stream => ("Sound and quality", 480.0, self.stream_sheet(cx)),
             Sheet::Lobby => ("Join the call", 480.0, self.lobby(cx)),
-            Sheet::Devices => ("Microphone and camera", 480.0, self.devices_sheet(cx)),
+            Sheet::Devices => ("Sound and camera", 480.0, self.devices_sheet(cx)),
             Sheet::Photo(id) => {
                 let inside = size(
                     space.width.min(px(PHOTO)) - px(2.0 * PADDING),
@@ -37,6 +37,12 @@ impl RoomView {
             }
             Sheet::Mode(mode) => ("Switch what you watch?", 400.0, self.mode_sheet(mode, cx)),
             Sheet::Leave { and_quit } => ("Leave the room?", 400.0, self.leave_sheet(and_quit, cx)),
+        };
+        // Long sheets keep their buttons in sight.
+        let buttons = match sheet {
+            Sheet::Lobby => Some(self.lobby_buttons(cx)),
+            Sheet::Devices => Some(self.devices_buttons(cx)),
+            _ => None,
         };
         div()
             .absolute()
@@ -56,9 +62,24 @@ impl RoomView {
                     .w(px(width))
                     .max_w(space.width)
                     .max_h(space.height)
-                    .overflow_y_scroll()
-                    .p(px(PADDING))
-                    .child(content),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("sheet-content")
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .p(px(PADDING))
+                            .child(content),
+                    )
+                    .children(buttons.map(|buttons| {
+                        buttons
+                            .flex_none()
+                            .px(px(PADDING))
+                            .py_4()
+                            .border_t_1()
+                            .border_color(theme(cx).border)
+                    })),
             )
     }
 

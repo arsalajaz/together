@@ -1,10 +1,12 @@
-//! The microphone and the camera: the lobby before a call, and the same choices during one.
+//! The microphone, the speakers and the camera: the lobby before a call, and the same choices
+//! during one.
 
 use super::heading;
 use crate::assets::{Icon, icon};
 use crate::preferences::preferences;
 use crate::room::RoomView;
 use crate::room::call::{Phase as CallState, TILE_RADIUS};
+use crate::room::gear::Kind;
 use crate::theme::theme;
 use crate::ui::button::{Look, button};
 use crate::ui::controls::{RADIOS, Segment, option_row, row_text, segments, switch};
@@ -30,16 +32,15 @@ struct Entry {
 impl RoomView {
     pub(super) fn lobby(&self, cx: &mut Context<Self>) -> Div {
         let theme = theme(cx);
-        let joining = matches!(self.call.phase, CallState::Joining);
         let members = &self.room.call.members;
         let names: Vec<_> = members
             .iter()
             .map(|member| words::name_of(&self.room, &member.participant_id))
             .collect();
-        let (title, join) = if members.is_empty() {
-            ("Start a call", "Start call")
+        let title = if members.is_empty() {
+            "Start a call"
         } else {
-            ("Join the call", "Join call")
+            "Join the call"
         };
         let text = format!(
             "{} Check how you look and sound first.",
@@ -67,22 +68,30 @@ impl RoomView {
                     .text_color(theme.muted)
                     .child("Nobody sees or hears you before you join. Nothing is recorded."),
             )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(self.close_button("Not now", cx))
-                    .child(button(
-                        "join-call",
-                        if joining { "Joining…" } else { join },
-                        Some(Icon::Phone),
-                        Look::Primary,
-                        joining,
-                        cx,
-                        cx.listener(|this, _, window, cx| this.join_call(window, cx)),
-                    )),
-            )
+    }
+
+    /// Stays in sight while the rest of the lobby scrolls.
+    pub(super) fn lobby_buttons(&self, cx: &mut Context<Self>) -> Div {
+        let joining = matches!(self.call.phase, CallState::Joining);
+        let join = if self.room.call.members.is_empty() {
+            "Start call"
+        } else {
+            "Join call"
+        };
+        div()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(self.close_button("Not now", cx))
+            .child(button(
+                "join-call",
+                if joining { "Joining…" } else { join },
+                Some(Icon::Phone),
+                Look::Primary,
+                joining,
+                cx,
+                cx.listener(|this, _, window, cx| this.join_call(window, cx)),
+            ))
     }
 
     /// The person as the others will see them, and how loud they are.
@@ -157,7 +166,7 @@ impl RoomView {
             .flex_col()
             .gap_4()
             .child(heading(
-                "Microphone and camera",
+                "Sound and camera",
                 "The call goes on while you change them.",
                 &theme,
             ))
@@ -205,12 +214,13 @@ impl RoomView {
             )
             .child(self.photo_switch(cx))
             .child(self.call_mode_picker(cx))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .child(self.close_button("Done", cx)),
-            )
+    }
+
+    pub(super) fn devices_buttons(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .justify_end()
+            .child(self.close_button("Done", cx))
     }
 
     /// How much the call may use of the connection.
@@ -257,55 +267,62 @@ impl RoomView {
             (Device::Microphone, "microphone-trouble", "allow-microphone"),
             (Device::Camera, "camera-trouble", "allow-camera"),
         ];
-        let troubles = both.into_iter().filter_map(|(device, id, allow)| {
-            let trouble = self.trouble_with(device)?;
-            let row = div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(problem(id, trouble.text, cx).flex_1().min_w_0());
-            Some(match trouble.page {
-                Some(page) => row.child(button(
-                    allow,
-                    "Open settings",
-                    None,
-                    Look::Secondary,
-                    false,
-                    cx,
-                    move |_, _, cx| links::open(page, cx),
-                )),
-                None => row,
+        let mut troubles: Vec<_> = both
+            .into_iter()
+            .filter_map(|(device, id, allow)| {
+                let trouble = self.trouble_with(device)?;
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(problem(id, trouble.text, cx).flex_1().min_w_0());
+                Some(match trouble.page {
+                    Some(page) => row.child(button(
+                        allow,
+                        "Open settings",
+                        None,
+                        Look::Secondary,
+                        false,
+                        cx,
+                        move |_, _, cx| links::open(page, cx),
+                    )),
+                    None => row,
+                })
             })
-        });
-        troubles.collect()
+            .collect();
+        let speakers = self.trouble_with_speakers(cx);
+        troubles.extend(speakers.map(|text| div().child(problem("speakers-trouble", text, cx))));
+        troubles
     }
 
     // --- Choosing -----------------------------------------------------------------------------
 
-    /// Both next to each other, with the list of the one that is open below.
+    /// Sound in and out next to each other, with the list of the one that is open below its row.
     fn pickers(&self, cx: &mut Context<Self>) -> Div {
-        let list = self.gear.list.map(|device| self.device_list(device, cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(self.picker(Device::Microphone, cx))
-                    .child(self.picker(Device::Camera, cx)),
-            )
-            .children(list)
+        let mut row = |kinds: &[Kind]| {
+            let pickers: Vec<_> = kinds.iter().map(|kind| self.picker(*kind, cx)).collect();
+            let open = self.gear.list.filter(|kind| kinds.contains(kind));
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().flex().gap_3().children(pickers))
+                .children(open.map(|kind| self.device_list(kind, cx)))
+        };
+        let (sound, picture) = (
+            row(&[Kind::Microphone, Kind::Speakers]),
+            row(&[Kind::Camera]),
+        );
+        div().flex().flex_col().gap_3().child(sound).child(picture)
     }
 
     /// The system's choice comes first, then all there are.
-    fn entries(&self, device: Device) -> Vec<Entry> {
+    fn entries(&self, kind: Kind) -> Vec<Entry> {
         let Some(found) = &self.gear.found else {
             return Vec::new();
         };
-        let (devices, default): (Vec<_>, _) = match device {
-            Device::Microphone => (
+        let (devices, default): (Vec<_>, _) = match kind {
+            Kind::Microphone => (
                 found
                     .microphones
                     .iter()
@@ -313,7 +330,15 @@ impl RoomView {
                     .collect(),
                 found.default_microphone.as_ref().map(|m| m.name.clone()),
             ),
-            Device::Camera => (
+            Kind::Speakers => (
+                found
+                    .speakers
+                    .iter()
+                    .map(|s| (s.id.clone(), s.name.clone()))
+                    .collect(),
+                found.default_speaker.as_ref().map(|s| s.name.clone()),
+            ),
+            Kind::Camera => (
                 found
                     .cameras
                     .iter()
@@ -339,33 +364,40 @@ impl RoomView {
     }
 
     /// The one that is used, or would be if it was on.
-    fn device_name(&self, device: Device, cx: &Context<Self>) -> SharedString {
+    fn device_name(&self, kind: Kind, cx: &Context<Self>) -> SharedString {
         let choices = preferences(cx);
-        let (in_use, wish) = match device {
-            Device::Microphone => (self.microphone().map(|m| &m.name), &choices.microphone),
-            Device::Camera => (self.gear.camera().map(|c| &c.name), &choices.camera),
+        let (in_use, wish) = match kind {
+            Kind::Microphone => (self.microphone().map(|m| &m.name), &choices.microphone),
+            Kind::Speakers => {
+                let found = self.gear.found.as_ref();
+                let in_use = found.and_then(|found| found.speaker_in_use.as_ref());
+                (in_use.map(|s| &s.name), &choices.speakers)
+            }
+            Kind::Camera => (self.gear.camera().map(|c| &c.name), &choices.camera),
         };
         if let Some(name) = in_use {
             return name.clone().into();
         }
-        let entries = self.entries(device);
+        let entries = self.entries(kind);
         let chosen = entries.iter().find(|entry| entry.id == *wish);
-        match (chosen.or(entries.first()), &self.gear.found, device) {
+        match (chosen.or(entries.first()), &self.gear.found, kind) {
             (Some(entry), ..) => entry.details.as_ref().unwrap_or(&entry.name).clone(),
             (None, None, _) => "Looking…".into(),
-            (None, _, Device::Microphone) => "No microphone found".into(),
-            (None, _, Device::Camera) => "No camera found".into(),
+            (None, _, Kind::Microphone) => "No microphone found".into(),
+            (None, _, Kind::Speakers) => "No speakers found".into(),
+            (None, _, Kind::Camera) => "No camera found".into(),
         }
     }
 
-    fn picker(&self, device: Device, cx: &mut Context<Self>) -> Div {
+    fn picker(&self, kind: Kind, cx: &mut Context<Self>) -> Div {
         let theme = theme(cx);
-        let (id, label) = match device {
-            Device::Microphone => ("pick-microphone", "Microphone"),
-            Device::Camera => ("pick-camera", "Camera"),
+        let (id, label) = match kind {
+            Kind::Microphone => ("pick-microphone", "Microphone"),
+            Kind::Speakers => ("pick-speakers", "Speakers"),
+            Kind::Camera => ("pick-camera", "Camera"),
         };
-        let name = self.device_name(device, cx);
-        let open = self.gear.list == Some(device);
+        let name = self.device_name(kind, cx);
+        let open = self.gear.list == Some(kind);
         let field = div()
             .id(id)
             .children(places::mark_text(id, &name))
@@ -373,7 +405,7 @@ impl RoomView {
             .aria_label(format!("{label}: {name}"))
             .aria_expanded(open)
             .relative()
-            .track_focus(self.gear.pickers.of(device))
+            .track_focus(self.gear.pickers.of(kind))
             .h(px(40.0))
             .pl_3()
             .pr_2()
@@ -393,7 +425,7 @@ impl RoomView {
                     .size(px(16.0))
                     .text_color(theme.muted),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_list(device, cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_list(kind, cx)));
         div()
             .flex_1()
             .min_w_0()
@@ -409,14 +441,15 @@ impl RoomView {
             .child(field)
     }
 
-    fn device_list(&self, device: Device, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn device_list(&self, kind: Kind, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = theme(cx);
         let choices = preferences(cx);
-        let (id, label, wish) = match device {
-            Device::Microphone => ("microphones", "Microphones", choices.microphone.clone()),
-            Device::Camera => ("cameras", "Cameras", choices.camera.clone()),
+        let (id, label, wish) = match kind {
+            Kind::Microphone => ("microphones", "Microphones", choices.microphone.clone()),
+            Kind::Speakers => ("speakers", "Speakers", choices.speakers.clone()),
+            Kind::Camera => ("cameras", "Cameras", choices.camera.clone()),
         };
-        let entries = self.entries(device);
+        let entries = self.entries(kind);
         let empty = entries.is_empty();
         let away = !empty && !entries.iter().any(|entry| entry.id == wish);
         let rows: Vec<_> = entries
@@ -425,7 +458,7 @@ impl RoomView {
             .map(|(index, entry)| {
                 let on = entry.id == wish;
                 let choose = cx.listener(move |this, _, window, cx| {
-                    this.choose_device(device, entry.id.clone(), window, cx);
+                    this.choose_device(kind, entry.id.clone(), window, cx);
                 });
                 option_row(
                     format!("{id}-{index}"),

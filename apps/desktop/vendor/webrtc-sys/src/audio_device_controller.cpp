@@ -258,6 +258,10 @@ bool AudioDeviceController::adm_playout_enabled() const {
   return adm_proxy_->playout_enabled();
 }
 
+bool AudioDeviceController::play_through(uint16_t index) const {
+  return adm_proxy_->play_through(index);
+}
+
 bool AudioDeviceController::deliver_recording(
     rust::Slice<const int16_t> samples) const {
   return adm_proxy_->deliver_recording(samples.data(), samples.size());

@@ -1,4 +1,5 @@
-//! The sound of one app, or of all but this one, with WASAPI's process loopback.
+//! The sound of one app, or of all but this one, with WASAPI's process loopback. And which
+//! speakers Windows plays through.
 
 use super::{Com, explain};
 use crate::CaptureError;
@@ -17,14 +18,14 @@ use windows::Win32::Media::Audio::{
     AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync,
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
     IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-    WAVEFORMATEX,
+    WAVEFORMATEX, eConsole, eRender,
 };
-use windows::Win32::System::Com::BLOB;
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
+use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HSTRING, IUnknown, Interface, Ref, implement};
@@ -36,6 +37,29 @@ const WAVE_FORMAT_PCM: u16 = 1;
 pub fn can_isolate_sound() -> bool {
     let contract = HSTRING::from("Windows.Foundation.UniversalApiContract");
     ApiInformation::IsApiContractPresentByMajor(&contract, 10).unwrap_or(false)
+}
+
+/// The id of the speakers that other programs play through. Windows has a second default, only
+/// for calls, which can be another device: somebody who hears everything else in their headphones
+/// would not hear the call there.
+pub fn default_speakers() -> Option<String> {
+    let _com = Com::new();
+    // SAFETY: plain calls into COM, which `_com` keeps running. The text is copied before it is
+    // released, and nothing else points to it.
+    let id = unsafe {
+        let devices: windows::core::Result<IMMDeviceEnumerator> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL);
+        devices
+            .and_then(|devices| devices.GetDefaultAudioEndpoint(eRender, eConsole))
+            .and_then(|device| device.GetId())
+            .map(|id| {
+                let text = id.to_string();
+                CoTaskMemFree(Some(id.0.cast()));
+                text
+            })
+    };
+    // An error: there are none.
+    id.ok()?.ok()
 }
 
 #[derive(Debug, Clone, Copy)]
