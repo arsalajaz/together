@@ -1,6 +1,6 @@
 //! What the system can do with a window that GPUI does not offer.
 
-use gpui::Window;
+use gpui::{App, Window};
 
 /// Some part of it is on a screen. Pictures for a window that is minimized or covered are only
 /// thrown away. In doubt, it is.
@@ -10,6 +10,27 @@ pub fn is_in_sight(window: &Window) -> bool {
         return pretended;
     }
     system::is_in_sight(window).unwrap_or(true)
+}
+
+/// Takes it off the screen, with everything in it as it is.
+pub fn hide(window: &Window, cx: &App) {
+    later(window, cx, system::hide);
+}
+
+/// Back to where it was, in front of everything else.
+pub fn show(window: &Window, cx: &App) {
+    later(window, cx, system::show);
+    window.activate_window();
+}
+
+/// The system tells the window at once what happens to it, and the window asks the app, which is
+/// busy as long as this is called.
+fn later(window: &Window, cx: &App, act: fn(&system::Native)) {
+    if let Some(window) = system::native(window) {
+        cx.foreground_executor()
+            .spawn(async move { act(&window) })
+            .detach();
+    }
 }
 
 /// Above the windows of all apps, on every desktop, and still there while another app is used.
@@ -33,16 +54,24 @@ pub fn show_buttons(window: &Window, shown: bool) {
 
 #[cfg(target_os = "macos")]
 mod system {
+    use block2::RcBlock;
     use gpui::Window;
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
     use objc2_app_kit::{
         NSFloatingWindowLevel, NSView, NSWindow, NSWindowButton, NSWindowCollectionBehavior,
-        NSWindowOcclusionState, NSWindowSharingType,
+        NSWindowDidExitFullScreenNotification, NSWindowOcclusionState, NSWindowSharingType,
+        NSWindowStyleMask,
     };
+    use objc2_foundation::NSNotificationCenter;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
-    pub fn native(window: &Window) -> Option<Retained<NSWindow>> {
+    pub type Native = Retained<NSWindow>;
+
+    pub fn native(window: &Window) -> Option<Native> {
         MainThreadMarker::new()?;
         let handle = HasWindowHandle::window_handle(window).ok()?;
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
@@ -52,6 +81,42 @@ mod system {
         // this is the main thread.
         let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
         view.window()
+    }
+
+    pub fn hide(window: &Native) {
+        if !window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+            window.orderOut(None);
+            return;
+        }
+        // Hidden at once, it would leave its black screen behind.
+        let center = NSNotificationCenter::defaultCenter();
+        let waiting = Rc::new(RefCell::new(None::<Retained<AnyObject>>));
+        let (hidden, ended) = (window.clone(), waiting.clone());
+        let hide = RcBlock::new(move |_| {
+            if let Some(waiting) = ended.take() {
+                // SAFETY: it is what the same center returned below.
+                unsafe { NSNotificationCenter::defaultCenter().removeObserver(&waiting) };
+                hidden.orderOut(None);
+            }
+        });
+        // SAFETY: the window is an object that sends this, and without a queue the block runs
+        // where that happens: on this thread, which owns everything in it.
+        let observer = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSWindowDidExitFullScreenNotification),
+                Some(window),
+                None,
+                &hide,
+            )
+        };
+        *waiting.borrow_mut() = Some(observer.into());
+        window.toggleFullScreen(None);
+    }
+
+    pub fn show(window: &Native) {
+        if window.isMiniaturized() {
+            window.deminiaturize(None);
+        }
     }
 
     pub fn is_in_sight(window: &Window) -> Option<bool> {
@@ -100,11 +165,14 @@ mod system {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows::Win32::UI::WindowsAndMessaging::{
-        HWND_TOPMOST, IsIconic, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowDisplayAffinity,
-        SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        HWND_TOPMOST, IsIconic, IsWindowVisible, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
+        WDA_NONE,
     };
 
-    pub fn native(window: &Window) -> Option<HWND> {
+    pub type Native = HWND;
+
+    pub fn native(window: &Window) -> Option<Native> {
         let handle = HasWindowHandle::window_handle(window).ok()?;
         match handle.as_raw() {
             RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
@@ -112,15 +180,25 @@ mod system {
         }
     }
 
-    /// Not minimized, and not on another virtual desktop. Windows does not say when others
-    /// cover it.
+    pub fn hide(window: &Native) {
+        // SAFETY: a window that is gone by now is only an error.
+        let _ = unsafe { ShowWindow(*window, SW_HIDE) };
+    }
+
+    pub fn show(window: &Native) {
+        // SAFETY: as above.
+        let _ = unsafe { ShowWindow(*window, SW_SHOW) };
+    }
+
+    /// Not hidden, not minimized, and not on another virtual desktop. Windows does not say when
+    /// others cover it.
     pub fn is_in_sight(window: &Window) -> Option<bool> {
         let window = native(window)?;
         let mut cloaked = 0u32;
-        // SAFETY: both only read, and a handle that is gone is an error. `cloaked` is as large
+        // SAFETY: these only read, and a handle that is gone is an error. `cloaked` is as large
         // as it is said to be.
         unsafe {
-            if IsIconic(window).as_bool() {
+            if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
                 return Some(false);
             }
             let place = (&raw mut cloaked).cast();
@@ -155,6 +233,16 @@ mod system {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod system {
     use gpui::Window;
+
+    pub type Native = ();
+
+    pub fn native(_: &Window) -> Option<Native> {
+        None
+    }
+
+    pub fn hide(_: &Native) {}
+
+    pub fn show(_: &Native) {}
 
     pub fn is_in_sight(_: &Window) -> Option<bool> {
         None
@@ -201,6 +289,20 @@ pub fn state(window: &Window) -> Option<(bool, bool)> {
     };
     let on_top = style as u32 & WS_EX_TOPMOST.0 != 0;
     Some((on_top, affinity == WDA_EXCLUDEFROMCAPTURE.0))
+}
+
+/// Whether it is on the screen at all, also covered or minimized, for the walkthrough.
+#[cfg(all(target_os = "macos", feature = "synthetic"))]
+pub fn is_shown(window: &Window) -> bool {
+    system::native(window).is_some_and(|window| window.isVisible() || window.isMiniaturized())
+}
+
+/// The same for Windows.
+#[cfg(all(target_os = "windows", feature = "synthetic"))]
+pub fn is_shown(window: &Window) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    // SAFETY: only reads the state of a window of this app.
+    system::native(window).is_some_and(|window| unsafe { IsWindowVisible(window).as_bool() })
 }
 
 /// Presses the system's own button, for the walkthrough.

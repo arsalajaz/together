@@ -7,6 +7,7 @@ use super::{
     NextControl, PreviousControl, RoomView, ToggleCamera, ToggleFilmSound, ToggleMicrophone,
 };
 use crate::app::{CloseWindow, Quit};
+use crate::background;
 use crate::native_window::{hide_from_captures, keep_on_top};
 use crate::theme::theme;
 use crate::ui::video::VideoView;
@@ -268,11 +269,7 @@ impl RoomView {
     /// Back to the room, wherever its window is now.
     pub(super) fn return_from(&mut self, which: Popout, cx: &mut Context<Self>) {
         self.close_popout(which, cx);
-        let window = self.window;
-        cx.defer(move |cx| {
-            cx.activate(true);
-            let _ = window.update(cx, |_, window, _| window.activate_window());
-        });
+        cx.defer(background::show);
     }
 
     /// "Sarah’s screen".
@@ -354,20 +351,6 @@ impl SmallWindow {
         window.focus(&focus, cx);
         Self { which, room, focus }
     }
-
-    /// The room does it, and may ask first.
-    fn quit(&self, cx: &mut Context<Self>) {
-        let Ok(window) = self.room.read_with(cx, |room, _| room.window) else {
-            return;
-        };
-        cx.defer(move |cx| {
-            cx.activate(true);
-            let _ = window.update(cx, |_, window, cx| {
-                window.activate_window();
-                window.dispatch_action(Box::new(Quit), cx);
-            });
-        });
-    }
 }
 
 impl Render for SmallWindow {
@@ -386,7 +369,8 @@ impl Render for SmallWindow {
             .text_color(theme.foreground)
             .text_size(px(14.0))
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
-            .on_action(cx.listener(|this, _: &Quit, _, cx| this.quit(cx)))
+            // The room does it, and may ask first.
+            .on_action(|_: &Quit, _, cx| cx.defer(background::quit))
             .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
             .on_action(cx.listener(move |this, _: &ToggleMicrophone, _, cx| {

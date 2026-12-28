@@ -27,7 +27,9 @@ impl RoomView {
             Icon::LogOut,
             Look::Plain,
             cx,
-            cx.listener(|this, _, window, cx| this.ask_to_leave(false, window, cx)),
+            cx.listener(|this, _, window, cx| {
+                this.ask_to_leave(false, window, cx);
+            }),
         );
         let more = round(
             "room-menu",

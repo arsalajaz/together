@@ -263,6 +263,11 @@ impl RoomView {
             })
             .detach();
             cx.on_release(|this, cx| this.photos.clear(cx)).detach();
+            cx.on_app_quit(|this, _| {
+                this.leave_at_last();
+                std::future::ready(())
+            })
+            .detach();
             let codecs = core.engine.codecs();
             let film = Film::new(preferences(cx), cx);
             film.picture.show_in(stage.read(cx).stream());
@@ -590,13 +595,20 @@ impl RoomView {
 
     // --- Leaving ----------------------------------------------------------------------------
 
-    /// Leaves, after asking when that ends a call or a share.
-    pub fn ask_to_leave(&mut self, and_quit: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_sharing() || self.call.is_in() {
+    /// Leaves, after asking when that ends a call or a share. Returns whether it asks.
+    pub fn ask_to_leave(
+        &mut self,
+        and_quit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let asks = self.is_sharing() || self.call.is_in();
+        if asks {
             self.open_sheet(Sheet::Leave { and_quit }, window, cx);
         } else {
             self.leave(and_quit, cx);
         }
+        asks
     }
 
     /// Releases the devices, tells the room, and forgets the session, in this order.
@@ -631,5 +643,16 @@ impl RoomView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// macOS ends the app without asking it when somebody quits in the Dock or logs out. The
+    /// others must not wait for a person who is gone; the devices end with the app.
+    fn leave_at_last(&mut self) {
+        if !std::mem::replace(&mut self.leaving, true) {
+            let client = self.core.client.clone();
+            self.core
+                .runtime
+                .finish(async move { client.leave().await });
+        }
     }
 }

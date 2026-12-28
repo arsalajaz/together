@@ -14,6 +14,7 @@
 
 #![allow(clippy::print_stdout, clippy::print_stderr)] // A command-line tool.
 
+mod background;
 mod bandwidth;
 mod browser;
 mod browser_tab;
@@ -58,10 +59,11 @@ use vibe_testkit::{CallServer, TestServer};
 use walk::Walk;
 
 /// In the order they run. The app is gone after the last one.
-const CHAPTERS: [&str; 19] = [
+const CHAPTERS: [&str; 20] = [
     "evening",
     "film",
     "devices",
+    "background",
     "bandwidth",
     "browser-tab",
     "connection",
@@ -153,6 +155,7 @@ async fn run(walk: &mut Walk<'_>, only: Option<&'static str>) -> anyhow::Result<
             "evening" => evening::run(walk).await?,
             "film" => film::run(walk).await?,
             "devices" => devices::run(walk).await?,
+            "background" => background::run(walk).await?,
             "bandwidth" => bandwidth::run(walk).await?,
             "browser-tab" => browser_tab::run(walk).await?,
             "connection" => connection::run(walk).await?,

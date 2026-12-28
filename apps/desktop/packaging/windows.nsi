@@ -88,7 +88,7 @@ Function ReplaceProgram
       StrCpy $3 240 ; a minute
     ${EndIf}
     ${If} $2 >= $3
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Vibe is still open. Close it, then try again." /SD IDCANCEL IDRETRY again
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Vibe is still running. Right-click its icon near the clock and choose Quit Vibe, then try again." /SD IDCANCEL IDRETRY again
       Delete "$INSTDIR\Vibe.new.exe"
       Call Restart
       Abort "Vibe was not changed."
@@ -140,7 +140,7 @@ Section "Uninstall"
     ${IfNot} ${Errors}
       ${Break}
     ${EndIf}
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Vibe is still open. Close it, then try again." /SD IDCANCEL IDRETRY again
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Vibe is still running. Right-click its icon near the clock and choose Quit Vibe, then try again." /SD IDCANCEL IDRETRY again
     Abort "Vibe was not removed."
     again:
   ${Loop}

@@ -10,6 +10,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use vibe_client::ServerConfig;
 use vibe_desktop::app::{Root, Start, prepare};
 use vibe_desktop::assets::Assets;
+use vibe_desktop::background;
 use vibe_desktop::core::Core;
 use vibe_desktop::devices::Devices;
 use vibe_desktop::preferences::Store;
@@ -123,6 +124,13 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // An invitation needs a window that has not joined anything yet.
+    #[cfg(target_os = "windows")]
+    if options.start.invite.is_empty()
+        && vibe_desktop::tray::wake_another(options.start.label.as_deref())
+    {
+        return;
+    }
     start_log();
     let tokio = match tokio::runtime::Runtime::new() {
         Ok(tokio) => tokio,
@@ -132,8 +140,10 @@ fn main() {
         }
     };
     let runtime = Runtime::new(tokio.handle().clone());
-    gpui_platform::application()
-        .with_assets(Assets)
+    let app = gpui_platform::application();
+    // A click in the Dock, or opening the app once more.
+    app.on_reopen(background::show);
+    app.with_assets(Assets)
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx| {
             let profile = options.start.label.as_deref();

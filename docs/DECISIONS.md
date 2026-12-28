@@ -445,7 +445,7 @@ Chat, accounts, public rooms, analytics, recording, downloads, other streaming s
 
 ### D38. The desktop app updates itself, from signed releases on GitHub
 
-**Decision:** a tag builds a disk image for macOS and an installer (NSIS, per person) for Windows and drafts a release on GitHub. Installed apps read `latest.json` of the newest published release, get the file for their system while nobody is in a room, and put it in place when they are closed. The list is signed with an Ed25519 key of our own. The code is the crate `vibe-update`; the steps are in [DESKTOP.md](DESKTOP.md#releasing).
+**Decision:** a tag builds a disk image for macOS and an installer (NSIS, per person) for Windows and drafts a release on GitHub. Installed apps read `latest.json` of the newest published release, get the file for their system while nobody is in a room, and put it in place when somebody quits them. The list is signed with an Ed25519 key of our own. The code is the crate `vibe-update`; the steps are in [DESKTOP.md](DESKTOP.md#releasing).
 
 **Why:**
 

@@ -1,5 +1,6 @@
 //! The window: either the first screen or a room.
 
+use crate::background;
 use crate::core::Core;
 use crate::home::{Home, HomeEvent};
 use crate::native_window::hide_from_captures;
@@ -14,7 +15,17 @@ use gpui::{
     actions, div, prelude::*, px,
 };
 
-actions!(vibe, [Quit, CloseWindow, Next, Previous, CheckForUpdates]);
+actions!(
+    vibe,
+    [
+        Quit,
+        CloseWindow,
+        ShowWindow,
+        Next,
+        Previous,
+        CheckForUpdates
+    ]
+);
 
 /// What the app was started with.
 #[derive(Debug, Clone, Default)]
@@ -63,8 +74,9 @@ pub fn prepare(choices: Store, cx: &mut App) {
         KeyBinding::new("tab", Next, Some("Home")),
         KeyBinding::new("shift-tab", Previous, Some("Home")),
     ]);
-    // Without a window that asks first.
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    // While the window is closed.
+    cx.on_action(|_: &Quit, cx| background::quit(cx));
+    cx.on_action(|_: &ShowWindow, cx| background::show(cx));
     cx.set_menus([
         Menu::new("Vibe").items([
             // Can only be chosen where something listens to it.
@@ -81,6 +93,8 @@ pub fn prepare(choices: Store, cx: &mut App) {
         Menu::new("Window").items([
             MenuItem::action("Full Screen", room::ToggleFullscreen),
             MenuItem::action("Close", CloseWindow),
+            MenuItem::separator(),
+            MenuItem::action("Show Vibe", ShowWindow),
         ]),
     ]);
 }
@@ -102,10 +116,11 @@ impl Root {
         .detach();
         let root = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            let handled = root.update(cx, |root, cx| root.quit(window, cx));
-            // The room is left first, then the app quits by itself.
+            let handled = root.update(cx, |root, cx| root.close(window, cx));
+            // It is only hidden, or the room is left first and then the app quits by itself.
             handled.is_err()
         });
+        background::start(window, start.label.as_deref(), cx);
         let (core, screen) = match core {
             Ok(core) => {
                 let screen = Self::home(&core, &start, None, window, cx);
@@ -198,13 +213,27 @@ impl Root {
         });
     }
 
-    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The app goes on without its window, if it can do anything and there is a way back.
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_broken = matches!(self.screen, Screen::Broken(_));
+        if is_broken || !background::has_way_back(cx) {
+            self.quit(window, cx);
+        } else {
+            background::hide(window, self.room().is_some(), cx);
+        }
+    }
+
+    /// Returns whether it asks first.
+    pub(crate) fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match &self.screen {
             Screen::Room(room) => {
                 let room = room.clone();
-                room.update(cx, |room, cx| room.ask_to_leave(true, window, cx));
+                room.update(cx, |room, cx| room.ask_to_leave(true, window, cx))
             }
-            Screen::Home(_) | Screen::Broken(_) => cx.quit(),
+            Screen::Home(_) | Screen::Broken(_) => {
+                cx.quit();
+                false
+            }
         }
     }
 
@@ -247,8 +276,10 @@ impl Render for Root {
             .bg(theme.background)
             .text_color(theme.foreground)
             .text_size(px(14.0))
-            .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
-            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.quit(window, cx)))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                this.quit(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
             .child(screen)
     }
 }

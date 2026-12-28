@@ -28,6 +28,11 @@ impl Runtime {
         self.0.spawn(future).map(Result::ok)
     }
 
+    /// Waits until it is done, with the whole interface. Only for the last moment of the app.
+    pub fn finish<T>(&self, future: impl Future<Output = T>) -> T {
+        self.0.block_on(future)
+    }
+
     /// Runs on Tokio until it is done, or until nobody waits for the result any more.
     pub fn run_while_wanted<T, F>(&self, future: F) -> impl Future<Output = Option<T>> + use<T, F>
     where

@@ -30,7 +30,7 @@ A new version that is not installed yet waits in `~/Library/Caches/Vibe/updates`
 
 **macOS:** open the `.dmg` file and drag Vibe to _Applications_. **Windows:** open the `-setup.exe` file. It installs for one person, without an administrator, into `%LOCALAPPDATA%\Programs\Vibe`, and Windows can remove it under _Installed apps_. What was chosen in the app stays.
 
-A released app looks for a newer version when it starts and every six hours. It gets it only while the first screen is open, because in a room the connection belongs to the people in it. Entering a room interrupts that, and it goes on afterwards where it stopped. The new version is installed when the app is closed, or at once with **Restart to update**. Nothing ever closes the app by itself.
+A released app looks for a newer version when it starts and every six hours. It gets it only while the first screen is open, because in a room the connection belongs to the people in it. Entering a room interrupts that, and it goes on afterwards where it stopped. The new version is installed when somebody quits the app, or at once with **Restart to update**. Closing the window is not enough ([Closing the window](#closing-the-window)). Nothing ever closes the app by itself.
 
 The first screen says which version this is and has **Check for updates**; on a Mac, so does the _Vibe_ menu. _Settings → Advanced → Keep Vibe up to date_ turns off everything that nobody asked for.
 
@@ -109,6 +109,19 @@ A package can have the address built in: `pnpm package:desktop --web-url https:/
 | ?                                  | All shortcuts         |
 
 While the film has the keyboard, which a click on it does: **F** or a double click for fullscreen, **M** for its sound, **T** for theater. Text fields keep their letters.
+
+### Closing the window
+
+Closing the window does not end Vibe. It goes on in the background with everything as it is: the room, the call, a share, the chat, and the small windows on top. The microphone and the camera stay as they were, too.
+
+|             | Open it again                                                                                 | Quit                                                      |
+| ----------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| **macOS**   | Click Vibe in the Dock, or choose _Window → Show Vibe_                                        | ⌘Q, _Vibe → Quit Vibe_, or _Quit_ in the menu of the Dock |
+| **Windows** | Click the icon near the clock (Windows may keep it behind the arrow there), or start it again | Ctrl+Q, or right-click the icon and choose _Quit Vibe_    |
+
+Quitting during a call or a share opens the window and asks first. Only the Dock and logging out do not ask, because macOS then ends the app itself; the room still hears of it. When the window is closed in a room on Windows, a message near the clock says that Vibe goes on. If Windows has no place for the icon, closing the window quits as well, because nothing would lead back to it.
+
+Starting Vibe on Windows while it runs opens the window that is there. With another `--profile`, or with `--join`, it starts a second one.
 
 ## Permissions
 
@@ -274,7 +287,7 @@ Vibe's own output, which has the other person's voice in it, is always left out,
 
 The rules of the web client apply here too ([WEBRTC.md](WEBRTC.md), [CALLS.md](CALLS.md)): the share and the call have separate connections and session ids, the presenter offers for a share, the smaller participant id offers for a call, and the server's state always wins. The app joins as `client: "web"`, because the server lets only that role into calls.
 
-Session tokens and chat live in memory only. Leaving a room clears them and releases every device. Closing the window or quitting leaves the room first. Logs contain no tokens, invitations, SDP, network addresses, names or messages; the log of the WebRTC library is always off because it has addresses in it.
+Session tokens and chat live in memory only. Leaving a room clears them and releases every device. Quitting leaves the room first; closing the window does not. Logs contain no tokens, invitations, SDP, network addresses, names or messages; the log of the WebRTC library is always off because it has addresses in it.
 
 ### Decisions
 
@@ -435,6 +448,9 @@ Write down the date, both computers, both systems and the commit with each run. 
 | 12m | Choose other speakers before a call, during it with a film on, and after starting the app again                                                        | Film and voices move there within a second, and Bob notices nothing. The choice is still there                                                                                                                     |
 | 12n | Make one device the default and another the default for calls (Windows: Sound, Playback)                                                               | With _Same as the system_, voices come out of the first one, like everything else                                                                                                                                  |
 | 13  | Restart the server while sharing                                                                                                                       | Both are told that the room is gone. Capture has stopped                                                                                                                                                           |
+| 13b | Close the window during a call and a share, use another app for a few minutes, and open Vibe again from the Dock or the icon near the clock            | Bob notices nothing. Everything is as it was. On Windows, a message says that Vibe goes on                                                                                                                         |
+| 13c | With the window closed: quit from the menu, from the icon near the clock, and from the Dock                                                            | The first two open the window and ask. After each, Bob sees at once that Alice is gone                                                                                                                             |
+| 13d | Windows: start Vibe again while it runs, and end `explorer.exe` and start it again                                                                     | The window comes to the front, and there is one icon. After Explorer, the icon is back                                                                                                                             |
 | 14  | Quit while sharing and in a call                                                                                                                       | No camera light, no recording sign, no process left. The other side knows at once                                                                                                                                  |
 | 15  | Leave a film running for an hour                                                                                                                       | Memory and temperature stay level, sound and picture in step                                                                                                                                                       |
 
@@ -449,7 +465,7 @@ Write down the date, both computers, both systems and the commit with each run. 
 | 20  | Watch on a display with 120 Hz or more, and on two with different scales                   | Even motion, sharp text                                             |
 | 21  | Install from the `.dmg` or `-setup.exe` file, on a computer that never had Vibe            | It opens after the system's warning, and is where other apps are    |
 | 22  | With an older version installed: publish a newer one, open Vibe, press _Restart to update_ | The new version opens. Name, look and other choices are still there |
-| 23  | The same, but close the app instead, and open it again a minute later                      | The new version opens                                               |
+| 23  | The same, but quit the app instead, and open it again a minute later                       | The new version opens                                               |
 | 24  | Allow the camera, the microphone and the screen, then update (macOS)                       | With a certificate, macOS does not ask again                        |
 
 ## CI, packaging and deployment
@@ -512,7 +528,7 @@ The apps look for updates in the **latest published release** of this repository
 
 **Never run**
 
-- Anything on Windows. The code for capture, sound, cameras, the copied picture and updates was only type-checked, and the installer was only compiled.
+- Anything on Windows. The code for capture, sound, cameras, the copied picture, updates and the icon near the clock was only type-checked, and the installer was only compiled.
 - The release workflow, Apple's notarization, and an update from GitHub. Updates were tried on a Mac with a local web server.
 - A real screen, its sound, a real camera and a real microphone, on any system. The names of real microphones were read on a Mac, nothing more. So echo cancellation, hearing incoming sound exactly once, the isolation of the shared sound and changing headphones during a call are built but not proven.
 - Whether the systems really leave Vibe's windows out of a shared screen. Only that the app asks for it is tested, on macOS.
