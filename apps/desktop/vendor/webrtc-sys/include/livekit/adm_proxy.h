@@ -149,6 +149,16 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // tries again after a device that did not open.
   bool play_through(uint16_t index);
 
+  // Vibe: for a device that the app opens by itself, because the platform ADM
+  // cannot. While this is on and playout is disabled, the synthetic ADM leaves
+  // the sound to `pull_playout`. It passes echo cancellation as always.
+  void set_playout_pulled(bool pulled);
+
+  // Vibe: the next ten milliseconds of everything that is heard, 48 kHz and two
+  // channels. On any thread, and without waiting for the worker. False when
+  // there is nothing to play.
+  bool pull_playout(int16_t* samples, size_t count);
+
   // Vibe: ten milliseconds, one channel, as if a microphone had recorded them.
   // For tests: it takes the same way through WebRTC. False while nobody listens.
   bool deliver_recording(const int16_t* samples, size_t count);

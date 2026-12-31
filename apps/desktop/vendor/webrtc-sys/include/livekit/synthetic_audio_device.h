@@ -116,6 +116,13 @@ class SyntheticAudioDevice : public webrtc::AudioDeviceModule {
 
   int32_t SetObserver(webrtc::AudioDeviceObserver* sink) override;
 
+  // Vibe: while this is on, the task leaves the sound for `Pull`.
+  void SetPulled(bool pulled);
+
+  // Vibe: the next ten milliseconds, 48 kHz and two channels, on any thread.
+  // False when nothing plays, or when `count` samples are something else.
+  bool Pull(int16_t* samples, size_t count);
+
  private:
   mutable webrtc::Mutex mutex_;
   std::vector<int16_t> data_;
@@ -124,6 +131,7 @@ class SyntheticAudioDevice : public webrtc::AudioDeviceModule {
   webrtc::AudioTransport* audio_transport_;
   const webrtc::Environment& env_;
   bool playing_{false};
+  bool pulled_{false};
   bool initialized_{false};
 };
 }  // namespace livekit_ffi

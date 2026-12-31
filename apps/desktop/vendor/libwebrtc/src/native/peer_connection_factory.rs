@@ -361,6 +361,16 @@ impl PeerConnectionFactory {
     }
 
     // Vibe: see `crate::peer_connection_factory::native::PeerConnectionFactoryExt`.
+    pub fn set_playout_pulled(&self, pulled: bool) {
+        self.sys_handle.audio_device().set_playout_pulled(pulled)
+    }
+
+    // Vibe: see `crate::peer_connection_factory::native::PeerConnectionFactoryExt`.
+    pub fn pull_playout(&self, samples: &mut [i16]) -> bool {
+        self.sys_handle.audio_device().pull_playout(samples)
+    }
+
+    // Vibe: see `crate::peer_connection_factory::native::PeerConnectionFactoryExt`.
     pub fn deliver_recording(&self, samples: &[i16]) -> bool {
         self.sys_handle.audio_device().deliver_recording(samples)
     }

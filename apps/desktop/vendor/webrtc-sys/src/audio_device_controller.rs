@@ -65,6 +65,10 @@ pub mod ffi {
         // Vibe: see `AdmProxy::play_through`.
         fn play_through(self: &AudioDeviceController, index: u16) -> bool;
 
+        // Vibe: see `AdmProxy::set_playout_pulled` and `AdmProxy::pull_playout`.
+        fn set_playout_pulled(self: &AudioDeviceController, pulled: bool);
+        fn pull_playout(self: &AudioDeviceController, samples: &mut [i16]) -> bool;
+
         // Vibe: see `AdmProxy::deliver_recording`.
         fn deliver_recording(self: &AudioDeviceController, samples: &[i16]) -> bool;
 

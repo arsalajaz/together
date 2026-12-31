@@ -16,6 +16,8 @@ use livekit::rtc_engine::lk_runtime::LkRuntime;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
+#[cfg(target_os = "windows")]
+use vibe_capture::Speaker;
 use vibe_protocol::quality::Codec;
 
 #[derive(Clone)]
@@ -104,6 +106,8 @@ impl Engine {
                     main: main.clone(),
                     voice: voice.clone(),
                     recorded: Mutex::default(),
+                    #[cfg(target_os = "windows")]
+                    speaker: Mutex::default(),
                 };
                 (Sound::new(system, LOOKING), None)
             }
@@ -299,6 +303,16 @@ impl Engine {
     pub fn pretend_to_record(&self, samples: &[i16]) {
         self.inner.main.deliver_recording(samples);
     }
+
+    /// Speakers that do not exist. They take the sound as those do that WebRTC cannot open: see
+    /// [`pulled`]. `None`: they are closed. For tests.
+    pub fn pretend_to_play(
+        &self,
+        on: bool,
+    ) -> Option<impl FnMut(&mut [i16]) -> bool + Send + 'static> {
+        self.inner.main.set_playout_pulled(on);
+        on.then(|| pulled(&self.inner.main))
+    }
 }
 
 /// Keeps the list of microphones up to date. See [`Engine::look_for_microphones`].
@@ -325,6 +339,16 @@ struct System {
     voice: Arc<Voice>,
     /// What was recorded from last.
     recorded: Mutex<Option<MicrophoneInfo>>,
+    /// Those that WebRTC could not open, while they are used.
+    #[cfg(target_os = "windows")]
+    speaker: Mutex<Option<Speaker>>,
+}
+
+/// Everything that is heard, ten milliseconds at a time, for speakers that ask for it when they
+/// need it. WebRTC mixes it and takes it out of the microphone, as if it played it by itself.
+fn pulled(main: &PeerConnectionFactory) -> impl FnMut(&mut [i16]) -> bool + Send + 'static {
+    let main = main.clone();
+    move |samples| main.pull_playout(samples)
 }
 
 /// Asks Windows for its default device.
@@ -364,6 +388,37 @@ impl System {
         #[cfg(target_os = "windows")]
         let default = default.or_else(vibe_capture::default_speakers);
         (found, default)
+    }
+
+    /// WebRTC only opens speakers that are set to one or two channels and to a rate that it knows.
+    /// These can be set to anything, such as surround sound.
+    #[cfg(target_os = "windows")]
+    fn play_without_webrtc(&self, speaker: &SpeakerInfo) -> bool {
+        self.main.set_playout_pulled(true);
+        match Speaker::open(&speaker.id, pulled(&self.main)) {
+            Ok(open) => {
+                *self.speaker.lock() = Some(open);
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "nor without WebRTC");
+                self.main.set_playout_pulled(false);
+                false
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn play_without_webrtc(&self, _speaker: &SpeakerInfo) -> bool {
+        false
+    }
+
+    /// Before anything else plays: the sound is for one of them only.
+    fn stop_playing_without_webrtc(&self) {
+        #[cfg(target_os = "windows")]
+        if self.speaker.lock().take().is_some() {
+            self.main.set_playout_pulled(false);
+        }
     }
 
     /// WebRTC makes 48 kHz of everything on macOS. Elsewhere it shows the rate by itself.
@@ -432,6 +487,7 @@ impl SoundSystem for System {
     }
 
     fn close(&self) {
+        self.stop_playing_without_webrtc();
         self.main.release_platform_adm();
     }
 
@@ -468,6 +524,7 @@ impl SoundSystem for System {
     }
 
     fn play(&self, speaker: Option<&SpeakerInfo>) -> bool {
+        self.stop_playing_without_webrtc();
         let Some(speaker) = speaker else {
             // Something else goes on taking the sound, so that nothing old is heard later.
             self.main.set_adm_playout_enabled(false);
@@ -483,11 +540,22 @@ impl SoundSystem for System {
         }
         let (known, _) = self.speakers();
         let place = known.iter().find(|known| known.id == speaker.id);
-        let works = place.is_some_and(|place| self.main.play_through(place.index));
+        let works = place.is_some_and(|place| {
+            self.main.play_through(place.index) || self.play_without_webrtc(speaker)
+        });
         if recorded.is_some() {
             self.record(recorded.as_ref());
         }
         works
+    }
+
+    fn is_playing(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        if let Some(speaker) = &*self.speaker.lock() {
+            return speaker.is_playing();
+        }
+        // WebRTC does not say when its own stop.
+        true
     }
 }
 

@@ -76,6 +76,10 @@ class AudioDeviceController {
   // Vibe: see `AdmProxy::play_through`.
   bool play_through(uint16_t index) const;
 
+  // Vibe: see `AdmProxy::set_playout_pulled` and `AdmProxy::pull_playout`.
+  void set_playout_pulled(bool pulled) const;
+  bool pull_playout(rust::Slice<int16_t> samples) const;
+
   // Vibe: see `AdmProxy::deliver_recording`.
   bool deliver_recording(rust::Slice<const int16_t> samples) const;
 

@@ -60,6 +60,9 @@ pub(crate) trait SoundSystem: Send + 'static {
     /// Plays through these speakers and through no others, also when it did already: they are
     /// opened again. Returns whether they work. `None`: nothing is heard.
     fn play(&self, speaker: Option<&SpeakerInfo>) -> bool;
+    /// False when the speakers that worked have stopped, although they may still be there: Windows
+    /// ends everything that plays when somebody changes how they are used.
+    fn is_playing(&self) -> bool;
 }
 
 struct Desk {
@@ -156,8 +159,8 @@ impl Desk {
         }
         self.connected = now;
         // Also when the ones in use are still there: the engine knows them by their place in the
-        // list, and they may have another one now.
-        if speakers {
+        // list, and they may have another one now. Those that refused are left alone.
+        if speakers || (self.speaker_in_use.is_some() && !self.system.is_playing()) {
             self.settle_speakers();
         }
         // Without a change, one that refused is left alone, and one that stopped is not.
@@ -355,6 +358,9 @@ impl SoundSystem for Nothing {
     fn play(&self, _speaker: Option<&SpeakerInfo>) -> bool {
         false
     }
+    fn is_playing(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -367,6 +373,7 @@ mod tests {
         speakers: Vec<&'static str>,
         refuses: Option<&'static str>,
         recording: Option<String>,
+        playing: bool,
         log: Vec<String>,
     }
 
@@ -420,7 +427,13 @@ mod tests {
             let mut table = self.lock();
             let name = speaker.map_or("nothing", |s| s.id.as_str());
             table.log.push(format!("play {name}"));
-            table.refuses != Some(name)
+            let works = table.refuses != Some(name);
+            table.playing = works && speaker.is_some();
+            works
+        }
+
+        fn is_playing(&self) -> bool {
+            self.lock().playing
         }
     }
 
@@ -515,6 +528,33 @@ mod tests {
         assert_eq!(log(&table), ["play laptop", "play nothing"]);
         sound.choose_speaker(Some("monitor".into()));
         assert_eq!(plays(&sound).as_deref(), Some("monitor"));
+    }
+
+    #[test]
+    fn speakers_that_stop_are_opened_again() {
+        let (table, sound) = table(&[]);
+        table.lock().speakers = vec!["laptop", "headset"];
+        sound.choose_speaker(Some("headset".into()));
+        let _open = sound.open();
+        log(&table);
+        table.lock().playing = false;
+        sound.look();
+        assert_eq!(log(&table), ["play headset"]);
+        sound.look();
+        assert!(log(&table).is_empty(), "they play");
+
+        table.lock().playing = false;
+        table.lock().refuses = Some("headset");
+        sound.look();
+        assert_eq!(log(&table), ["play headset", "play laptop"]);
+        table.lock().playing = false;
+        table.lock().refuses = Some("laptop");
+        table.lock().speakers = vec!["laptop"];
+        sound.look();
+        assert_eq!(plays(&sound), None);
+        log(&table);
+        sound.look();
+        assert!(log(&table).is_empty(), "not asked again and again");
     }
 
     #[test]

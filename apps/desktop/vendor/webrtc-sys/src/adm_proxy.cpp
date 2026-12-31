@@ -306,6 +306,20 @@ bool AdmProxy::play_through(uint16_t index) {
   });
 }
 
+void AdmProxy::set_playout_pulled(bool pulled) {
+  RunOnWorker([this, pulled] {
+    RTC_DCHECK_RUN_ON(worker_thread_);
+    synthetic_adm_->SetPulled(pulled);
+  });
+}
+
+// The synthetic ADM exists as long as the proxy and has a lock of its own. The
+// worker may be waiting for the thread that plays, so this never waits for it.
+bool AdmProxy::pull_playout(int16_t* samples, size_t count)
+    RTC_NO_THREAD_SAFETY_ANALYSIS {
+  return synthetic_adm_->Pull(samples, count);
+}
+
 bool AdmProxy::deliver_recording(const int16_t* samples, size_t count) {
   return RunOnWorker([this, samples, count] {
     RTC_DCHECK_RUN_ON(worker_thread_);

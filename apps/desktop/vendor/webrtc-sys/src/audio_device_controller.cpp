@@ -262,6 +262,14 @@ bool AudioDeviceController::play_through(uint16_t index) const {
   return adm_proxy_->play_through(index);
 }
 
+void AudioDeviceController::set_playout_pulled(bool pulled) const {
+  adm_proxy_->set_playout_pulled(pulled);
+}
+
+bool AudioDeviceController::pull_playout(rust::Slice<int16_t> samples) const {
+  return adm_proxy_->pull_playout(samples.data(), samples.size());
+}
+
 bool AudioDeviceController::deliver_recording(
     rust::Slice<const int16_t> samples) const {
   return adm_proxy_->deliver_recording(samples.data(), samples.size());

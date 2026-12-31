@@ -6,7 +6,7 @@ pub mod camera;
 pub mod screen;
 mod sound;
 
-pub use sound::{can_isolate_sound, default_speakers};
+pub use sound::{Speaker, can_isolate_sound, default_speakers};
 
 use crate::CaptureError;
 use windows::Win32::Foundation::{E_ACCESSDENIED, RPC_E_CHANGED_MODE};

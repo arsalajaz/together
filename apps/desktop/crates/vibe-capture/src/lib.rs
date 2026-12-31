@@ -16,6 +16,7 @@ mod windows;
 
 #[cfg(target_os = "windows")]
 pub use self::windows::{
+    Speaker,
     camera::{CameraCapture, Device, cameras},
     default_speakers,
     screen::{ScreenCapture, ScreenPick, sources},

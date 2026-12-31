@@ -405,6 +405,13 @@ impl Ear {
         eventually(what, || self.0.lock().len() > HEARD / 2).await;
     }
 
+    /// Not even silence.
+    pub async fn gets_nothing(&self, what: &str) {
+        self.0.lock().clear();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(self.0.lock().len(), 0, "{what}");
+    }
+
     pub async fn stops_hearing(&self, frequency: f32, what: &str) {
         eventually(what, || self.strength(frequency) < 0.002).await;
     }

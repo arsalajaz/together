@@ -295,6 +295,14 @@ pub mod native {
         /// plays too. False when the device does not open: then playout is disabled.
         fn play_through(&self, index: u16) -> bool;
 
+        /// Vibe: for a device that the app opens by itself. While this is on and ADM playout is
+        /// disabled, what is heard waits for `pull_playout`.
+        fn set_playout_pulled(&self, pulled: bool);
+
+        /// Vibe: the next ten milliseconds of everything that is heard, 48 kHz and two channels,
+        /// so 960 samples. Never waits for WebRTC's threads. False when there is nothing to play.
+        fn pull_playout(&self, samples: &mut [i16]) -> bool;
+
         /// Vibe: ten milliseconds of one channel, as if a microphone had recorded them. For
         /// tests: they take the same way as those of a real one. False while no connection was
         /// ever made.
@@ -438,6 +446,14 @@ pub mod native {
 
         fn play_through(&self, index: u16) -> bool {
             self.handle.play_through(index)
+        }
+
+        fn set_playout_pulled(&self, pulled: bool) {
+            self.handle.set_playout_pulled(pulled)
+        }
+
+        fn pull_playout(&self, samples: &mut [i16]) -> bool {
+            self.handle.pull_playout(samples)
         }
 
         fn deliver_recording(&self, samples: &[i16]) -> bool {

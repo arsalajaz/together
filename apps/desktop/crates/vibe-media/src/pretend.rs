@@ -200,4 +200,8 @@ impl SoundSystem for Pretended {
         let things = self.desk.0.lock();
         speaker.is_none_or(|speaker| !things.refusing.contains(&speaker.id))
     }
+
+    fn is_playing(&self) -> bool {
+        true
+    }
 }
